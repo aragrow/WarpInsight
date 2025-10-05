@@ -10,6 +10,7 @@ import SubscriptionsPage from './pages/SubscriptionsPage';
 import LoginPage from './pages/LoginPage';
 import CreateAccountPage from './pages/CreateAccountPage';
 import NotFoundPage from './pages/NotFoundPage';
+import Layout from '../components/Layout';
 
 // Import Styles
 import '../styles/variables.css';
@@ -20,8 +21,9 @@ import '../styles/welcome.css';
 
 function App() {
   return (
+    
     <Router>
-      <div className="app">
+      <Layout title="WarpInsight — Discover the final frontier — your data.">
         <Routes>
           {/* Public Routes */}
           <Route path="/" element={<WelcomePage />} />
@@ -40,8 +42,9 @@ function App() {
           {/* 404 Not Found */}
           <Route path="*" element={<NotFoundPage />} />
         </Routes>
-      </div>
+      </Layout>
     </Router>
+
   );
 }
 

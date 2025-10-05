@@ -1,0 +1,158 @@
+/* Layout.css */
+
+:root {
+    --color-bg: #0a1a2a;
+    --color-text: #f0f4f8;
+    --color-accent: #4fc3f7;
+    --color-accent-hover: #3aa0d9;
+    --font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif;
+    --border-radius: 6px;
+    --transition: 0.3s ease;
+}
+
+.layout-root {
+    background-color: var(--color-bg);
+    background: var(--color-bg);
+    background-image: url('/background.png');
+    color: var(--color-text);
+    font-family: var(--font-family);
+    min-height: 100vh;
+    display: flex;
+    flex-direction: column;
+    padding: 1rem 2rem;
+}
+
+.layout-header {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    margin-bottom: 2rem;
+    position: relative;
+}
+
+.layout-title {
+    font-size: clamp(2rem, 5vw, 3rem);
+    font-weight: 900;
+    margin: 0 0 1rem 0;
+    text-align: center;
+}
+
+/* Navigation */
+
+.layout-nav {
+    width: 100%;
+    max-width: 600px;
+    position: relative;
+}
+
+.nav-links {
+    list-style: none;
+    padding: 0;
+    margin: 0;
+    display: flex;           /* inline layout */
+    justify-content: center;
+    text-align: left;
+    gap: 2rem;
+    flex-direction: row;
+}
+
+.nav-links li {
+    margin: 0;               /* no vertical margin */
+}
+.nav-links li a {
+    color: var(--color-accent);
+    text-decoration: none;
+    font-weight: 600;
+    font-size: 1rem;
+    transition: color var(--transition);
+}
+
+.nav-links li a:hover,
+.nav-links li a:focus {
+    color: var(--color-accent-hover);
+    outline: none;
+    text-decoration: underline;
+}
+
+.title-row {
+    display: flex;
+    align-items: center;
+    gap: 1rem;
+    justify-content: center; /* keeps the whole row centered */
+    flex-wrap: wrap;          /* wraps on very small screens if needed */
+}
+
+.site-logo {
+    display: block;
+    width: 64px;
+    height: 64px;
+    object-fit: contain;
+    flex-shrink: 0;          /* prevents logo from shrinking */
+}
+
+.layout-title {
+    margin: 0;
+    font-size: clamp(1.5rem, 3vw, 2.25rem);
+    line-height: 1.1;
+    text-align: left;        /* aligns text to left of its container */
+}
+
+/* Hamburger button - hidden on desktop */
+
+.hamburger {
+    display: none;
+    flex-direction: column;
+    justify-content: space-around;
+    width: 28px;
+    height: 24px;
+    background: transparent;
+    border: none;
+    cursor: pointer;
+    padding: 0;
+    margin: 0 auto;
+    z-index: 1001;
+}
+
+.hamburger:focus {
+  outline: 2px solid var(--color-accent);
+  outline-offset: 2px;
+}
+
+.hamburger-bar {
+  width: 100%;
+  height: 3px;
+  background-color: var(--color-accent);
+  border-radius: 2px;
+  transition: all 0.3s ease;
+}
+
+/* Responsive styles */
+
+@media (max-width: 700px) {
+    .nav-links {
+        position: absolute;
+        top: 100%;
+        left: 0;
+        right: 0;
+        background: var(--color-bg);
+        flex-direction: column;  /* stack vertically */
+        align-items: center;
+        max-height: 0;
+        overflow: hidden;
+        transition: max-height 0.3s ease;
+        border-radius: 0 0 var(--border-radius) var(--border-radius);
+        box-shadow: 0 4px 8px rgba(0,0,0,0.3);
+    }
+
+    .nav-links.open {
+        max-height: 300px; /* enough to show all links */
+    }
+
+    .nav-links li {
+        margin: 1rem 0;
+    }
+
+    .hamburger {
+        display: flex;
+    }
+}
