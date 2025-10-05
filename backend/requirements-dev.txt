@@ -1,0 +1,33 @@
+# requirements-dev.txt - WarpInsight Development Dependencies
+# Path: warpinsight/backend/requirements-dev.txt
+
+# Include production requirements
+-r requirements.txt
+
+# Testing
+pytest
+pytest-asyncio
+pytest-cov
+pytest-mock
+httpx
+
+# Code Quality
+black
+flake8
+mypy
+pylint
+isort
+
+# Documentation
+mkdocs
+mkdocs-material
+
+# Debugging
+ipython
+ipdb
+
+# Database tools
+mongomock
+
+# Load testing
+locustuv 

@@ -1,0 +1,209 @@
+/* ./frontend/styles/welcome.css - WarpInsight Welcome Page Specific Styles */
+
+/* ==================== FEATURES SECTION ==================== */
+
+.features-section {
+  padding: var(--spacing-4xl) 0;
+  background: linear-gradient(180deg, transparent 0%, var(--color-bg-secondary) 100%);
+}
+
+.features-section h2 {
+  margin-bottom: var(--spacing-3xl);
+  font-size: var(--font-size-4xl);
+  background: linear-gradient(135deg, var(--color-text-primary) 0%, var(--color-accent-primary) 100%);
+  -webkit-background-clip: text;
+  -webkit-text-fill-color: transparent;
+  background-clip: text;
+}
+
+.features-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(300px, 1fr));
+  gap: var(--spacing-xl);
+  margin-top: var(--spacing-3xl);
+}
+
+.feature-card {
+  text-align: center;
+  transition: transform var(--transition-base), box-shadow var(--transition-base);
+  border: 1px solid rgba(255, 255, 255, 0.05);
+}
+
+.feature-card:hover {
+  transform: translateY(-4px);
+  box-shadow: var(--shadow-glow);
+  border-color: rgba(0, 229, 255, 0.2);
+}
+
+.feature-icon {
+  font-size: 3rem;
+  margin-bottom: var(--spacing-lg);
+  display: block;
+}
+
+.feature-title {
+  font-size: var(--font-size-xl);
+  margin-bottom: var(--spacing-md);
+  color: var(--color-text-primary);
+}
+
+.feature-description {
+  color: var(--color-text-secondary);
+  line-height: var(--line-height-relaxed);
+  margin-bottom: 0;
+}
+
+/* ==================== SOCIAL PROOF SECTION ==================== */
+
+.social-proof-section {
+  padding: var(--spacing-4xl) 0;
+  background-color: var(--color-bg-secondary);
+}
+
+.social-proof-section h2 {
+  margin-bottom: var(--spacing-3xl);
+  font-size: var(--font-size-4xl);
+}
+
+.testimonials-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(300px, 1fr));
+  gap: var(--spacing-xl);
+  margin-top: var(--spacing-3xl);
+}
+
+.testimonial-card {
+  display: flex;
+  flex-direction: column;
+  gap: var(--spacing-lg);
+  border-left: 3px solid var(--color-accent-primary);
+}
+
+.testimonial-quote {
+  font-size: var(--font-size-lg);
+  font-style: italic;
+  color: var(--color-text-secondary);
+  line-height: var(--line-height-relaxed);
+  margin: 0;
+}
+
+.testimonial-quote p {
+  margin: 0;
+}
+
+.testimonial-author {
+  display: flex;
+  flex-direction: column;
+  gap: var(--spacing-xs);
+}
+
+.testimonial-author cite {
+  font-style: normal;
+}
+
+.testimonial-author strong {
+  color: var(--color-text-primary);
+  font-weight: var(--font-weight-semibold);
+  display: block;
+}
+
+.testimonial-role {
+  color: var(--color-text-muted);
+  font-size: var(--font-size-sm);
+  display: block;
+}
+
+/* ==================== CTA SECTION ==================== */
+
+.cta-section {
+  padding: var(--spacing-4xl) 0;
+  background: radial-gradient(circle at center, rgba(0, 229, 255, 0.05) 0%, transparent 70%);
+}
+
+.cta-section h2 {
+  font-size: var(--font-size-4xl);
+  margin-bottom: var(--spacing-lg);
+}
+
+.cta-description {
+  font-size: var(--font-size-xl);
+  color: var(--color-text-secondary);
+  margin-bottom: var(--spacing-2xl);
+  max-width: 600px;
+  margin-left: auto;
+  margin-right: auto;
+}
+
+.cta-buttons {
+  display: flex;
+  gap: var(--spacing-lg);
+  justify-content: center;
+  flex-wrap: wrap;
+}
+
+/* ==================== RESPONSIVE ADJUSTMENTS ==================== */
+
+@media (max-width: 768px) {
+  .features-section,
+  .social-proof-section,
+  .cta-section {
+    padding: var(--spacing-3xl) 0;
+  }
+  
+  .features-section h2,
+  .social-proof-section h2,
+  .cta-section h2 {
+    font-size: var(--font-size-3xl);
+  }
+  
+  .features-grid,
+  .testimonials-grid {
+    grid-template-columns: 1fr;
+    gap: var(--spacing-lg);
+  }
+  
+  .cta-description {
+    font-size: var(--font-size-lg);
+  }
+  
+  .cta-buttons {
+    flex-direction: column;
+    width: 100%;
+  }
+  
+  .cta-buttons .btn {
+    width: 100%;
+  }
+}
+
+/* ==================== ANIMATIONS ==================== */
+
+@keyframes fadeInUp {
+  from {
+    opacity: 0;
+    transform: translateY(30px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+/* Add fade-in animation to sections when they come into view */
+.features-section,
+.social-proof-section,
+.cta-section {
+  animation: fadeInUp 0.6s ease-out;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .features-section,
+  .social-proof-section,
+  .cta-section {
+    animation: none;
+  }
+  
+  .feature-card:hover {
+    transform: none;
+  }
+}

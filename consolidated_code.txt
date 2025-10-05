@@ -1,0 +1,5317 @@
+================================================================================
+CODE CONSOLIDATION REPORT
+Generated: 2025-10-05 14:47:59
+Total files: 25
+Directories: frontend, backend, docs
+Excluded directories: node_modules, __pycache__, .git, .idea, .vscode
+================================================================================
+
+
+================================================================================
+FILE: .gitignore
+PATH: ./frontend/.gitignore
+TYPE: Unknown
+SIZE: 3,425 bytes
+================================================================================
+
+# ==================== frontend/.gitignore ====================
+# .gitignore - WarpInsight Frontend Only
+# Path: warpinsight/frontend/.gitignore
+
+# ==================== DEPENDENCIES ====================
+
+node_modules/
+/.pnp
+.pnp.js
+.yarn/cache
+.yarn/unplugged
+.yarn/build-state.yml
+.yarn/install-state.gz
+.pnp.*
+
+# ==================== TESTING ====================
+
+/coverage
+.nyc_output
+*.lcov
+
+# Playwright
+/playwright-report/
+/playwright/.cache/
+/test-results/
+
+# Jest
+__snapshots__/
+
+# ==================== PRODUCTION BUILD ====================
+
+/dist
+/build
+.vite
+
+# ==================== ENVIRONMENT ====================
+
+.env
+.env.local
+.env.development.local
+.env.test.local
+.env.production.local
+
+# Keep the example
+!.env.example
+
+# ==================== LOGS ====================
+
+npm-debug.log*
+yarn-debug.log*
+yarn-error.log*
+lerna-debug.log*
+pnpm-debug.log*
+
+# ==================== EDITOR ====================
+
+# VSCode
+.vscode/*
+!.vscode/settings.json
+!.vscode/tasks.json
+!.vscode/launch.json
+!.vscode/extensions.json
+!.vscode/*.code-snippets
+*.code-workspace
+
+# Local History for Visual Studio Code
+.history/
+
+# Built Visual Studio Code Extensions
+*.vsix
+
+# WebStorm / IntelliJ
+.idea/
+*.iml
+*.iws
+*.ipr
+
+# Sublime Text
+*.sublime-project
+*.sublime-workspace
+
+# Vim
+[._]*.s[a-v][a-z]
+[._]*.sw[a-p]
+[._]s[a-rt-v][a-z]
+[._]ss[a-gi-z]
+[._]sw[a-p]
+*.swp
+*.swo
+*~
+
+# ==================== OS ====================
+
+# macOS
+.DS_Store
+.AppleDouble
+.LSOverride
+Icon
+._*
+.DocumentRevisions-V100
+.fseventsd
+.Spotlight-V100
+.TemporaryItems
+.Trashes
+.VolumeIcon.icns
+.com.apple.timemachine.donotpresent
+.AppleDB
+.AppleDesktop
+Network Trash Folder
+Temporary Items
+.apdisk
+
+# Windows
+Thumbs.db
+Thumbs.db:encryptable
+ehthumbs.db
+ehthumbs_vista.db
+*.stackdump
+[Dd]esktop.ini
+$RECYCLE.BIN/
+*.cab
+*.msi
+*.msix
+*.msm
+*.msp
+*.lnk
+
+# Linux
+*~
+.fuse_hidden*
+.directory
+.Trash-*
+.nfs*
+
+# ==================== MISC ====================
+
+# Debug
+*.log
+*.pid
+*.seed
+*.pid.lock
+
+# Diagnostic reports
+report.[0-9]*.[0-9]*.[0-9]*.[0-9]*.json
+
+# Runtime data
+pids
+*.pid
+*.seed
+*.pid.lock
+
+# Cache
+.npm
+.eslintcache
+.stylelintcache
+.rpt2_cache/
+.rts2_cache_cjs/
+.rts2_cache_es/
+.rts2_cache_umd/
+
+# Optional npm cache directory
+.npm
+
+# Optional eslint cache
+.eslintcache
+
+# Optional stylelint cache
+.stylelintcache
+
+# Microbundle cache
+.rpt2_cache/
+.rts2_cache_cjs/
+.rts2_cache_es/
+.rts2_cache_umd/
+
+# Optional REPL history
+.node_repl_history
+
+# Output of 'npm pack'
+*.tgz
+
+# Yarn Integrity file
+.yarn-integrity
+
+# parcel-bundler cache
+.cache
+.parcel-cache
+
+# Next.js
+.next/
+out/
+
+# Nuxt.js
+.nuxt
+dist
+
+# Gatsby files
+.cache/
+public
+
+# vuepress build output
+.vuepress/dist
+
+# vuepress v2.x temp and cache directory
+.temp
+.cache
+
+# Docusaurus cache and generated files
+.docusaurus
+
+# Serverless directories
+.serverless/
+
+# FuseBox cache
+.fusebox/
+
+# DynamoDB Local files
+.dynamodb/
+
+# TernJS port file
+.tern-port
+
+# Stores VSCode versions used for testing VSCode extensions
+.vscode-test
+
+# Temporary folders
+tmp/
+temp/
+
+# Storybook
+storybook-static
+
+# ==================== VITE SPECIFIC ====================
+
+# Vite cache
+*.local
+
+# Vite build info
+.vite/
+
+# ==================== TURBOPACK / TURBOREPO ====================
+
+.turbo/
+
+# ==================== VERCEL ====================
+
+.vercel
+
+# ==================== SENTRY ====================
+
+.sentryclirc
+
+# ==================== GENERATED FILES ====================
+
+# Auto-generated API clients
+src/api/generated/
+
+# Auto-generated types
+src/types/generated/
+
+
+================================================================================
+FILE: Hero.jsx
+PATH: ./frontend/components/hero/Hero.jsx
+TYPE: Unknown
+SIZE: 2,687 bytes
+================================================================================
+
+# ==================== frontend/components/hero/Hero.jsx ====================
+// Hero.jsx - WarpInsight Hero Component
+// Path: frontend/src/components/hero/Hero.jsx
+
+import React, { useEffect, useRef, forwardRef } from 'react';
+import { prefersReducedMotion } from '../../utils/a11y';
+
+const Hero = forwardRef(({ onRequestDemo, onRequestInfo }, ref) => {
+  const particlesRef = useRef(null);
+  
+  useEffect(() => {
+    // Only create particles if user doesn't prefer reduced motion
+    if (prefersReducedMotion() || !particlesRef.current) {
+      return;
+    }
+    
+    // Create animated particles
+    const particleCount = 30;
+    const particles = [];
+    
+    for (let i = 0; i < particleCount; i++) {
+      const particle = document.createElement('div');
+      particle.className = 'particle';
+      
+      // Random positioning
+      particle.style.left = `${Math.random() * 100}%`;
+      particle.style.top = `${Math.random() * 100}%`;
+      
+      // Random animation delay and duration
+      particle.style.animationDelay = `${Math.random() * 20}s`;
+      particle.style.animationDuration = `${15 + Math.random() * 10}s`;
+      
+      // Random opacity
+      particle.style.opacity = (0.2 + Math.random() * 0.3).toString();
+      
+      particlesRef.current.appendChild(particle);
+      particles.push(particle);
+    }
+    
+    // Cleanup
+    return () => {
+      particles.forEach(particle => particle.remove());
+    };
+  }, []);
+  
+  return (
+    <section 
+      ref={ref}
+      className="hero" 
+      role="banner"
+      aria-labelledby="hero-headline"
+    >
+      {/* Animated Background Particles */}
+      <div 
+        ref={particlesRef} 
+        className="hero-particles" 
+        aria-hidden="true"
+      />
+      
+      {/* Hero Content */}
+      <div className="hero-content">
+        <h1 id="hero-headline" className="hero-headline">
+          WarpInsight — Your data: the final frontier
+        </h1>
+        
+        <p className="hero-subheadline">
+          Embark on a mission to discover, understand, and optimize your site content. 
+          Fast, secure, and accessible — with an AI co-pilot built for your data.
+        </p>
+        
+        <div className="hero-cta">
+          <button
+            className="btn btn-primary btn-lg"
+            onClick={onRequestDemo}
+            aria-label="Open scheduler: request a demo"
+          >
+            Request a Demo
+          </button>
+          
+          <button
+            className="btn btn-secondary btn-lg"
+            onClick={onRequestInfo}
+            aria-label="Open form: request more information"
+          >
+            Request More Info
+          </button>
+        </div>
+      </div>
+    </section>
+  );
+});
+
+Hero.displayName = 'Hero';
+
+export default Hero;
+
+//
+
+
+================================================================================
+FILE: Footer.jsx
+PATH: ./frontend/components/layout/Footer.jsx
+TYPE: Unknown
+SIZE: 1,687 bytes
+================================================================================
+
+# ==================== frontend/components/layout/Footer.jsx ====================
+// Footer.jsx - WarpInsight Footer Component
+import React from 'react';
+import { Link } from 'react-router-dom';
+
+const Footer = () => {
+  const currentYear = new Date().getFullYear();
+  
+  return (
+    <footer className="footer" role="contentinfo">
+      <div className="container">
+        <div className="footer-content">
+          {/* Copyright */}
+          <div className="footer-text">
+            <p>© {currentYear} WarpInsight. All rights reserved.</p>
+          </div>
+          
+          {/* Footer Links */}
+          <ul className="footer-links" role="list">
+            <li>
+              <Link 
+                to="/privacy" 
+                className="footer-link"
+                aria-label="View privacy policy"
+              >
+                Privacy Policy
+              </Link>
+            </li>
+            
+            <li>
+              <Link 
+                to="/terms" 
+                className="footer-link"
+                aria-label="View terms of service"
+              >
+                Terms of Service
+              </Link>
+            </li>
+            
+            <li>
+              <Link 
+                to="/accessibility" 
+                className="footer-link"
+                aria-label="View accessibility statement"
+              >
+                Accessibility
+              </Link>
+            </li>
+            
+            <li>
+              <Link 
+                to="/contact" 
+                className="footer-link"
+                aria-label="Contact support"
+              >
+                Contact
+              </Link>
+            </li>
+          </ul>
+        </div>
+      </div>
+    </footer>
+  );
+};
+
+export default Footer;
+
+
+================================================================================
+FILE: NavBar.jsx
+PATH: ./frontend/components/layout/NavBar.jsx
+TYPE: Unknown
+SIZE: 3,367 bytes
+================================================================================
+
+# ==================== frontend/components/layout/NavBar.jsx ====================
+// NavBar.jsx - WarpInsight Navigation Component
+// Path: frontend/src/components/layout/NavBar.jsx
+
+import React, { useState, useEffect } from 'react';
+import { Link, useNavigate } from 'react-router-dom';
+import { announceToScreenReader } from '../../utils/a11y';
+import { ROUTES } from '../../constants/routes';
+
+const NavBar = () => {
+  const [isMenuOpen, setIsMenuOpen] = useState(false);
+  const navigate = useNavigate();
+  
+  const toggleMenu = () => {
+    setIsMenuOpen(!isMenuOpen);
+    announceToScreenReader(
+      isMenuOpen ? 'Menu closed' : 'Menu opened',
+      'polite'
+    );
+  };
+  
+  const closeMenu = () => {
+    setIsMenuOpen(false);
+  };
+  
+  // Close menu on escape key
+  useEffect(() => {
+    const handleEscape = (e) => {
+      if (e.key === 'Escape' && isMenuOpen) {
+        closeMenu();
+      }
+    };
+    
+    document.addEventListener('keydown', handleEscape);
+    return () => document.removeEventListener('keydown', handleEscape);
+  }, [isMenuOpen]);
+  
+  // Close menu when clicking outside
+  useEffect(() => {
+    const handleClickOutside = (e) => {
+      if (isMenuOpen && !e.target.closest('.navbar')) {
+        closeMenu();
+      }
+    };
+    
+    document.addEventListener('click', handleClickOutside);
+    return () => document.removeEventListener('click', handleClickOutside);
+  }, [isMenuOpen]);
+  
+  return (
+    <nav className="navbar" role="navigation" aria-label="Main navigation">
+      <div className="navbar-container container">
+        {/* Logo / Brand */}
+        <Link 
+          to={ROUTES.HOME}
+          className="navbar-brand"
+          onClick={closeMenu}
+        >
+          <span aria-hidden="true">🚀</span>
+          WarpInsight
+        </Link>
+        
+        {/* Mobile Menu Toggle */}
+        <button
+          className="navbar-toggle"
+          onClick={toggleMenu}
+          aria-expanded={isMenuOpen}
+          aria-controls="navbar-menu"
+          aria-label={isMenuOpen ? 'Close menu' : 'Open menu'}
+        >
+          <span></span>
+          <span></span>
+          <span></span>
+        </button>
+        
+        {/* Navigation Links */}
+        <ul 
+          id="navbar-menu"
+          className={`navbar-nav ${isMenuOpen ? 'active' : ''}`}
+          role="menubar"
+        >
+          <li role="none">
+            <Link 
+              to={ROUTES.SUBSCRIPTIONS}
+              className="navbar-link"
+              onClick={closeMenu}
+              aria-label="View subscription plans"
+              role="menuitem"
+            >
+              Subscriptions
+            </Link>
+          </li>
+          
+          <li role="none">
+            <Link 
+              to={ROUTES.LOGIN}
+              className="navbar-link"
+              onClick={closeMenu}
+              aria-label="Log in to your WarpInsight account"
+              role="menuitem"
+            >
+              Login
+            </Link>
+          </li>
+          
+          <li role="none">
+            <button
+              className="btn btn-primary btn-sm"
+              onClick={() => {
+                navigate(ROUTES.CREATE_ACCOUNT);
+                closeMenu();
+              }}
+              aria-label="Create a new WarpInsight account"
+              role="menuitem"
+            >
+              Create Account
+            </button>
+          </li>
+        </ul>
+      </div>
+    </nav>
+  );
+};
+
+export default NavBar;
+
+
+================================================================================
+FILE: index.jsx
+PATH: ./frontend/index.jsx
+TYPE: Unknown
+SIZE: 317 bytes
+================================================================================
+
+# ==================== frontend/index.jsx ====================
+// index.jsx - WarpInsight Application Entry Point
+import React from 'react';
+import ReactDOM from 'react-dom/client';
+import App from './App';
+
+// Get root element
+const root = ReactDOM.createRoot(document.getElementById('root'));
+
+// Render app
+root.render(
+  <React.StrictMode>
+    <App />
+  </React.StrictMode>
+);
+
+
+================================================================================
+FILE: package.json
+PATH: ./frontend/package.json
+TYPE: JSON
+SIZE: 896 bytes
+================================================================================
+
+# ==================== frontend/package.json ====================
+{
+  "name": "warpinsight-frontend",
+  "version": "0.1.0",
+  "type": "module",
+  "private": true,
+  "description": "WarpInsight - PageSpeed Analysis Platform",
+  "dependencies": {
+    "react": "^18.2.0",
+    "react-dom": "^18.2.0",
+    "react-router-dom": "^6.20.0",
+    "axios": "^1.6.2"
+  },
+  "devDependencies": {
+    "@vitejs/plugin-react": "^4.2.1",
+    "vite": "^5.0.8",
+    "eslint": "^8.55.0",
+    "eslint-plugin-react": "^7.33.2",
+    "eslint-plugin-jsx-a11y": "^6.8.0"
+  },
+  "scripts": {
+    "dev": "vite",
+    "build": "vite build",
+    "preview": "vite preview",
+    "lint": "eslint src --ext js,jsx",
+    "lint:fix": "eslint src --ext js,jsx --fix"
+  },
+  "browserslist": {
+    "production": [
+      ">0.2%",
+      "not dead",
+      "not op_mini all"
+    ],
+    "development": [
+      "last 1 chrome version",
+      "last 1 firefox version",
+      "last 1 safari version"
+    ]
+  }
+}
+
+
+================================================================================
+FILE: index.html
+PATH: ./frontend/public/index.html
+TYPE: HTML
+SIZE: 2,208 bytes
+================================================================================
+
+# ==================== frontend/public/index.html ====================
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <meta name="description" content="WarpInsight - Your data: the final frontier. Analyze, understand, and optimize your site content with AI-powered insights.">
+  <meta name="theme-color" content="#071122">
+  
+  <!-- Accessibility -->
+  <meta name="color-scheme" content="dark">
+  
+  <!-- Open Graph / Social Media -->
+  <meta property="og:type" content="website">
+  <meta property="og:title" content="WarpInsight - PageSpeed Analysis Platform">
+  <meta property="og:description" content="Embark on a mission to discover, understand, and optimize your site content with AI-powered insights.">
+  <meta property="og:image" content="/og-image.png">
+  
+  <!-- Twitter Card -->
+  <meta name="twitter:card" content="summary_large_image">
+  <meta name="twitter:title" content="WarpInsight - PageSpeed Analysis Platform">
+  <meta name="twitter:description" content="AI-powered PageSpeed analysis with accessibility-first design.">
+  
+  <!-- Favicon -->
+  <link rel="icon" type="image/svg+xml" href="/favicon.svg">
+  <link rel="alternate icon" href="/favicon.ico">
+  
+  <!-- Preconnect to external resources -->
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="dns-prefetch" href="https://fonts.googleapis.com">
+  
+  <title>WarpInsight - Your Data: The Final Frontier</title>
+</head>
+<body>
+  <!-- Skip to main content for accessibility -->
+  <a href="#root" class="skip-link">Skip to main content</a>
+  
+  <!-- React App Root -->
+  <div id="root"></div>
+  
+  <!-- Screen Reader Announcements -->
+  <div 
+    id="screen-reader-announcements" 
+    class="sr-only" 
+    role="status" 
+    aria-live="polite" 
+    aria-atomic="true"
+  ></div>
+  
+  <!-- JavaScript Entry Point -->
+  <script type="module" src="/src/index.jsx"></script>
+  
+  <!-- Noscript fallback -->
+  <noscript>
+    <div style="padding: 2rem; text-align: center; font-family: sans-serif;">
+      <h1>JavaScript Required</h1>
+      <p>WarpInsight requires JavaScript to be enabled. Please enable JavaScript in your browser settings to continue.</p>
+    </div>
+  </noscript>
+</body>
+</html>
+
+
+================================================================================
+FILE: App-minimal.jsx
+PATH: ./frontend/src/App-minimal.jsx
+TYPE: Unknown
+SIZE: 790 bytes
+================================================================================
+
+# ==================== frontend/src/App-minimal.jsx ====================
+// App-minimal.jsx - Minimal Test Version
+// Path: frontend/src/App-minimal.jsx
+// TEMPORARY FILE FOR DEBUGGING
+
+import React from 'react';
+
+function App() {
+  return (
+    <div style={{
+      minHeight: '100vh',
+      backgroundColor: '#071122',
+      color: '#E6F0FF',
+      padding: '2rem',
+      fontFamily: 'system-ui, sans-serif'
+    }}>
+      <h1 style={{ fontSize: '3rem', marginBottom: '1rem' }}>
+        ✅ WarpInsight is Working!
+      </h1>
+      <p style={{ fontSize: '1.5rem' }}>
+        If you see this message, React is rendering correctly.
+      </p>
+      <ul style={{ fontSize: '1.2rem', marginTop: '2rem' }}>
+        <li>✅ React loaded</li>
+        <li>✅ Vite working</li>
+        <li>✅ JavaScript executing</li>
+      </ul>
+    </div>
+  );
+}
+
+export default App;
+
+
+================================================================================
+FILE: App.jsx
+PATH: ./frontend/src/App.jsx
+TYPE: Unknown
+SIZE: 2,298 bytes
+================================================================================
+
+# ==================== frontend/src/App.jsx ====================
+// App.jsx - WarpInsight Main Application Component
+import React from 'react';
+import { BrowserRouter as Router, Routes, Route } from 'react-router-dom';
+
+// Import Pages
+import WelcomePage from './pages/WelcomePage';
+import RequestInfoPage from './pages/RequestInfoPage';
+import RequestDemoPage from './pages/RequestDemoPage';
+import SubscriptionsPage from './pages/SubscriptionsPage';
+import LoginPage from './pages/LoginPage';
+import CreateAccountPage from './pages/CreateAccountPage';
+import NotFoundPage from './pages/NotFoundPage';
+
+// Import Styles
+import './styles/variables.css';
+import './styles/base.css';
+import './styles/components.css';
+import './styles/accessibility.css';
+import './styles/welcome.css';
+
+function App() {
+  return (
+    <Router>
+      <div className="app">
+        <Routes>
+          {/* Public Routes */}
+          <Route path="/" element={<WelcomePage />} />
+          <Route path="/request-info" element={<RequestInfoPage />} />
+          <Route path="/request-demo" element={<RequestDemoPage />} />
+          <Route path="/subscriptions" element={<SubscriptionsPage />} />
+          <Route path="/login" element={<LoginPage />} />
+          <Route path="/create-account" element={<CreateAccountPage />} />
+          
+          {/* Placeholder routes for footer links */}
+          <Route path="/privacy" element={<PlaceholderPage title="Privacy Policy" />} />
+          <Route path="/terms" element={<PlaceholderPage title="Terms of Service" />} />
+          <Route path="/accessibility" element={<PlaceholderPage title="Accessibility Statement" />} />
+          <Route path="/contact" element={<PlaceholderPage title="Contact Us" />} />
+          
+          {/* 404 Not Found */}
+          <Route path="*" element={<NotFoundPage />} />
+        </Routes>
+      </div>
+    </Router>
+  );
+}
+
+// Temporary placeholder component for routes not yet implemented
+const PlaceholderPage = ({ title }) => {
+  return (
+    <div className="container" style={{ paddingTop: 'var(--spacing-4xl)', minHeight: '100vh' }}>
+      <h1>{title}</h1>
+      <p>This page is under construction. Please check back later.</p>
+      <a href="/" className="btn btn-primary" style={{ marginTop: 'var(--spacing-lg)' }}>
+        Return to Home
+      </a>
+    </div>
+  );
+};
+
+export default App;
+
+
+================================================================================
+FILE: index.jsx
+PATH: ./frontend/src/index.jsx
+TYPE: Unknown
+SIZE: 729 bytes
+================================================================================
+
+# ==================== frontend/src/index.jsx ====================
+// index.jsx - Simplified Debug Version
+// Path: frontend/src/index.jsx
+
+import React from 'react';
+import ReactDOM from 'react-dom/client';
+
+// Simple test component
+function TestApp() {
+  return (
+    <div style={{ 
+      padding: '2rem', 
+      fontFamily: 'sans-serif',
+      color: 'white',
+      backgroundColor: '#071122'
+    }}>
+      <h1>WarpInsight Test</h1>
+      <p>If you see this, React is working!</p>
+      <p>Current time: {new Date().toLocaleTimeString()}</p>
+    </div>
+  );
+}
+
+// Get root element
+const root = ReactDOM.createRoot(document.getElementById('root'));
+
+// Render test app
+root.render(
+  <React.StrictMode>
+    <TestApp />
+  </React.StrictMode>
+);
+
+console.log('✅ index.jsx loaded successfully');
+
+
+================================================================================
+FILE: WelcomePage.jsx
+PATH: ./frontend/src/pages/WelcomePage.jsx
+TYPE: Unknown
+SIZE: 2,047 bytes
+================================================================================
+
+# ==================== frontend/src/pages/WelcomePage.jsx ====================
+import React from 'react';
+import { Link } from 'react-router-dom';
+import '../styles/welcome.css';
+
+export default function WelcomePage() {
+  return (
+    <div className="welcome-root">
+      <a className="skip-link" href="#main-content">Skip to main content</a>
+
+      <header className="hero" role="banner" aria-labelledby="hero-title">
+        <nav className="top-nav" aria-label="Primary navigation">
+          <div className="brand">WarpInsight</div>
+          <div className="nav-links">
+            <Link to="/subscriptions" aria-label="View subscription plans">Subscriptions</Link>
+            <Link to="/login" aria-label="Log in to your WarpInsight account">Login</Link>
+            <Link to="/signup" aria-label="Create a new WarpInsight account">Create account</Link>
+          </div>
+        </nav>
+
+        <div className="hero-inner" id="main-content">
+          <h1 id="hero-title">WarpInsight — Your data: the final frontier.</h1>
+          <p className="subheadline">
+            Embark on a mission to discover, understand, and optimize your site content.
+            Fast, secure, and accessible — with an AI co‑pilot built for your data.
+          </p>
+
+          <div className="cta-row" role="region" aria-label="Primary actions">
+            <Link className="btn primary" to="/request-demo" aria-label="Open scheduler: request a demo">
+              Request a demo
+            </Link>
+            <Link className="btn secondary" to="/request-info" aria-label="Open form: request more information">
+              Request more info
+            </Link>
+          </div>
+
+          <div className="feature-spotlight" aria-hidden="false">
+            <ul>
+              <li>Analyze URLs, sitemaps or CSV uploads</li>
+              <li>Accessible UI (WCAG 2.1 AA)</li>
+              <li>AI-powered insights and trends</li>
+            </ul>
+          </div>
+        </div>
+      </header>
+
+      <main>
+        {/* For a small welcome we keep the rest minimal; dashboard is behind login */}
+      </main>
+    </div>
+  );
+}
+
+
+================================================================================
+FILE: accessibility.css
+PATH: ./frontend/styles/accessibility.css
+TYPE: CSS
+SIZE: 6,868 bytes
+================================================================================
+
+# ==================== frontend/styles/accessibility.css ====================
+/* ./frontend/styles/accessibility.css - WarpInsight Accessibility Enhancements */
+
+/* ==================== FOCUS STYLES ==================== */
+
+/* Enhanced focus visible for all interactive elements */
+:focus-visible {
+  outline: var(--focus-outline);
+  outline-offset: var(--focus-outline-offset);
+  border-radius: var(--radius-sm);
+}
+
+/* Remove default outline for mouse users, keep for keyboard */
+:focus:not(:focus-visible) {
+  outline: none;
+}
+
+/* High contrast focus for buttons */
+button:focus-visible,
+a:focus-visible,
+input:focus-visible,
+textarea:focus-visible,
+select:focus-visible {
+  outline: 3px solid var(--color-accent-primary);
+  outline-offset: 2px;
+}
+
+/* ==================== SKIP LINKS ==================== */
+
+.skip-link {
+  position: absolute;
+  top: -100px;
+  left: var(--spacing-md);
+  background-color: var(--color-accent-primary);
+  color: var(--color-bg-primary);
+  padding: var(--spacing-sm) var(--spacing-md);
+  border-radius: var(--radius-md);
+  font-weight: var(--font-weight-semibold);
+  text-decoration: none;
+  z-index: 9999;
+  transition: top var(--transition-fast);
+}
+
+.skip-link:focus {
+  top: var(--spacing-md);
+  outline: 3px solid var(--color-bg-primary);
+  outline-offset: 2px;
+}
+
+/* ==================== SCREEN READER ONLY ==================== */
+
+.sr-only {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  margin: -1px;
+  overflow: hidden;
+  clip: rect(0, 0, 0, 0);
+  white-space: nowrap;
+  border-width: 0;
+}
+
+/* Allow content to be focusable when navigated to via keyboard */
+.sr-only-focusable:focus,
+.sr-only-focusable:active {
+  position: static;
+  width: auto;
+  height: auto;
+  overflow: visible;
+  clip: auto;
+  white-space: normal;
+}
+
+/* ==================== ARIA LIVE REGIONS ==================== */
+
+/* Status messages for screen readers */
+[role="status"],
+[role="alert"],
+[aria-live] {
+  position: relative;
+}
+
+/* Ensure live regions are not hidden */
+[aria-live="polite"],
+[aria-live="assertive"] {
+  position: relative !important;
+}
+
+/* ==================== HIGH CONTRAST MODE ==================== */
+
+@media (prefers-contrast: high) {
+  /* Increase border visibility */
+  .card,
+  .modal,
+  input,
+  textarea,
+  select,
+  button {
+    border-width: 2px;
+    border-color: currentColor;
+  }
+  
+  /* Enhance focus indicators */
+  :focus-visible {
+    outline-width: 4px;
+    outline-offset: 3px;
+  }
+  
+  /* Ensure text has maximum contrast */
+  body {
+    color: #FFFFFF;
+    background-color: #000000;
+  }
+}
+
+/* ==================== REDUCED MOTION ==================== */
+
+@media (prefers-reduced-motion: reduce) {
+  /* Disable all animations */
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
+  
+  /* Hide decorative animations */
+  .hero-particles,
+  .particle {
+    display: none;
+  }
+}
+
+/* ==================== KEYBOARD NAVIGATION ==================== */
+
+/* Visible focus for keyboard navigation */
+.keyboard-user *:focus {
+  outline: 3px solid var(--color-accent-primary);
+  outline-offset: 2px;
+}
+
+/* Tab order indicators for complex interfaces */
+[tabindex]:not([tabindex="-1"]) {
+  position: relative;
+}
+
+/* ==================== ACCESSIBLE FORMS ==================== */
+
+/* Required field indicator */
+.required-indicator {
+  color: var(--color-error);
+  margin-left: var(--spacing-xs);
+}
+
+/* Error state styling */
+.form-input[aria-invalid="true"],
+.form-textarea[aria-invalid="true"],
+.form-select[aria-invalid="true"] {
+  border-color: var(--color-error);
+  border-width: 2px;
+}
+
+.form-input[aria-invalid="true"]:focus,
+.form-textarea[aria-invalid="true"]:focus,
+.form-select[aria-invalid="true"]:focus {
+  box-shadow: 0 0 0 3px rgba(255, 107, 107, 0.2);
+}
+
+/* Success state styling */
+.form-input[aria-invalid="false"],
+.form-textarea[aria-invalid="false"],
+.form-select[aria-invalid="false"] {
+  border-color: var(--color-success);
+}
+
+/* ==================== ACCESSIBLE MODALS ==================== */
+
+/* Prevent background scrolling when modal is open */
+body.modal-open {
+  overflow: hidden;
+}
+
+/* Focus trap styles */
+.modal[role="dialog"] {
+  position: relative;
+}
+
+/* First and last focusable element markers */
+.modal-focus-start,
+.modal-focus-end {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  opacity: 0;
+  pointer-events: none;
+}
+
+/* ==================== COLOR CONTRAST UTILITIES ==================== */
+
+/* Ensure minimum contrast ratios */
+.contrast-high {
+  color: #FFFFFF;
+  background-color: #000000;
+}
+
+.contrast-enhanced {
+  text-shadow: 0 0 4px rgba(0, 0, 0, 0.8);
+}
+
+/* ==================== ACCESSIBLE LOADING STATES ==================== */
+
+/* Loading spinner with proper ARIA */
+.loading-spinner {
+  display: inline-block;
+  width: 2rem;
+  height: 2rem;
+  border: 3px solid rgba(255, 255, 255, 0.3);
+  border-top-color: var(--color-accent-primary);
+  border-radius: 50%;
+  animation: spin 0.8s linear infinite;
+}
+
+@keyframes spin {
+  to { transform: rotate(360deg); }
+}
+
+/* Loading state for buttons */
+.btn[aria-busy="true"] {
+  position: relative;
+  color: transparent;
+  pointer-events: none;
+}
+
+.btn[aria-busy="true"]::after {
+  content: "";
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  transform: translate(-50%, -50%);
+  width: 1.2em;
+  height: 1.2em;
+  border: 2px solid currentColor;
+  border-top-color: transparent;
+  border-radius: 50%;
+  animation: spin 0.8s linear infinite;
+  color: var(--color-text-primary);
+}
+
+/* ==================== ACCESSIBLE LINKS ==================== */
+
+/* External link indicator */
+a[target="_blank"]::after {
+  content: "";
+  display: inline-block;
+  width: 0.8em;
+  height: 0.8em;
+  margin-left: 0.2em;
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%2300E5FF' stroke-width='2'%3E%3Cpath d='M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6M15 3h6v6M10 14L21 3'/%3E%3C/svg%3E");
+  background-size: contain;
+  background-repeat: no-repeat;
+}
+
+/* ==================== TOUCH TARGET SIZE ==================== */
+
+/* Ensure minimum touch target size of 44x44px */
+@media (pointer: coarse) {
+  button,
+  a,
+  input[type="checkbox"],
+  input[type="radio"],
+  select {
+    min-width: 44px;
+    min-height: 44px;
+  }
+  
+  .btn {
+    min-height: 44px;
+    padding: var(--spacing-md) var(--spacing-xl);
+  }
+}
+
+/* ==================== PRINT STYLES ==================== */
+
+@media print {
+  /* Hide interactive elements */
+  .navbar,
+  .navbar-toggle,
+  .skip-link,
+  .modal-backdrop,
+  button,
+  .hero-particles {
+    display: none !important;
+  }
+  
+  /* Ensure readable text */
+  body {
+    color: #000000;
+    background: #FFFFFF;
+  }
+  
+  /* Show link URLs */
+  a[href^="http"]::after {
+    content: " (" attr(href) ")";
+    font-size: 0.8em;
+    color: #666;
+  }
+}
+
+
+================================================================================
+FILE: base.css
+PATH: ./frontend/styles/base.css
+TYPE: CSS
+SIZE: 4,429 bytes
+================================================================================
+
+# ==================== frontend/styles/base.css ====================
+/* .frontend/syles/base.css - WarpInsight Global Base Styles */
+/* Path: frontend/src/styles/base.css */
+
+/* CSS Reset & Base */
+*, *::before, *::after {
+  box-sizing: border-box;
+  margin: 0;
+  padding: 0;
+}
+
+html {
+  font-size: 16px;
+  scroll-behavior: smooth;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  html {
+    scroll-behavior: auto;
+  }
+}
+
+body {
+  font-family: var(--font-family-primary);
+  font-size: var(--font-size-base);
+  line-height: var(--line-height-normal);
+  color: var(--color-text-primary);
+  background-color: var(--color-bg-primary);
+  background-image: 
+    radial-gradient(circle at 20% 50%, rgba(124, 77, 255, 0.1) 0%, transparent 50%),
+    radial-gradient(circle at 80% 80%, rgba(0, 229, 255, 0.1) 0%, transparent 50%);
+  background-attachment: fixed;
+  min-height: 100vh;
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+}
+
+/* Typography Base */
+h1, h2, h3, h4, h5, h6 {
+  font-family: var(--font-family-heading);
+  font-weight: var(--font-weight-bold);
+  line-height: var(--line-height-tight);
+  color: var(--color-text-primary);
+  margin-bottom: var(--spacing-md);
+}
+
+h1 {
+  font-size: var(--font-size-5xl);
+}
+
+h2 {
+  font-size: var(--font-size-4xl);
+}
+
+h3 {
+  font-size: var(--font-size-3xl);
+}
+
+h4 {
+  font-size: var(--font-size-2xl);
+}
+
+h5 {
+  font-size: var(--font-size-xl);
+}
+
+h6 {
+  font-size: var(--font-size-lg);
+}
+
+p {
+  margin-bottom: var(--spacing-md);
+}
+
+a {
+  color: var(--color-accent-primary);
+  text-decoration: none;
+  transition: color var(--transition-fast);
+}
+
+a:hover {
+  color: var(--color-accent-primary-hover);
+}
+
+a:focus {
+  outline: var(--focus-outline);
+  outline-offset: var(--focus-outline-offset);
+}
+
+/* Lists */
+ul, ol {
+  list-style-position: inside;
+  margin-bottom: var(--spacing-md);
+}
+
+/* Images */
+img {
+  max-width: 100%;
+  height: auto;
+  display: block;
+}
+
+/* Buttons Base */
+button {
+  font-family: inherit;
+  font-size: inherit;
+  cursor: pointer;
+  border: none;
+  background: none;
+  color: inherit;
+}
+
+button:focus {
+  outline: var(--focus-outline);
+  outline-offset: var(--focus-outline-offset);
+}
+
+button:disabled {
+  cursor: not-allowed;
+  opacity: 0.6;
+}
+
+/* Form Elements Base */
+input, textarea, select {
+  font-family: inherit;
+  font-size: var(--font-size-base);
+  color: var(--color-text-primary);
+  background-color: var(--color-bg-elevated);
+  border: 1px solid rgba(255, 255, 255, 0.1);
+  border-radius: var(--radius-md);
+  padding: var(--spacing-sm) var(--spacing-md);
+  width: 100%;
+  transition: border-color var(--transition-fast), box-shadow var(--transition-fast);
+}
+
+input:focus, textarea:focus, select:focus {
+  outline: none;
+  border-color: var(--color-accent-primary);
+  box-shadow: 0 0 0 3px rgba(0, 229, 255, 0.2);
+}
+
+input::placeholder, textarea::placeholder {
+  color: var(--color-text-muted);
+}
+
+label {
+  display: block;
+  font-weight: var(--font-weight-medium);
+  margin-bottom: var(--spacing-xs);
+  color: var(--color-text-secondary);
+}
+
+/* Container */
+.container {
+  width: 100%;
+  max-width: var(--container-max-width);
+  margin-left: auto;
+  margin-right: auto;
+  padding-left: var(--spacing-lg);
+  padding-right: var(--spacing-lg);
+}
+
+/* Utility Classes */
+.sr-only {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  margin: -1px;
+  overflow: hidden;
+  clip: rect(0, 0, 0, 0);
+  white-space: nowrap;
+  border-width: 0;
+}
+
+.skip-link {
+  position: absolute;
+  top: -40px;
+  left: 0;
+  background: var(--color-accent-primary);
+  color: var(--color-bg-primary);
+  padding: var(--spacing-sm) var(--spacing-md);
+  border-radius: var(--radius-md);
+  font-weight: var(--font-weight-semibold);
+  z-index: 9999;
+}
+
+.skip-link:focus {
+  top: var(--spacing-md);
+  left: var(--spacing-md);
+}
+
+.text-center {
+  text-align: center;
+}
+
+.text-muted {
+  color: var(--color-text-muted);
+}
+
+/* Focus visible polyfill for keyboard users */
+.js-focus-visible :focus:not(.focus-visible) {
+  outline: none;
+}
+
+/* Loading State */
+.loading {
+  display: inline-block;
+  width: 1em;
+  height: 1em;
+  border: 2px solid var(--color-accent-primary);
+  border-radius: 50%;
+  border-top-color: transparent;
+  animation: spin 0.8s linear infinite;
+}
+
+@keyframes spin {
+  to { transform: rotate(360deg); }
+}
+
+/* Responsive Typography */
+@media (max-width: 768px) {
+  html {
+    font-size: 14px;
+  }
+  
+  h1 {
+    font-size: var(--font-size-4xl);
+  }
+  
+  h2 {
+    font-size: var(--font-size-3xl);
+  }
+}
+
+
+================================================================================
+FILE: components.css
+PATH: ./frontend/styles/components.css
+TYPE: CSS
+SIZE: 13,966 bytes
+================================================================================
+
+# ==================== frontend/styles/components.css ====================
+/* components.css - WarpInsight Reusable Components */
+/* Path: frontend/src/styles/components.css */
+
+/* ==================== BUTTONS ==================== */
+
+/* Base Button Styles */
+.btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: var(--spacing-sm);
+  padding: var(--spacing-md) var(--spacing-xl);
+  font-size: var(--font-size-base);
+  font-weight: var(--font-weight-semibold);
+  line-height: 1;
+  border-radius: var(--radius-lg);
+  transition: all var(--transition-base);
+  text-decoration: none;
+  border: none;
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.btn:disabled {
+  cursor: not-allowed;
+  opacity: 0.5;
+}
+
+/* Primary Button */
+.btn-primary {
+  background: linear-gradient(135deg, var(--color-accent-primary) 0%, var(--color-accent-secondary) 100%);
+  color: var(--color-bg-primary);
+  box-shadow: var(--shadow-glow);
+}
+
+.btn-primary:hover:not(:disabled) {
+  transform: translateY(-2px);
+  box-shadow: 0 0 30px rgba(0, 229, 255, 0.5);
+}
+
+.btn-primary:active:not(:disabled) {
+  transform: translateY(0);
+}
+
+/* Secondary Button */
+.btn-secondary {
+  background-color: transparent;
+  color: var(--color-accent-primary);
+  border: 2px solid var(--color-accent-primary);
+}
+
+.btn-secondary:hover:not(:disabled) {
+  background-color: rgba(0, 229, 255, 0.1);
+  border-color: var(--color-accent-primary-hover);
+  color: var(--color-accent-primary-hover);
+}
+
+/* Ghost Button */
+.btn-ghost {
+  background-color: transparent;
+  color: var(--color-text-secondary);
+  padding: var(--spacing-sm) var(--spacing-md);
+}
+
+.btn-ghost:hover:not(:disabled) {
+  color: var(--color-accent-primary);
+  background-color: rgba(0, 229, 255, 0.05);
+}
+
+/* Danger Button */
+.btn-danger {
+  background: linear-gradient(135deg, #FF6B6B 0%, #EE5A6F 100%);
+  color: white;
+}
+
+.btn-danger:hover:not(:disabled) {
+  transform: translateY(-2px);
+  box-shadow: 0 0 20px rgba(255, 107, 107, 0.4);
+}
+
+/* Success Button */
+.btn-success {
+  background: linear-gradient(135deg, #00E676 0%, #00C853 100%);
+  color: var(--color-bg-primary);
+}
+
+.btn-success:hover:not(:disabled) {
+  transform: translateY(-2px);
+  box-shadow: 0 0 20px rgba(0, 230, 118, 0.4);
+}
+
+/* Button Sizes */
+.btn-sm {
+  padding: var(--spacing-sm) var(--spacing-md);
+  font-size: var(--font-size-sm);
+}
+
+.btn-lg {
+  padding: var(--spacing-lg) var(--spacing-2xl);
+  font-size: var(--font-size-lg);
+}
+
+/* Button full width */
+.btn-block {
+  width: 100%;
+}
+
+/* ==================== NAVBAR ==================== */
+
+.navbar {
+  position: fixed;
+  top: 0;
+  left: 0;
+  right: 0;
+  height: var(--header-height);
+  background-color: rgba(7, 17, 34, 0.9);
+  backdrop-filter: blur(10px);
+  border-bottom: 1px solid rgba(255, 255, 255, 0.05);
+  z-index: var(--z-sticky);
+}
+
+.navbar-container {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  height: 100%;
+}
+
+.navbar-brand {
+  display: flex;
+  align-items: center;
+  gap: var(--spacing-sm);
+  font-size: var(--font-size-xl);
+  font-weight: var(--font-weight-bold);
+  color: var(--color-text-primary);
+  text-decoration: none;
+}
+
+.navbar-brand:hover {
+  color: var(--color-accent-primary);
+}
+
+.navbar-nav {
+  display: flex;
+  align-items: center;
+  gap: var(--spacing-lg);
+  list-style: none;
+  margin: 0;
+}
+
+.navbar-link {
+  color: var(--color-text-secondary);
+  font-weight: var(--font-weight-medium);
+  transition: color var(--transition-fast);
+  padding: var(--spacing-sm) var(--spacing-md);
+  border-radius: var(--radius-md);
+}
+
+.navbar-link:hover {
+  color: var(--color-accent-primary);
+  background-color: rgba(0, 229, 255, 0.05);
+}
+
+/* Mobile Menu Toggle */
+.navbar-toggle {
+  display: none;
+  flex-direction: column;
+  gap: 4px;
+  padding: var(--spacing-sm);
+  background: transparent;
+  border: none;
+  cursor: pointer;
+}
+
+.navbar-toggle span {
+  display: block;
+  width: 24px;
+  height: 2px;
+  background-color: var(--color-text-primary);
+  transition: all var(--transition-fast);
+}
+
+@media (max-width: 768px) {
+  .navbar-nav {
+    position: fixed;
+    top: var(--header-height);
+    left: 0;
+    right: 0;
+    flex-direction: column;
+    background-color: var(--color-bg-secondary);
+    padding: var(--spacing-lg);
+    gap: var(--spacing-md);
+    transform: translateY(-100%);
+    opacity: 0;
+    visibility: hidden;
+    transition: all var(--transition-base);
+  }
+  
+  .navbar-nav.active {
+    transform: translateY(0);
+    opacity: 1;
+    visibility: visible;
+  }
+  
+  .navbar-toggle {
+    display: flex;
+  }
+}
+
+/* ==================== HERO SECTION ==================== */
+
+.hero {
+  min-height: 100vh;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  text-align: center;
+  padding: var(--spacing-4xl) var(--spacing-lg);
+  position: relative;
+  overflow: hidden;
+}
+
+.hero-content {
+  position: relative;
+  z-index: var(--z-base);
+  max-width: 900px;
+}
+
+.hero-headline {
+  font-size: var(--font-size-5xl);
+  margin-bottom: var(--spacing-lg);
+  background: linear-gradient(135deg, var(--color-text-primary) 0%, var(--color-accent-primary) 100%);
+  -webkit-background-clip: text;
+  -webkit-text-fill-color: transparent;
+  background-clip: text;
+}
+
+.hero-subheadline {
+  font-size: var(--font-size-xl);
+  color: var(--color-text-secondary);
+  margin-bottom: var(--spacing-2xl);
+  line-height: var(--line-height-relaxed);
+}
+
+.hero-cta {
+  display: flex;
+  gap: var(--spacing-lg);
+  justify-content: center;
+  flex-wrap: wrap;
+}
+
+/* Animated Background Particles */
+.hero-particles {
+  position: absolute;
+  top: 0;
+  left: 0;
+  width: 100%;
+  height: 100%;
+  pointer-events: none;
+  overflow: hidden;
+}
+
+.particle {
+  position: absolute;
+  width: 2px;
+  height: 2px;
+  background-color: var(--color-accent-primary);
+  border-radius: 50%;
+  opacity: 0.3;
+  animation: float 20s infinite ease-in-out;
+}
+
+@keyframes float {
+  0%, 100% {
+    transform: translate(0, 0);
+  }
+  25% {
+    transform: translate(20px, -20px);
+  }
+  50% {
+    transform: translate(-20px, 20px);
+  }
+  75% {
+    transform: translate(20px, 20px);
+  }
+}
+
+@media (max-width: 768px) {
+  .hero-headline {
+    font-size: var(--font-size-4xl);
+  }
+  
+  .hero-subheadline {
+    font-size: var(--font-size-lg);
+  }
+  
+  .hero-cta {
+    flex-direction: column;
+  }
+}
+
+/* ==================== FORMS ==================== */
+
+.form-group {
+  margin-bottom: var(--spacing-lg);
+}
+
+.form-label {
+  display: block;
+  font-weight: var(--font-weight-medium);
+  margin-bottom: var(--spacing-xs);
+  color: var(--color-text-secondary);
+}
+
+.form-input,
+.form-textarea,
+.form-select {
+  width: 100%;
+  padding: var(--spacing-md);
+  background-color: var(--color-bg-elevated);
+  border: 1px solid rgba(255, 255, 255, 0.1);
+  border-radius: var(--radius-md);
+  color: var(--color-text-primary);
+  font-size: var(--font-size-base);
+  transition: all var(--transition-fast);
+}
+
+.form-input:focus,
+.form-textarea:focus,
+.form-select:focus {
+  border-color: var(--color-accent-primary);
+  box-shadow: 0 0 0 3px rgba(0, 229, 255, 0.2);
+  outline: none;
+}
+
+.form-textarea {
+  min-height: 120px;
+  resize: vertical;
+}
+
+.form-error {
+  color: var(--color-error);
+  font-size: var(--font-size-sm);
+  margin-top: var(--spacing-xs);
+  display: flex;
+  align-items: center;
+  gap: var(--spacing-xs);
+}
+
+.form-help {
+  color: var(--color-text-muted);
+  font-size: var(--font-size-sm);
+  margin-top: var(--spacing-xs);
+}
+
+.form-checkbox,
+.form-radio {
+  display: flex;
+  align-items: center;
+  gap: var(--spacing-sm);
+  cursor: pointer;
+}
+
+.form-checkbox input,
+.form-radio input {
+  width: auto;
+  cursor: pointer;
+}
+
+/* Invalid state */
+.form-input.invalid,
+.form-textarea.invalid,
+.form-select.invalid {
+  border-color: var(--color-error);
+  border-width: 2px;
+}
+
+.form-input.invalid:focus,
+.form-textarea.invalid:focus,
+.form-select.invalid:focus {
+  box-shadow: 0 0 0 3px rgba(255, 107, 107, 0.2);
+}
+
+/* Valid state */
+.form-input.valid,
+.form-textarea.valid,
+.form-select.valid {
+  border-color: var(--color-success);
+}
+
+/* ==================== CARDS ==================== */
+
+.card {
+  background-color: var(--color-bg-elevated);
+  border: 1px solid rgba(255, 255, 255, 0.05);
+  border-radius: var(--radius-xl);
+  padding: var(--spacing-xl);
+  box-shadow: var(--shadow-lg);
+}
+
+.card-header {
+  margin-bottom: var(--spacing-lg);
+  padding-bottom: var(--spacing-lg);
+  border-bottom: 1px solid rgba(255, 255, 255, 0.05);
+}
+
+.card-title {
+  font-size: var(--font-size-2xl);
+  font-weight: var(--font-weight-bold);
+  color: var(--color-text-primary);
+  margin-bottom: 0;
+}
+
+.card-body {
+  color: var(--color-text-secondary);
+}
+
+.card-footer {
+  margin-top: var(--spacing-lg);
+  padding-top: var(--spacing-lg);
+  border-top: 1px solid rgba(255, 255, 255, 0.05);
+}
+
+/* ==================== MODALS ==================== */
+
+.modal-backdrop {
+  position: fixed;
+  top: 0;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  background-color: rgba(0, 0, 0, 0.8);
+  backdrop-filter: blur(4px);
+  z-index: var(--z-modal-backdrop);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: var(--spacing-lg);
+  animation: fadeIn 0.2s ease-out;
+}
+
+@keyframes fadeIn {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+
+.modal {
+  background-color: var(--color-bg-elevated);
+  border: 1px solid rgba(255, 255, 255, 0.1);
+  border-radius: var(--radius-xl);
+  max-width: 600px;
+  width: 100%;
+  max-height: 90vh;
+  overflow-y: auto;
+  box-shadow: var(--shadow-xl);
+  position: relative;
+  z-index: var(--z-modal);
+  animation: slideUp 0.3s ease-out;
+}
+
+@keyframes slideUp {
+  from {
+    opacity: 0;
+    transform: translateY(20px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+.modal-sm {
+  max-width: 400px;
+}
+
+.modal-lg {
+  max-width: 800px;
+}
+
+.modal-xl {
+  max-width: 1200px;
+}
+
+.modal-header {
+  padding: var(--spacing-xl);
+  border-bottom: 1px solid rgba(255, 255, 255, 0.05);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+
+.modal-title {
+  font-size: var(--font-size-2xl);
+  font-weight: var(--font-weight-bold);
+  margin: 0;
+}
+
+.modal-close {
+  background: transparent;
+  border: none;
+  color: var(--color-text-muted);
+  cursor: pointer;
+  font-size: var(--font-size-2xl);
+  line-height: 1;
+  padding: var(--spacing-xs);
+  transition: color var(--transition-fast);
+}
+
+.modal-close:hover {
+  color: var(--color-text-primary);
+}
+
+.modal-body {
+  padding: var(--spacing-xl);
+}
+
+.modal-footer {
+  padding: var(--spacing-xl);
+  border-top: 1px solid rgba(255, 255, 255, 0.05);
+  display: flex;
+  justify-content: flex-end;
+  gap: var(--spacing-md);
+}
+
+/* ==================== TOASTS / STATUS BANNERS ==================== */
+
+.toast-container {
+  position: fixed;
+  bottom: var(--spacing-lg);
+  right: var(--spacing-lg);
+  z-index: var(--z-toast);
+  display: flex;
+  flex-direction: column;
+  gap: var(--spacing-md);
+  pointer-events: none;
+}
+
+.toast {
+  background-color: var(--color-bg-elevated);
+  border: 1px solid rgba(255, 255, 255, 0.1);
+  border-radius: var(--radius-lg);
+  padding: var(--spacing-md) var(--spacing-lg);
+  box-shadow: var(--shadow-xl);
+  min-width: 300px;
+  max-width: 400px;
+  animation: slideIn 0.3s ease-out;
+  pointer-events: all;
+  display: flex;
+  align-items: flex-start;
+  gap: var(--spacing-md);
+}
+
+@keyframes slideIn {
+  from {
+    transform: translateX(400px);
+    opacity: 0;
+  }
+  to {
+    transform: translateX(0);
+    opacity: 1;
+  }
+}
+
+.toast.toast-exit {
+  animation: slideOut 0.3s ease-out forwards;
+}
+
+@keyframes slideOut {
+  from {
+    transform: translateX(0);
+    opacity: 1;
+  }
+  to {
+    transform: translateX(400px);
+    opacity: 0;
+  }
+}
+
+.toast-success {
+  border-left: 4px solid var(--color-success);
+}
+
+.toast-error {
+  border-left: 4px solid var(--color-error);
+}
+
+.toast-warning {
+  border-left: 4px solid var(--color-warning);
+}
+
+.toast-info {
+  border-left: 4px solid var(--color-accent-primary);
+}
+
+.toast-content {
+  flex: 1;
+}
+
+.toast-title {
+  font-weight: var(--font-weight-semibold);
+  margin-bottom: var(--spacing-xs);
+  color: var(--color-text-primary);
+}
+
+.toast-message {
+  color: var(--color-text-secondary);
+  font-size: var(--font-size-sm);
+}
+
+.toast-close {
+  background: transparent;
+  border: none;
+  color: var(--color-text-muted);
+  cursor: pointer;
+  padding: 0;
+  font-size: var(--font-size-lg);
+  line-height: 1;
+  transition: color var(--transition-fast);
+}
+
+.toast-close:hover {
+  color: var(--color-text-primary);
+}
+
+/* ==================== SPINNER / LOADER ==================== */
+
+.spinner {
+  display: inline-block;
+  width: 2rem;
+  height: 2rem;
+  border: 3px solid rgba(255, 255, 255, 0.3);
+  border-top-color: var(--color-accent-primary);
+  border-radius: 50%;
+  animation: spin 0.8s linear infinite;
+}
+
+.spinner-sm {
+  width: 1rem;
+  height: 1rem;
+  border-width: 2px;
+}
+
+.spinner-lg {
+  width: 3rem;
+  height: 3rem;
+  border-width: 4px;
+}
+
+@keyframes spin {
+  to { transform: rotate(360deg); }
+}
+
+/* Center spinner */
+.spinner-center {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 200px;
+}
+
+/* ==================== FOOTER ==================== */
+
+.footer {
+  background-color: var(--color-bg-secondary);
+  border-top: 1px solid rgba(255, 255, 255, 0.05);
+  padding: var(--spacing-2xl) 0;
+  margin-top: var(--spacing-4xl);
+}
+
+.footer-content {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: var(--spacing-lg);
+}
+
+.footer-text {
+  color: var(--color-text-muted);
+  font-size: var(--font-size-sm);
+}
+
+.footer-text p {
+  margin: 0;
+}
+
+.footer-links {
+  display: flex;
+  gap: var(--spacing-lg);
+  list-style: none;
+  margin: 0;
+}
+
+.footer-link {
+  color: var(--color-text-muted);
+  font-size: var(--font-size-sm);
+  transition: color var(--transition-fast);
+}
+
+.footer-link:hover {
+  color: var(--color-accent-primary);
+}
+
+@media (max-width: 768px) {
+  .footer-content {
+    flex-direction: column;
+    text-align: center;
+  }
+  
+  .footer-links {
+    flex-direction: column;
+    align-items: center;
+    gap: var(--spacing-md);
+  }
+}
+
+
+================================================================================
+FILE: variables.css
+PATH: ./frontend/styles/variables.css
+TYPE: CSS
+SIZE: 3,161 bytes
+================================================================================
+
+# ==================== frontend/styles/variables.css ====================
+/* ./frontend/styles/variables.css - WarpInsight Design Tokens */
+
+:root {
+  /* Colors - Futuristic Dark Theme */
+  --color-bg-primary: #071122;
+  --color-bg-secondary: #0a1929;
+  --color-bg-elevated: #0d2138;
+  
+  --color-accent-primary: #00E5FF;
+  --color-accent-primary-hover: #00B4D8;
+  --color-accent-secondary: #7C4DFF;
+  --color-accent-secondary-hover: #6A3DE8;
+  
+  --color-text-primary: #E6F0FF;
+  --color-text-secondary: #A0B4D0;
+  --color-text-muted: #6B8099;
+  
+  --color-error: #FF6B6B;
+  --color-success: #00E676;
+  --color-warning: #FFB74D;
+  
+  /* Typography */
+  --font-family-primary: -apple-system, BlinkMacSystemFont, 'Segoe UI', 'Roboto', 'Oxygen', 'Ubuntu', 'Cantarell', sans-serif;
+  --font-family-heading: 'Inter', var(--font-family-primary);
+  
+  --font-size-xs: 0.75rem;    /* 12px */
+  --font-size-sm: 0.875rem;   /* 14px */
+  --font-size-base: 1rem;     /* 16px */
+  --font-size-lg: 1.125rem;   /* 18px */
+  --font-size-xl: 1.25rem;    /* 20px */
+  --font-size-2xl: 1.5rem;    /* 24px */
+  --font-size-3xl: 1.875rem;  /* 30px */
+  --font-size-4xl: 2.25rem;   /* 36px */
+  --font-size-5xl: 3rem;      /* 48px */
+  
+  --font-weight-normal: 400;
+  --font-weight-medium: 500;
+  --font-weight-semibold: 600;
+  --font-weight-bold: 700;
+  
+  --line-height-tight: 1.25;
+  --line-height-normal: 1.5;
+  --line-height-relaxed: 1.75;
+  
+  /* Spacing */
+  --spacing-xs: 0.25rem;   /* 4px */
+  --spacing-sm: 0.5rem;    /* 8px */
+  --spacing-md: 1rem;      /* 16px */
+  --spacing-lg: 1.5rem;    /* 24px */
+  --spacing-xl: 2rem;      /* 32px */
+  --spacing-2xl: 3rem;     /* 48px */
+  --spacing-3xl: 4rem;     /* 64px */
+  --spacing-4xl: 6rem;     /* 96px */
+  
+  /* Border Radius */
+  --radius-sm: 0.25rem;    /* 4px */
+  --radius-md: 0.5rem;     /* 8px */
+  --radius-lg: 0.75rem;    /* 12px */
+  --radius-xl: 1rem;       /* 16px */
+  --radius-full: 9999px;
+  
+  /* Shadows */
+  --shadow-sm: 0 1px 2px 0 rgba(0, 0, 0, 0.3);
+  --shadow-md: 0 4px 6px -1px rgba(0, 0, 0, 0.4);
+  --shadow-lg: 0 10px 15px -3px rgba(0, 0, 0, 0.5);
+  --shadow-xl: 0 20px 25px -5px rgba(0, 0, 0, 0.6);
+  --shadow-glow: 0 0 20px rgba(0, 229, 255, 0.3);
+  
+  /* Transitions */
+  --transition-fast: 150ms ease-in-out;
+  --transition-base: 200ms ease-in-out;
+  --transition-slow: 300ms ease-in-out;
+  
+  /* Z-index layers */
+  --z-base: 1;
+  --z-dropdown: 1000;
+  --z-sticky: 1100;
+  --z-modal-backdrop: 1200;
+  --z-modal: 1300;
+  --z-toast: 1400;
+  
+  /* Layout */
+  --container-max-width: 1280px;
+  --header-height: 4rem;
+  
+  /* Focus outline */
+  --focus-outline: 2px solid var(--color-accent-primary);
+  --focus-outline-offset: 2px;
+}
+
+/* Reduced motion preferences */
+@media (prefers-reduced-motion: reduce) {
+  :root {
+    --transition-fast: 0ms;
+    --transition-base: 0ms;
+    --transition-slow: 0ms;
+  }
+  
+  * {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+  }
+}
+
+/* High contrast mode adjustments */
+@media (prefers-contrast: high) {
+  :root {
+    --color-text-primary: #FFFFFF;
+    --color-bg-primary: #000000;
+    --focus-outline: 3px solid var(--color-accent-primary);
+  }
+}
+
+
+================================================================================
+FILE: welcome.css
+PATH: ./frontend/styles/welcome.css
+TYPE: CSS
+SIZE: 4,337 bytes
+================================================================================
+
+# ==================== frontend/styles/welcome.css ====================
+/* ./frontend/styles/welcome.css - WarpInsight Welcome Page Specific Styles */
+
+/* ==================== FEATURES SECTION ==================== */
+
+.features-section {
+  padding: var(--spacing-4xl) 0;
+  background: linear-gradient(180deg, transparent 0%, var(--color-bg-secondary) 100%);
+}
+
+.features-section h2 {
+  margin-bottom: var(--spacing-3xl);
+  font-size: var(--font-size-4xl);
+  background: linear-gradient(135deg, var(--color-text-primary) 0%, var(--color-accent-primary) 100%);
+  -webkit-background-clip: text;
+  -webkit-text-fill-color: transparent;
+  background-clip: text;
+}
+
+.features-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(300px, 1fr));
+  gap: var(--spacing-xl);
+  margin-top: var(--spacing-3xl);
+}
+
+.feature-card {
+  text-align: center;
+  transition: transform var(--transition-base), box-shadow var(--transition-base);
+  border: 1px solid rgba(255, 255, 255, 0.05);
+}
+
+.feature-card:hover {
+  transform: translateY(-4px);
+  box-shadow: var(--shadow-glow);
+  border-color: rgba(0, 229, 255, 0.2);
+}
+
+.feature-icon {
+  font-size: 3rem;
+  margin-bottom: var(--spacing-lg);
+  display: block;
+}
+
+.feature-title {
+  font-size: var(--font-size-xl);
+  margin-bottom: var(--spacing-md);
+  color: var(--color-text-primary);
+}
+
+.feature-description {
+  color: var(--color-text-secondary);
+  line-height: var(--line-height-relaxed);
+  margin-bottom: 0;
+}
+
+/* ==================== SOCIAL PROOF SECTION ==================== */
+
+.social-proof-section {
+  padding: var(--spacing-4xl) 0;
+  background-color: var(--color-bg-secondary);
+}
+
+.social-proof-section h2 {
+  margin-bottom: var(--spacing-3xl);
+  font-size: var(--font-size-4xl);
+}
+
+.testimonials-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(300px, 1fr));
+  gap: var(--spacing-xl);
+  margin-top: var(--spacing-3xl);
+}
+
+.testimonial-card {
+  display: flex;
+  flex-direction: column;
+  gap: var(--spacing-lg);
+  border-left: 3px solid var(--color-accent-primary);
+}
+
+.testimonial-quote {
+  font-size: var(--font-size-lg);
+  font-style: italic;
+  color: var(--color-text-secondary);
+  line-height: var(--line-height-relaxed);
+  margin: 0;
+}
+
+.testimonial-quote p {
+  margin: 0;
+}
+
+.testimonial-author {
+  display: flex;
+  flex-direction: column;
+  gap: var(--spacing-xs);
+}
+
+.testimonial-author cite {
+  font-style: normal;
+}
+
+.testimonial-author strong {
+  color: var(--color-text-primary);
+  font-weight: var(--font-weight-semibold);
+  display: block;
+}
+
+.testimonial-role {
+  color: var(--color-text-muted);
+  font-size: var(--font-size-sm);
+  display: block;
+}
+
+/* ==================== CTA SECTION ==================== */
+
+.cta-section {
+  padding: var(--spacing-4xl) 0;
+  background: radial-gradient(circle at center, rgba(0, 229, 255, 0.05) 0%, transparent 70%);
+}
+
+.cta-section h2 {
+  font-size: var(--font-size-4xl);
+  margin-bottom: var(--spacing-lg);
+}
+
+.cta-description {
+  font-size: var(--font-size-xl);
+  color: var(--color-text-secondary);
+  margin-bottom: var(--spacing-2xl);
+  max-width: 600px;
+  margin-left: auto;
+  margin-right: auto;
+}
+
+.cta-buttons {
+  display: flex;
+  gap: var(--spacing-lg);
+  justify-content: center;
+  flex-wrap: wrap;
+}
+
+/* ==================== RESPONSIVE ADJUSTMENTS ==================== */
+
+@media (max-width: 768px) {
+  .features-section,
+  .social-proof-section,
+  .cta-section {
+    padding: var(--spacing-3xl) 0;
+  }
+  
+  .features-section h2,
+  .social-proof-section h2,
+  .cta-section h2 {
+    font-size: var(--font-size-3xl);
+  }
+  
+  .features-grid,
+  .testimonials-grid {
+    grid-template-columns: 1fr;
+    gap: var(--spacing-lg);
+  }
+  
+  .cta-description {
+    font-size: var(--font-size-lg);
+  }
+  
+  .cta-buttons {
+    flex-direction: column;
+    width: 100%;
+  }
+  
+  .cta-buttons .btn {
+    width: 100%;
+  }
+}
+
+/* ==================== ANIMATIONS ==================== */
+
+@keyframes fadeInUp {
+  from {
+    opacity: 0;
+    transform: translateY(30px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+/* Add fade-in animation to sections when they come into view */
+.features-section,
+.social-proof-section,
+.cta-section {
+  animation: fadeInUp 0.6s ease-out;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .features-section,
+  .social-proof-section,
+  .cta-section {
+    animation: none;
+  }
+  
+  .feature-card:hover {
+    transform: none;
+  }
+}
+
+
+================================================================================
+FILE: a11y.jsx
+PATH: ./frontend/utils/a11y.jsx
+TYPE: Unknown
+SIZE: 6,080 bytes
+================================================================================
+
+# ==================== frontend/utils/a11y.jsx ====================
+// .frontend/utils/a11y.js - WarpInsight Accessibility Utilities
+
+/**
+ * Announce message to screen readers using aria-live region
+ * @param {string} message - Message to announce
+ * @param {string} priority - 'polite' or 'assertive'
+ */
+export function announceToScreenReader(message, priority = 'polite') {
+  const announcement = document.getElementById('screen-reader-announcements');
+  if (!announcement) {
+    console.warn('Screen reader announcement region not found');
+    return;
+  }
+  
+  announcement.setAttribute('aria-live', priority);
+  announcement.textContent = message;
+  
+  // Clear after announcement
+  setTimeout(() => {
+    announcement.textContent = '';
+  }, 1000);
+}
+
+/**
+ * Trap focus within a container (for modals)
+ * @param {HTMLElement} container - Container element
+ * @returns {Function} Cleanup function
+ */
+export function trapFocus(container) {
+  const focusableElements = container.querySelectorAll(
+    'a[href], button:not([disabled]), textarea:not([disabled]), input:not([disabled]), select:not([disabled]), [tabindex]:not([tabindex="-1"])'
+  );
+  
+  const firstFocusable = focusableElements[0];
+  const lastFocusable = focusableElements[focusableElements.length - 1];
+  
+  function handleTabKey(e) {
+    if (e.key !== 'Tab') return;
+    
+    if (e.shiftKey) {
+      // Shift + Tab
+      if (document.activeElement === firstFocusable) {
+        e.preventDefault();
+        lastFocusable.focus();
+      }
+    } else {
+      // Tab
+      if (document.activeElement === lastFocusable) {
+        e.preventDefault();
+        firstFocusable.focus();
+      }
+    }
+  }
+  
+  container.addEventListener('keydown', handleTabKey);
+  
+  // Focus first element
+  if (firstFocusable) {
+    firstFocusable.focus();
+  }
+  
+  // Return cleanup function
+  return () => {
+    container.removeEventListener('keydown', handleTabKey);
+  };
+}
+
+/**
+ * Manage focus when opening/closing modals
+ * @param {HTMLElement} modal - Modal element
+ * @param {HTMLElement} trigger - Element that triggered modal
+ */
+export function manageFocus(modal, trigger) {
+  const previouslyFocused = trigger || document.activeElement;
+  
+  // Focus modal
+  modal.focus();
+  
+  // Return focus when modal closes
+  return () => {
+    if (previouslyFocused && previouslyFocused.focus) {
+      previouslyFocused.focus();
+    }
+  };
+}
+
+/**
+ * Detect if user is navigating with keyboard
+ * Adds 'keyboard-user' class to body
+ */
+export function detectKeyboardUser() {
+  let isKeyboardUser = false;
+  
+  function handleFirstTab(e) {
+    if (e.key === 'Tab') {
+      isKeyboardUser = true;
+      document.body.classList.add('keyboard-user');
+      window.removeEventListener('keydown', handleFirstTab);
+      window.addEventListener('mousedown', handleMouseDown);
+    }
+  }
+  
+  function handleMouseDown() {
+    isKeyboardUser = false;
+    document.body.classList.remove('keyboard-user');
+    window.removeEventListener('mousedown', handleMouseDown);
+    window.addEventListener('keydown', handleFirstTab);
+  }
+  
+  window.addEventListener('keydown', handleFirstTab);
+}
+
+/**
+ * Create accessible tooltip
+ * @param {HTMLElement} trigger - Element that triggers tooltip
+ * @param {string} content - Tooltip content
+ */
+export function createTooltip(trigger, content) {
+  const tooltipId = `tooltip-${Math.random().toString(36).substr(2, 9)}`;
+  
+  const tooltip = document.createElement('div');
+  tooltip.id = tooltipId;
+  tooltip.className = 'tooltip';
+  tooltip.setAttribute('role', 'tooltip');
+  tooltip.textContent = content;
+  tooltip.style.display = 'none';
+  
+  document.body.appendChild(tooltip);
+  trigger.setAttribute('aria-describedby', tooltipId);
+  
+  function show() {
+    tooltip.style.display = 'block';
+    const triggerRect = trigger.getBoundingClientRect();
+    tooltip.style.left = `${triggerRect.left + triggerRect.width / 2}px`;
+    tooltip.style.top = `${triggerRect.top - tooltip.offsetHeight - 8}px`;
+  }
+  
+  function hide() {
+    tooltip.style.display = 'none';
+  }
+  
+  trigger.addEventListener('mouseenter', show);
+  trigger.addEventListener('mouseleave', hide);
+  trigger.addEventListener('focus', show);
+  trigger.addEventListener('blur', hide);
+  
+  return () => {
+    trigger.removeEventListener('mouseenter', show);
+    trigger.removeEventListener('mouseleave', hide);
+    trigger.removeEventListener('focus', show);
+    trigger.removeEventListener('blur', hide);
+    tooltip.remove();
+  };
+}
+
+/**
+ * Check if prefers-reduced-motion is enabled
+ * @returns {boolean}
+ */
+export function prefersReducedMotion() {
+  return window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+}
+
+/**
+ * Check if prefers-high-contrast is enabled
+ * @returns {boolean}
+ */
+export function prefersHighContrast() {
+  return window.matchMedia('(prefers-contrast: high)').matches;
+}
+
+/**
+ * Initialize screen reader announcement region
+ */
+export function initializeA11yAnnouncements() {
+  if (document.getElementById('screen-reader-announcements')) {
+    return; // Already exists
+  }
+  
+  const announcer = document.createElement('div');
+  announcer.id = 'screen-reader-announcements';
+  announcer.className = 'sr-only';
+  announcer.setAttribute('aria-live', 'polite');
+  announcer.setAttribute('aria-atomic', 'true');
+  
+  document.body.appendChild(announcer);
+}
+
+/**
+ * Handle escape key to close modals
+ * @param {Function} closeCallback - Function to call when escape is pressed
+ * @returns {Function} Cleanup function
+ */
+export function handleEscapeKey(closeCallback) {
+  function handleKeyDown(e) {
+    if (e.key === 'Escape') {
+      closeCallback();
+    }
+  }
+  
+  document.addEventListener('keydown', handleKeyDown);
+  
+  return () => {
+    document.removeEventListener('keydown', handleKeyDown);
+  };
+}
+
+/**
+ * Ensure element is visible in viewport
+ * @param {HTMLElement} element - Element to scroll into view
+ */
+export function ensureVisible(element) {
+  if (!element) return;
+  
+  const shouldReduceMotion = prefersReducedMotion();
+  element.scrollIntoView({
+    behavior: shouldReduceMotion ? 'auto' : 'smooth',
+    block: 'nearest',
+    inline: 'nearest'
+  });
+}
+
+
+================================================================================
+FILE: vite.config.js
+PATH: ./frontend/vite.config.js
+TYPE: JavaScript
+SIZE: 1,251 bytes
+================================================================================
+
+# ==================== frontend/vite.config.js ====================
+// vite.config.js - Vite Configuration for WarpInsight (ES Module)
+// Path: frontend/vite.config.js
+
+import { defineConfig } from 'vite';
+import react from '@vitejs/plugin-react';
+import { fileURLToPath } from 'url';
+import { dirname, resolve } from 'path';
+
+const __filename = fileURLToPath(import.meta.url);
+const __dirname = dirname(__filename);
+
+export default defineConfig({
+  plugins: [react()],
+  server: {
+    port: 3000,
+    open: true,
+    proxy: {
+      '/api': {
+        target: 'http://localhost:8000',
+        changeOrigin: true,
+        secure: false,
+      }
+    }
+  },
+  build: {
+    outDir: 'dist',
+    sourcemap: true,
+    rollupOptions: {
+      output: {
+        manualChunks: {
+          vendor: ['react', 'react-dom', 'react-router-dom'],
+        }
+      }
+    }
+  },
+  resolve: {
+    alias: {
+      '@': resolve(__dirname, './src'),
+      '@components': resolve(__dirname, './src/components'),
+      '@pages': resolve(__dirname, './src/pages'),
+      '@utils': resolve(__dirname, './src/utils'),
+      '@styles': resolve(__dirname, './src/styles'),
+      '@services': resolve(__dirname, './src/services'),
+      '@constants': resolve(__dirname, './src/constants'),
+      '@hooks': resolve(__dirname, './src/hooks')
+    }
+  }
+});
+
+
+================================================================================
+FILE: requirements-dev.txt
+PATH: ./backend/requirements-dev.txt
+TYPE: Text
+SIZE: 394 bytes
+================================================================================
+
+# ==================== backend/requirements-dev.txt ====================
+# requirements-dev.txt - WarpInsight Development Dependencies
+# Path: warpinsight/backend/requirements-dev.txt
+
+# Include production requirements
+-r requirements.txt
+
+# Testing
+pytest
+pytest-asyncio
+pytest-cov
+pytest-mock
+httpx
+
+# Code Quality
+black
+flake8
+mypy
+pylint
+isort
+
+# Documentation
+mkdocs
+mkdocs-material
+
+# Debugging
+ipython
+ipdb
+
+# Database tools
+mongomock
+
+# Load testing
+locustuv 
+
+
+================================================================================
+FILE: requirements.txt
+PATH: ./backend/requirements.txt
+TYPE: Text
+SIZE: 744 bytes
+================================================================================
+
+# ==================== backend/requirements.txt ====================
+# requirements.txt - WarpInsight Backend Python Dependencies
+# Path: warpinsight/backend/requirements.txt
+
+# Web Framework
+fastapi
+uvicorn[standard]
+
+# Database
+motor
+pymongo
+
+# Authentication & Security
+python-jose[cryptography]
+passlib[bcrypt]
+python-multipart
+
+# Environment Variables
+python-dotenv
+
+# Email
+aiosmtplib
+
+# Redis for Caching & Sessions
+redis
+
+# Task Queue (for background jobs)
+celery
+
+# HTTP Client
+httpx
+
+# Validation & Settings
+pydantic
+pydantic-settings
+
+# CORS Middleware (included with FastAPI but explicit)
+# fastapi already includes this
+
+# Testing (optional - for development)
+pytest
+pytest-asyncio
+pytest-cov
+
+# Code Quality (optional - for development)
+black
+flake8
+mypy
+
+# Additional utilities
+python-dateutil
+pytz
+
+
+================================================================================
+FILE: WarpInsight - 1 - App Specification for Subscription-Based Page Analysis Service.md
+PATH: ./docs/WarpInsight - 1 - App Specification for Subscription-Based Page Analysis Service.md
+TYPE: Markdown
+SIZE: 18,598 bytes
+================================================================================
+
+# ==================== docs/WarpInsight - 1 - App Specification for Subscription-Based Page Analysis Service.md ====================
+# App Specification for Subscription-Based Page Analysis Service
+
+## Overview
+This app allows users to subscribe to a service that analyzes web pages using PageSpeed Insights API by URL, sitemap, or CSV upload of URLs. The analysis uses Page Insight or similar tools. Results are stored in a MongoDB database with proper user isolation. Users can then interact with their data through a customized AI-powered chat interface.
+
+## Technology Stack
+- **Frontend**: React (modern, futuristic, simple, accessible)
+- **Backend**: Python (FastAPI recommended for async support)
+- **Database**: MongoDB (single collections with userId indexing for multi-tenancy)
+- **Cache Layer**: Redis (session storage, rate limiting, analysis caching)
+- **Analysis Tool**: PageSpeed Insights API or equivalent
+- **Chat/AI**: OpenAI API / Anthropic Claude (configurable)
+- **Vector Store**: Pinecone/Weaviate (for semantic search over analysis results)
+- **Queue System**: Celery + Redis or RQ (background job processing)
+- **Authentication**: JWT-based with multi-factor options
+- **Accessibility**: WCAG 2.1 AA compliance minimum
+
+## Development Phases
+
+### Phase 1: MVP (Weeks 1-4)
+- Basic authentication (email/password)
+- Single URL analysis
+- Simple results dashboard
+- One subscription tier
+- Manual payment (validate market fit)
+
+### Phase 2: Core Features (Weeks 5-8)
+- CSV upload (batch processing)
+- Sitemap analysis
+- Background job processing
+- Progress tracking
+- Basic subscription management
+
+### Phase 3: Advanced Features (Weeks 9-12)
+- AI chat interface with RAG
+- Multiple 2FA methods
+- Remember device functionality
+- Advanced subscription tiers
+
+### Phase 4: Enterprise Features (Weeks 13+)
+- Team accounts
+- API access
+- White-label options
+- Advanced analytics
+
+## Frontend Requirements
+
+### General
+- Modern, futuristic, but simple UI design
+- WCAG 2.1 AA accessibility standards minimum
+- Keyboard navigation for all interactive elements
+- Screen reader support with proper ARIA labels
+- Color contrast ratios meeting accessibility guidelines
+- Responsive design for desktop, tablet, and mobile
+- Progressive Web App (PWA) considerations
+
+### Pages and Features
+
+#### 1. Welcome Page
+- Hero section with value proposition
+- Buttons for:
+  - Request More Information
+  - Request a Demo
+  - View Subscriptions
+  - Login
+  - Create an Account
+- Feature highlights with accessibility-friendly icons
+- Social proof / testimonials section
+
+#### 2. Request More Information Page
+- Form to collect user contact info and inquiry details
+- Fields: Name, Email, Company (optional), Message
+- Submit button with loading state
+- Success confirmation with toast notification
+- Error handling with descriptive messages
+
+#### 3. Request a Demo Page
+- Form to schedule or request a demo
+- Fields: Name, Email, Company, Preferred Date/Time, Use Case
+- Calendar picker (accessible)
+- Submit button with confirmation message
+- Option for immediate sandbox access (Phase 2+)
+
+#### 4. Subscriptions Page
+- **Subscription Tiers:**
+  - **Starter**: 100 URL analyses/month, 7-day data retention, email support
+  - **Professional**: 1,000 URL analyses/month, 30-day retention, chat support, CSV upload
+  - **Enterprise**: Unlimited analyses, 1-year retention, priority support, API access, team accounts
+- Visual comparison table (accessible)
+- Stripe integration for payment
+- Upgrade/downgrade flows
+- Usage monitoring dashboard
+
+#### 5. Login Page
+- User login form (email, password)
+- "Remember this device" checkbox (Phase 3)
+- Forgot password link
+- 2FA challenge flow (Phase 3)
+- Social login options (optional, Phase 4)
+
+#### 6. Create Account Page
+- User registration form (name, email, password, confirm password)
+- Password strength indicator
+- Terms of service acceptance
+- Email verification flow
+- Validation and error handling
+- Optional: Company information for trial tier qualification
+
+#### 7. Dashboard (Post-login)
+- **Analysis Submission:**
+  - Single URL input with validation
+  - CSV upload (max 10,000 URLs, .csv format)
+  - Sitemap URL input with auto-discovery
+- **Job Queue Display:**
+  - Active analyses with progress bars
+  - Estimated completion time
+  - Pause/resume/cancel controls
+- **Results Summary:**
+  - Recent analyses with key metrics
+  - Filterable/sortable table
+  - Export options (CSV, PDF)
+  - Historical trend charts
+- **Usage Statistics:**
+  - Current month usage vs. limit
+  - Historical usage graph
+  - Upgrade prompts when nearing limits
+
+#### 8. Customized Chat Interface (Phase 3)
+- Chat UI to interact with analyzed data
+- **AI Integration:**
+  - RAG (Retrieval Augmented Generation) approach
+  - Semantic search over user's analysis results
+  - Context-aware responses with citations to specific analyses
+- **Features:**
+  - Conversation history
+  - Suggested questions/prompts
+  - Copy/export chat responses
+  - Accessibility: keyboard navigation, screen reader announcements
+- **Example Queries:**
+  - "What are my slowest pages?"
+  - "Show trends in Core Web Vitals over the last month"
+  - "Which pages have accessibility issues?"
+
+#### 9. Settings Page (Phase 3)
+- Account information management
+- 2FA enrollment/management
+- Remembered devices list with revocation
+- API key generation (Enterprise tier)
+- Notification preferences
+- Data export/deletion requests (GDPR compliance)
+
+## Backend Requirements
+
+### API Endpoints
+
+#### Authentication
+- `POST /api/auth/register` - Create new account with email verification
+- `POST /api/auth/login` - Login with email/password
+- `POST /api/auth/logout` - Invalidate session
+- `POST /api/auth/forgot-password` - Initiate password reset
+- `POST /api/auth/reset-password` - Complete password reset
+- `POST /api/auth/verify-email` - Confirm email address
+- `POST /api/auth/2fa/enroll` - Enable 2FA (TOTP/SMS/Email)
+- `POST /api/auth/2fa/verify` - Verify 2FA code
+- `POST /api/auth/2fa/disable` - Disable 2FA
+- `POST /api/auth/backup-codes/generate` - Generate backup codes
+- `POST /api/auth/device/remember` - Remember device token
+- `DELETE /api/auth/device/:deviceId` - Forget device
+
+#### User Data Management
+- `GET /api/user/profile` - Fetch user profile
+- `PUT /api/user/profile` - Update user profile
+- `GET /api/user/usage` - Get current usage statistics
+- `GET /api/user/analyses` - List user's analysis results (paginated, filtered)
+- `GET /api/user/analyses/:id` - Get specific analysis details
+- `DELETE /api/user/analyses/:id` - Delete analysis result
+- `POST /api/user/export` - Request data export
+
+#### Analysis Processing
+- `POST /api/analysis/url` - Submit single URL for analysis
+- `POST /api/analysis/csv` - Upload CSV for batch analysis
+- `POST /api/analysis/sitemap` - Submit sitemap URL for analysis
+- `GET /api/analysis/jobs` - List active and completed jobs
+- `GET /api/analysis/jobs/:jobId` - Get job status and progress
+- `POST /api/analysis/jobs/:jobId/pause` - Pause job
+- `POST /api/analysis/jobs/:jobId/resume` - Resume job
+- `DELETE /api/analysis/jobs/:jobId` - Cancel job
+
+#### Subscriptions
+- `GET /api/subscriptions/plans` - List available plans
+- `POST /api/subscriptions/subscribe` - Create subscription
+- `PUT /api/subscriptions/change-plan` - Upgrade/downgrade
+- `DELETE /api/subscriptions/cancel` - Cancel subscription
+- `GET /api/subscriptions/current` - Get current subscription details
+- `POST /api/subscriptions/webhook` - Stripe webhook handler
+
+#### Chat Interface (Phase 3)
+- `POST /api/chat/message` - Send message, receive AI response
+- `GET /api/chat/history` - Retrieve conversation history
+- `DELETE /api/chat/history` - Clear conversation history
+- `GET /api/chat/suggestions` - Get suggested questions based on user data
+
+#### Public Endpoints
+- `POST /api/public/request-info` - Submit information request
+- `POST /api/public/request-demo` - Submit demo request
+- `GET /api/public/health` - Health check endpoint
+
+### Data Storage
+
+#### MongoDB Collections
+**users**
+```javascript
+{
+  _id: ObjectId,
+  email: String (unique, indexed),
+  passwordHash: String,
+  name: String,
+  company: String,
+  emailVerified: Boolean,
+  createdAt: Date,
+  updatedAt: Date,
+  // 2FA fields (Phase 3)
+  totpSecret: String (encrypted),
+  phone: String,
+  mfaMethods: Array<String>, // ['totp', 'email', 'sms']
+  backupCodes: Array<String> (hashed),
+  rememberDevices: Array<{
+    deviceId: String,
+    deviceName: String,
+    createdAt: Date,
+    lastUsed: Date,
+    token: String (hashed)
+  }>
+}
+```
+
+**analysis_results** (single collection, NOT per-user)
+```javascript
+{
+  _id: ObjectId,
+  userId: ObjectId (indexed),
+  url: String (indexed),
+  jobId: String (indexed),
+  timestamp: Date (indexed),
+  metrics: {
+    performanceScore: Number,
+    accessibilityScore: Number,
+    bestPracticesScore: Number,
+    seoScore: Number,
+    lcp: Number, // Largest Contentful Paint
+    fid: Number, // First Input Delay
+    cls: Number, // Cumulative Layout Shift
+    fcp: Number, // First Contentful Paint
+    tti: Number, // Time to Interactive
+    // ... additional PageSpeed metrics
+  },
+  issues: Array<{
+    category: String,
+    severity: String,
+    description: String,
+    recommendation: String
+  }>,
+  metadata: {
+    device: String, // 'mobile' | 'desktop'
+    connection: String,
+    analysisVersion: String
+  },
+  rawData: Object, // Full PageSpeed response (for chat context)
+  embeddings: Array<Number> // Vector embeddings for semantic search (Phase 3)
+}
+```
+
+**analysis_jobs**
+```javascript
+{
+  _id: ObjectId,
+  userId: ObjectId (indexed),
+  jobId: String (unique, indexed),
+  type: String, // 'single_url', 'csv', 'sitemap'
+  status: String, // 'queued', 'processing', 'paused', 'completed', 'failed'
+  progress: {
+    total: Number,
+    completed: Number,
+    failed: Number,
+    currentUrl: String
+  },
+  urls: Array<String>, // URLs to process
+  results: Array<ObjectId>, // References to analysis_results
+  createdAt: Date,
+  startedAt: Date,
+  completedAt: Date,
+  estimatedCompletionTime: Date,
+  errors: Array<{
+    url: String,
+    error: String,
+    timestamp: Date
+  }>
+}
+```
+
+**subscriptions**
+```javascript
+{
+  _id: ObjectId,
+  userId: ObjectId (unique, indexed),
+  planId: String, // 'starter', 'professional', 'enterprise'
+  status: String, // 'active', 'past_due', 'canceled', 'trialing'
+  stripeCustomerId: String,
+  stripeSubscriptionId: String,
+  currentPeriodStart: Date,
+  currentPeriodEnd: Date,
+  usage: {
+    currentMonth: Number,
+    limit: Number,
+    resetDate: Date
+  },
+  paymentMethod: Object,
+  cancelAtPeriodEnd: Boolean,
+  createdAt: Date,
+  updatedAt: Date
+}
+```
+
+**requests** (info/demo requests)
+```javascript
+{
+  _id: ObjectId,
+  type: String, // 'info' | 'demo'
+  name: String,
+  email: String,
+  company: String,
+  message: String,
+  preferredDate: Date, // for demo requests
+  status: String, // 'new', 'contacted', 'converted', 'closed'
+  createdAt: Date
+}
+```
+
+**chat_conversations** (Phase 3)
+```javascript
+{
+  _id: ObjectId,
+  userId: ObjectId (indexed),
+  messages: Array<{
+    role: String, // 'user' | 'assistant'
+    content: String,
+    timestamp: Date,
+    sources: Array<ObjectId> // References to analysis_results used
+  }>,
+  createdAt: Date,
+  updatedAt: Date
+}
+```
+
+### Background Job Processing
+
+#### Analysis Worker Architecture
+- **Queue System**: Celery + Redis or RQ
+- **Job Chunking**: Process URLs in batches of 10-50
+- **Rate Limiting**: 
+  - PageSpeed Insights API: 25,000 requests/day per project
+  - Implement exponential backoff for rate limit errors
+  - Queue management for concurrent users
+- **Progress Tracking**: 
+  - Real-time updates via WebSocket
+  - Incremental results display
+  - Pause/resume capability
+- **Error Handling**:
+  - Retry logic for transient failures (3 attempts)
+  - Skip and log permanent failures
+  - Continue processing remaining URLs
+- **Caching Strategy**:
+  - Cache PageSpeed results for 24 hours per URL
+  - Reduce API calls for duplicate URLs
+  - Redis for cache storage
+
+### Security
+
+#### Authentication & Authorization
+- JWT tokens with short expiration (15 minutes)
+- Refresh token rotation
+- HttpOnly, Secure, SameSite cookies
+- CSRF protection
+- Rate limiting on authentication endpoints (5 attempts per 15 minutes)
+
+#### Data Protection
+- Passwords hashed with bcrypt (cost factor 12)
+- Sensitive data encrypted at rest (AES-256)
+- TLS 1.3 for data in transit
+- API key management (Enterprise tier)
+- Input validation and sanitization on all endpoints
+- SQL injection prevention (parameterized queries)
+- XSS protection (Content Security Policy)
+
+#### Privacy & Compliance
+- GDPR compliance:
+  - Data export functionality
+  - Right to deletion
+  - Consent management
+- Data retention policies per subscription tier
+- Audit logging for sensitive operations
+
+### Rate Limiting Strategy
+- **Authentication**: 5 attempts per 15 minutes per IP
+- **API Endpoints**: 
+  - Starter: 100 requests/hour
+  - Professional: 1,000 requests/hour
+  - Enterprise: 10,000 requests/hour
+- **Analysis Submission**: Based on subscription tier limits
+- **Chat Interface**: 50 messages/hour (prevent abuse)
+
+### Monitoring & Observability
+- Structured logging (JSON format)
+- Request tracing with correlation IDs
+- Error tracking (Sentry or similar)
+- Performance monitoring (APM)
+- Key metrics:
+  - API response times
+  - PageSpeed API quota usage
+  - Job queue length and processing time
+  - Cache hit rates
+  - Authentication success/failure rates
+  - Subscription conversion funnel
+
+## AI Chat Interface (Phase 3)
+
+### Architecture
+- **LLM Provider**: OpenAI GPT-4 or Anthropic Claude (configurable)
+- **RAG Implementation**:
+  - Vector embeddings of analysis results
+  - Semantic search using Pinecone/Weaviate
+  - Context injection with top-k relevant analyses
+  - Citation of sources in responses
+
+### Data Preparation
+- Generate embeddings for each analysis result
+- Index by userId for efficient retrieval
+- Update embeddings on new analyses
+- Periodic re-indexing for schema changes
+
+### Prompt Engineering
+- System prompt with role definition
+- Context injection with relevant analysis data
+- User intent classification
+- Response formatting guidelines
+- Safety guardrails
+
+### Features
+- Natural language queries about PageSpeed data
+- Trend analysis over time periods
+- Comparative analysis across pages
+- Actionable recommendations
+- Export insights to reports
+
+## Accessibility Considerations
+
+### WCAG 2.1 AA Compliance
+- Semantic HTML5 elements
+- ARIA labels and roles where needed
+- Keyboard navigation (Tab, Enter, Escape, Arrow keys)
+- Focus management (visible focus indicators, focus trapping in modals)
+- Skip links for main content
+- Color contrast ratio ≥ 4.5:1 for normal text, ≥ 3:1 for large text
+- Text alternatives for images and icons
+- Captions/transcripts for media (if applicable)
+- Responsive text sizing (support browser zoom up to 200%)
+- No reliance on color alone for information
+
+### Screen Reader Support
+- Descriptive link text (avoid "click here")
+- Form labels properly associated
+- Error messages announced via aria-live regions
+- Status updates and notifications announced
+- Table headers properly marked
+- Heading hierarchy (h1-h6)
+
+### Testing
+- Automated: axe-core, Lighthouse accessibility audit
+- Manual: Keyboard-only navigation testing
+- Screen reader testing: NVDA, JAWS, VoiceOver
+- User testing with people with disabilities
+
+## Additional Technical Considerations
+
+### Cost Management
+- **PageSpeed Insights API**: Free tier = 25,000 queries/day
+  - Monitor daily usage
+  - Implement quotas per subscription tier
+  - Alert when approaching limits
+- **LLM API Costs**: 
+  - Estimate $0.01-0.10 per chat message (depending on context size)
+  - Set message limits per subscription tier
+  - Cache common queries
+- **Infrastructure**:
+  - MongoDB Atlas: ~$57/month (M10 cluster)
+  - Redis: ~$15/month (managed)
+  - Hosting: ~$50-200/month (depending on scale)
+
+### Scalability Plan
+- Horizontal scaling of API servers
+- Database read replicas for analysis queries
+- CDN for static assets
+- Background job worker auto-scaling
+- Rate limiting and throttling
+- Caching layer optimization
+
+### Data Retention & Archival
+- **Starter**: 7-day rolling retention, then auto-delete
+- **Professional**: 30-day retention
+- **Enterprise**: 1-year retention
+- Archive to cold storage (S3 Glacier) after retention period
+- User-initiated export before deletion
+
+### Error Recovery
+- Automatic retry for failed analyses (max 3 attempts)
+- Graceful degradation when PageSpeed API is down
+- Queue persistence (Redis AOF/RDB)
+- Partial result saving (show what completed successfully)
+- User notification on job failures with error details
+
+### Testing Strategy
+- **Unit Tests**: 80%+ coverage target
+- **Integration Tests**: API endpoint testing
+- **E2E Tests**: Critical user flows (signup, analysis, subscription)
+- **Accessibility Tests**: Automated (axe) + manual
+- **Load Tests**: Simulate 100+ concurrent users
+- **Security Tests**: OWASP Top 10 scanning
+
+## Deployment & DevOps
+
+### Environments
+- **Development**: Local Docker Compose
+- **Staging**: Auto-deploy on merge to `main`
+- **Production**: Manual approval, blue-green deployment
+
+### CI/CD Pipeline
+1. Lint (ESLint, Flake8)
+2. Unit tests
+3. Integration tests
+4. Accessibility tests
+5. Build Docker images
+6. Push to registry
+7. Deploy to staging
+8. Smoke tests
+9. Manual approval
+10. Deploy to production
+
+### Monitoring Alerts
+- API error rate > 5%
+- Response time > 2 seconds (p95)
+- PageSpeed API quota > 80%
+- Job queue length > 1000
+- Database connection pool exhaustion
+- Authentication failure spike (> 20% in 5 minutes)
+- Subscription webhook failures
+
+## Success Metrics
+
+### Product KPIs
+- Monthly Active Users (MAU)
+- Subscription conversion rate
+- Customer churn rate
+- Net Promoter Score (NPS)
+- Average analyses per user
+- Chat interface engagement rate
+
+### Technical KPIs
+- API uptime (target: 99.9%)
+- Average response time (target: < 500ms)
+- Job completion rate (target: > 98%)
+- PageSpeed API success rate
+- Cache hit rate (target: > 60%)
+
+---
+
+## Summary
+
+This enhanced specification provides a comprehensive roadmap for building WarpInsight as a production-ready, scalable, accessible SaaS application. The phased approach ensures early market validation while maintaining a clear path to advanced features. Key differentiators include best-in-class accessibility, AI-powered insights, and flexible subscription tiers.
+
+**Next Steps:**
+1. Set up development environment
+2. Implement Phase 1 MVP features
+3. Beta testing with 10-20 users
+4. Gather feedback and iterate
+5. Launch Phase 2 with subscription management
+6. Scale infrastructure based on user growth
+
+
+================================================================================
+FILE: WarpInsight - 2 - Project Scaffold.md
+PATH: ./docs/WarpInsight - 2 - Project Scaffold.md
+TYPE: Markdown
+SIZE: 7,850 bytes
+================================================================================
+
+# ==================== docs/WarpInsight - 2 - Project Scaffold.md ====================
+### WarpInsight — Project Scaffold
+
+#### Purpose
+This Markdown document provides a recommended project scaffold (directory + file hierarchy) with short descriptions for each entry. It covers frontend (React), backend (Python), infra/deployment, docs, and tests. Use it as a blueprint to create files and wire the app together.
+
+### Top-level
+
+warpinsight/
+├─ README.md # project overview, dev run instructions
+├─ LICENSE
+├─ .env.example # example env vars for local dev
+├─ docs/ # product/spec docs and Markdown files
+├─ frontend/ # React application
+├─ backend/ # Python API & worker services
+├─ infra/ # docker / k8s / deployment scripts
+├─ scripts/ # helper scripts (seed DB, reset env, dev helpers)
+├─ ci/ # CI/CD pipeline configs
+└─ tests/ # cross-cutting integration / e2e tests
+
+
+### Docs
+docs/
+
+
+
+### Frontend
+frontend/
+├─ package.json
+├─ public/
+│ ├─ index.html
+│ ├─ manifest.json
+│ └─ favicon.ico
+└─ src/
+├─ assets/ # images, icons, fonts
+├─ styles/
+│ ├─ variables.css
+│ ├─ base.css
+│ ├─ components.css
+│ └─ accessibility.css
+├─ i18n/ # translation JSONs for localization
+├─ constants/
+│ ├─ routes.js
+│ └─ ui.js
+├─ utils/
+│ ├─ validators.js
+│ ├─ formatters.js
+│ └─ a11y.js # focus utilities, announce helpers
+├─ services/
+│ ├─ apiClient.js # wrapper for HTTP calls, token handling
+│ ├─ authService.js # login, logout, token refresh helpers
+│ ├─ subscriptionsService.js
+│ ├─ analysisService.js # upload CSV, submit URL/sitemap
+│ └─ chatService.js # chat interactions for user data
+├─ hooks/
+│ ├─ useAuth.js # auth state and guard
+│ ├─ useFetch.js
+│ ├─ useModal.js
+│ └─ useRememberDevice.js
+├─ components/
+│ ├─ layout/
+│ │ ├─ NavBar.jsx # accessible nav
+│ │ ├─ Footer.jsx
+│ │ └─ SkipLink.jsx
+│ ├─ ui/
+│ │ ├─ CTAButton.jsx # primary/secondary/ghost variants (ARIA)
+│ │ ├─ AccessibleModal.jsx # focus trap, returns focus
+│ │ ├─ Toast/StatusBanner.jsx # aria-live regions
+│ │ └─ Spinner/Loader.jsx
+│ ├─ hero/
+│ │ └─ Hero.jsx # headline, subheadline, CTAs
+│ ├─ forms/
+│ │ ├─ LoginForm.jsx
+│ │ ├─ RequestInfoForm.jsx
+│ │ ├─ RequestDemoForm.jsx
+│ │ ├─ SubscriptionCard.jsx
+│ │ ├─ OTPInput.jsx # single-field or multi-digit variant
+│ │ └─ BackupCodesDisplay.jsx
+│ └─ pages/
+│ ├─ WelcomePage.jsx
+│ ├─ LoginPage.jsx
+│ ├─ ForgotPasswordPage.jsx
+│ ├─ RequestInfoPage.jsx
+│ ├─ RequestDemoPage.jsx
+│ ├─ SubscriptionsPage.jsx
+│ ├─ DashboardPage.jsx # upload CSV, submit URL/sitemap, results summary
+│ ├─ ChatPage.jsx # custom chat UI to query user data
+│ ├─ SettingsPage.jsx # account, 2FA management, remembered devices
+│ └─ NotFoundPage.jsx
+├─ pages/ # routing mount points if separate
+├─ App.jsx # top-level routing & providers
+├─ index.jsx # app bootstrap
+└─ tests/
+├─ unit/ # component unit tests
+├─ a11y/ # automated accessibility checks (axe)
+└─ e2e/ # Cypress / Playwright stubs
+
+
+### Backend
+backend/
+├─ pyproject.toml or requirements.txt
+├─ .env.example
+└─ app/
+├─ main.py / app.py # API server bootstrap (FastAPI / Flask recommended)
+├─ config.py # env var handling; secrets
+├─ logging_config.py
+├─ routes/
+│ ├─ auth.py # login, 2FA endpoints, forgot-password
+│ ├─ users.py # profile, account settings
+│ ├─ subscriptions.py # plans, subscribe, manage
+│ ├─ analysis.py # submit url, sitemap, upload csv, analysis status
+│ ├─ chat.py # chat endpoints (prompt handling, context builder)
+│ └─ public.py # request-info, request-demo public endpoints
+├─ services/
+│ ├─ auth_service.py # credential verification, session issuance
+│ ├─ totp_service.py # TOTP secret generation & validation
+│ ├─ otp_service.py # email/sms OTP generation & validation
+│ ├─ email_service.py # send emails (verification, OTP, notifications)
+│ ├─ sms_service.py # send SMS (provider abstraction)
+│ ├─ page_insight_service.py # call Page Insight, normalize results
+│ ├─ analysis_worker.py # background task runner for page analysis
+│ └─ chat_service.py # LLM integration + retrieval from user collection
+├─ models/
+│ ├─ user.py # user model wrapper for Mongo documents
+│ ├─ analysis_result.py # schema for stored results
+│ └─ subscription.py # subscription status & metadata
+├─ db/
+│ ├─ mongo.py # connection helper, indexes
+│ └─ migrations/ or scripts/
+├─ auth/
+│ ├─ jwt.py # token creation/validation
+│ ├─ session_store.py # remember-device tokens
+│ └─ password_utils.py # hashes, salt
+├─ workers/
+│ ├─ worker.py # Celery / RQ / background task runner
+│ └─ tasks/
+│ ├─ analyze_page.py
+│ └─ batch_csv_processor.py
+├─ schemas/ # Pydantic or Marshmallow request/response schemas
+├─ utils/
+│ ├─ validators.py
+│ ├─ rate_limiter.py
+│ └─ security.py # encryption helpers, KMS wrapper
+└─ tests/
+├─ unit/
+├─ integration/
+└─ e2e/
+
+
+### Infra
+infra/
+├─ docker/
+│ ├─ Dockerfile.frontend
+│ ├─ Dockerfile.backend
+│ └─ docker-compose.yml # local dev composition (frontend, backend, mongo, redis)
+├─ k8s/ # manifests for prod
+│ ├─ deployments/
+│ ├─ services/
+│ └─ ingresses/
+├─ terraform/ # optional — cloud infra provisioning
+├─ nginx/ or traefik/ # reverse proxy configs
+├─ secrets/ # guidance (don’t store secrets in repo)
+└─ certificates/ # TLS guidance
+
+
+### Database & Collections (MongoDB)
+MongoDB Collections:
+├─ users
+│ └─ { _id, email, passwordHash, totpSecret(encrypted), phone, methods:[], backupCodes(hashed), rememberDevices:[] }
+├─ analysis_results
+│ └─ { _id, userId, url, timestamp, metrics:{}, metadata:{} }
+├─ subscriptions
+│ └─ { _id, userId, planId, status, providerSubscriptionId, nextBillingDate }
+├─ requests (request_info, request_demo)
+└─ sessions / tokens (if needed for device tokens, revocation)
+
+
+### API Endpoints (Concise)
+POST /api/auth/login
+POST /api/auth/2fa/challenge
+POST /api/auth/2fa/verify
+POST /api/auth/2fa/enroll
+POST /api/auth/2fa/disable
+POST /api/auth/backup-codes/generate
+POST /api/request-info
+POST /api/request-demo
+GET /api/subscriptions/plans
+POST /api/subscriptions/subscribe
+GET /api/user/analysis
+POST /api/user/analysis/submit
+GET /api/user/analysis/status/:jobId
+POST /api/chat/message
+
+
+### Security & Secrets
+Environment Variables (examples):
+├─ MONGODB_URI
+├─ JWT_SECRET
+├─ SMTP_URL / EMAIL_API_KEY
+├─ SMS_PROVIDER_KEY
+├─ PAGE_INSIGHT_API_KEY
+├─ KMS_KEY / ENCRYPTION_KEY
+└─ STRIPE_API_KEY (for subscriptions)
+
+
+### Tests & QA
+tests/
+├─ frontend/tests/unit
+├─ frontend/tests/a11y
+├─ backend/tests/unit
+├─ backend/tests/integration
+├─ e2e/
+└─ perf/load tests
+
+
+### CI/CD & Deployment
+ci/
+├─ pipeline.yml # run lint, unit tests, a11y checks, build artifacts
+└─ publish artifacts to registry
+Deployment stages:
+├─ staging — automated deploy on merge to main
+└─ production — gated deploy with manual approval
+Monitoring & logging:
+├─ Centralized logging (ELK/Datadog), health checks, error alerting
+└─ Track auth and 2FA events; alert on abnormal spikes
+
+
+### README (Developer Quick Start)
+README.md should include:
+├─ prerequisites (Node, Python, Mongo, Redis)
+├─ local dev run (docker-compose up)
+├─ setting environment vars (.env example)
+├─ running tests (frontend / backend)
+└─ how to seed sample data & create test user with 2FA enabled
+
+
+================================================================================
+FILE: WarpInsight - 3 - Login Page & Authentication Flows.md
+PATH: ./docs/WarpInsight - 3 - Login Page & Authentication Flows.md
+TYPE: Markdown
+SIZE: 14,245 bytes
+================================================================================
+
+# ==================== docs/WarpInsight - 3 - Login Page & Authentication Flows.md ====================
+### LOGIN_PAGE.md — WarpInsight Login Page & Authentication Flows
+
+#### Purpose
+This document is the product and implementation specification for the WarpInsight Login page and all associated authentication flows, including Two‑Factor Authentication (2FA) by TOTP (Authenticator), Email OTP, and SMS OTP. It contains detailed user flows, UI content and microcopy, accessibility requirements, backend endpoint responsibilities, security recommendations, error messages, QA checklist, telemetry events, and edge-case handling. No implementation code is included.
+
+#### Scope
+Covers:
+- Login page UX and content
+- 2FA challenge flows (TOTP, Email OTP, SMS OTP)
+- 2FA enrollment and management flows
+- Backup codes, recovery, and forgot-password interactions
+- Remember-device behavior
+- Error handling, accessibility, security, and QA
+
+---
+
+### 1) High-level page list
+#### Pages/Views
+- Login Page (primary)
+- 2FA Challenge (modal or dedicated page)
+- Forgot Password (reset request & reset confirmation)
+- 2FA Enrollment / Manage 2FA (Account Settings)
+- Backup Codes Display / Regenerate
+- 2FA Recovery / Support contact flow
+
+---
+
+### 2) Key goals & non-functional requirements
+- Fast, accessible login flow with minimal friction.
+- Strong security: encrypted secrets, short-lived OTPs, rate-limiting, secure session cookies.
+- Support three 2FA methods: Authenticator (TOTP), Email OTP, and SMS OTP.
+- Clear microcopy to reduce confusion (masked contact info, TTL timers, helpful errors).
+- Full keyboard and screen-reader accessibility.
+- Provide recovery options (backup codes, support) without weakening security.
+
+---
+
+### 3) Primary user flows (step-by-step)
+
+#### 3.1 Login flow (credential verification + conditional 2FA)
+1. User navigates to Login page.
+2. User enters Email and Password.
+3. User optionally checks "Remember this device for 30 days".
+4. User clicks “Log in”.
+5. Backend validates credentials:
+   - If invalid: return generic error (do not reveal account existence).
+   - If valid and 2FA not enabled: issue session token/cookie → redirect to Dashboard.
+   - If valid and 2FA enabled: respond with 2FA required status → show 2FA Challenge view.
+6. On 2FA success: issue session token/cookie (HttpOnly, Secure), and apply “remember device” if selected.
+7. On repeated failures: apply throttling/lockout, show recovery options.
+
+UX notes:
+- Keep the initial login single-column and focused.
+- After successful password verification, do not pre-fill or auto-issue session without 2FA verification.
+- Show masked contact (e.g., email e•••@domain.com, phone +1 (•••) 555‑1234) when indicating where code was sent.
+
+---
+
+#### 3.2 2FA Challenge flow — common shell
+(Used for TOTP, Email OTP, SMS OTP)
+1. Present 2FA Challenge screen/modal.
+   - Title: “Two‑Factor Authentication”
+   - Description: “Enter the code from your Authenticator app or the code we sent to your email/phone.”
+   - Prominent input for the verification code.
+   - Submit button: “Verify”.
+   - Secondary actions:
+     - “Resend code” (for Email/SMS)
+     - “Use a different method” (if multiple methods enrolled)
+     - “Use a backup code”
+     - “Cancel / Return to login”
+2. Accept common input behaviors:
+   - Allow paste.
+   - Trim whitespace.
+   - Accept numbers-only for numeric OTPs.
+3. On success → issue session token and redirect.
+4. On failure → show an accessible error; after N failures, throttle or lock.
+
+Accessibility:
+- OTP input has aria-label: “Two-factor authentication code”.
+- Use aria-live regions for dynamic messages (code sent, code expired, rate limits).
+- Move focus to the OTP input upon dialog open and when new code is sent.
+
+---
+
+#### 3.3 TOTP (Authenticator app) challenge
+1. After password verification, if Authenticator is the selected method:
+   - Prompt: “Open your Authenticator app and enter the 6‑digit code.”
+   - No code is sent by server; user supplies the code from their device.
+2. Verify TOTP against stored secret (allow small time skew).
+3. On repeated failures, suggest alternate methods or backup codes.
+
+Security note:
+- Validate codes server-side using industry standard TOTP (RFC 6238) handling.
+
+---
+
+#### 3.4 Email OTP challenge
+1. After password verification or enrollment, server sends a time-limited numeric code to the user’s email.
+2. Display a message: “A verification code was sent to e•••@domain.com. Code expires in 5:00.”
+3. Provide “Resend code” with rate limits and countdown until next allowed resend.
+4. On verify success → continue to session issuance.
+
+Rate limiting:
+- Default: allow a resend every 30–60 seconds; max X attempts per hour (configurable).
+
+---
+
+#### 3.5 SMS OTP challenge
+1. After password verification or enrollment, server sends a time-limited numeric code to the user’s phone number.
+2. UI displays masked phone and TTL, with “Resend code” and “Use a different method” options.
+3. On verify success → issue session.
+
+Security note:
+- Recommend TOTP as stronger option; show informational microcopy about SMS risks (SIM swap).
+
+---
+
+### 4) 2FA Enrollment & Management flows
+
+#### 4.1 Enrollment overview
+- Location: Settings → Security → Two‑Factor Authentication
+- Steps:
+  1. User selects method(s) to enroll: Authenticator (TOTP), Email, SMS.
+  2. For each selected method, require verification before marking as active.
+  3. After at least one method verified, allow generation of Backup Codes.
+  4. Show list of active methods with last-used timestamps.
+
+#### 4.2 Authenticator (TOTP) enrollment steps
+1. Show QR payload (QR code) and plain secret string (both).
+2. Provide alt text for QR and a plaintext secret for users who cannot scan.
+3. Require the user to confirm by entering a current TOTP code from their app.
+4. On successful verification → mark TOTP method active.
+
+Microcopy:
+- “Scan this QR code with your Authenticator app. If you cannot scan, copy this code: XXXXXX.”
+- QR alt text: “QR code to add WarpInsight to your authenticator app. If you cannot scan, copy this code: XXXXXX.”
+
+#### 4.3 Email enrollment
+1. Send a one-time verification code to the user’s email.
+2. Ask user to enter code in the UI to confirm.
+3. On success → email method active.
+
+#### 4.4 SMS enrollment
+1. Ask for phone number (E.164 validated); include country code UI.
+2. Send verification SMS and require entry.
+3. On success → SMS method active.
+
+#### 4.5 Backup codes generation
+- After enabling 2FA, generate a set (e.g., 10) of single-use backup codes.
+- Show them once with strong copy to save offline.
+- Provide “Download” and “Copy” options and require a confirmation click (e.g., “I have saved these codes”) to dismiss.
+
+Management:
+- Provide ability to regenerate (invalidates prior codes).
+- Show timestamp of last generation.
+
+---
+
+### 5) Forgot password & Recovery flows
+
+#### 5.1 Forgot password (initial)
+1. User requests password reset by entering email.
+2. Send secure password reset link to email with short TTL.
+3. On link click, allow user to set a new password.
+
+2FA considerations:
+- After a password reset, if 2FA is enabled, require 2FA at next login.
+- For high-risk contexts, require additional verification during reset (e.g., email + verification code).
+
+#### 5.2 Recovery when all 2FA methods are lost
+1. Provide “I don’t have access to my 2FA methods” option which starts recovery.
+2. Route to a documented support/recovery path requiring identity verification (manual process).
+3. Record and log recovery requests; notify user by email when recovery completed.
+4. Do not automate bypass of 2FA without robust verification.
+
+---
+
+### 6) Remember-device behavior
+- Provide a “Remember this device for 30 days” checkbox on login.
+- Implementation concept:
+  - If selected, set a revokable long-lived device token tied to device fingerprint.
+  - On subsequent logins from remembered device, do not require 2FA for the remember window.
+  - Allow user to view and revoke remembered devices in Account Settings.
+- Security:
+  - Tokens must be revokable and stored securely.
+  - Consider shortening or requiring re-2FA for high-risk actions.
+
+---
+
+### 7) Disable 2FA / Remove method flow
+- Require re-authentication for disabling a method (password + 2FA).
+- Show clear warnings about removing a method and prompt to confirm.
+- Log the event and send notification email when 2FA changes are made.
+
+---
+
+### 8) Error messages & microcopy (recommended text)
+- Invalid credentials (generic): “Invalid email or password. Please try again.”
+- Password show/hide aria-labels: “Show password”, “Hide password”
+- 2FA code invalid: “Verification code incorrect. Please try again.”
+- 2FA code expired: “This code has expired. Request a new code.”
+- Resend rate limit: “You can request another code in 45 seconds.”
+- Account locked: “Too many failed attempts. Please try again in 15 minutes or reset your password.”
+- Backup code used: “Backup code accepted. This code cannot be used again.”
+- 2FA disabled confirmation: “Two‑factor authentication has been disabled for your account.”
+
+Accessibility: Use role="alert" for high-severity errors and aria-live regions for status updates.
+
+---
+
+### 9) Accessibility requirements (must-haves)
+- Semantic HTML landmarks and form labels.
+- OTP input:
+  - Prefer single-field input accepting full code (better for assistive tech), or if multi-field digits used, ensure predictable focus behavior and ARIA labels.
+- Screen reader announcements:
+  - Use aria-live for “Code sent”, “Code expired”, “Verification successful/failed”.
+  - Provide alt text and plain-secret fallback for QR codes.
+- Keyboard navigation:
+  - Logical tab order and visible high-contrast focus indicators.
+  - All interactive controls reachable by keyboard only.
+- Motion:
+  - Respect prefers-reduced-motion (no mandatory animations).
+- Color contrast:
+  - Ensure all text and focus indicators meet WCAG AA/AAA.
+- Forms:
+  - Each input must have associated label and aria-describedby linking to error/help text.
+- Focus management:
+  - On modal open, move focus into modal and trap focus until closed.
+  - After action completes, return focus to logical element.
+
+---
+
+### 10) Backend endpoints (suggested responsibilities — names only)
+- POST /api/auth/login — validate credentials; indicate 2FA required or issue session.
+- POST /api/auth/2fa/challenge — create and (for Email/SMS) send OTP; enforce rate limits.
+- POST /api/auth/2fa/verify — verify code (TOTP, Email, SMS, or backup code) and issue session token.
+- POST /api/auth/2fa/enroll — start enrollment (return TOTP secret or send verification to email/sms).
+- POST /api/auth/2fa/disable — disable a method (require re-authentication).
+- POST /api/auth/backup-codes/generate — generate and return backup codes (present once).
+- POST /api/auth/forgot-password — send password reset link to email.
+- POST /api/auth/password-reset — set new password (consume reset token).
+
+Implementation guidance:
+- All endpoints must be served over HTTPS.
+- Use strong server-side validation and enforce rate limits and attempt counters.
+
+---
+
+### 11) Security best practices & parameters
+- Secrets/storage:
+  - Store TOTP shared secrets encrypted at rest.
+  - Store OTPs only as ephemeral hashed tokens with TTL; never plaintext.
+  - Hash or encrypt backup codes.
+- OTP parameters (recommended defaults):
+  - TOTP: 6 digits, 30-second default window; accept ±1 interval if needed with logging.
+  - Email/SMS OTP TTL: 5–10 minutes.
+  - Resend cooldown: 30–60 seconds; max sends per hour configurable.
+  - Verification attempts per code: e.g., 5 before temporary block.
+- Sessions:
+  - Use HttpOnly, Secure cookies with proper SameSite settings or secure access tokens.
+  - Limit session lifetime; implement refresh token rotation if applicable.
+- Rate limiting and lockout:
+  - Lock or throttle after N failed attempts (e.g., 5), exponential backoff thereafter.
+- Logging:
+  - Log auth events (success/failure, 2FA enroll/disable, backup generation) with IP, timestamp, device.
+- SMS caveat:
+  - Warn users about SMS risk (SIM swap) and recommend Authenticator.
+- Privacy & compliance:
+  - Handle phone/email per GDPR/CCPA requirements; keep minimal personally identifiable info.
+
+---
+
+### 12) QA & testing checklist
+Authentication functional tests:
+- Login with no 2FA enabled.
+- Login with TOTP, Email OTP, SMS OTP enabled.
+- Enrollment flows for TOTP, Email, SMS.
+- Backup codes: generation, use, regeneration.
+- Forgot password with 2FA enabled and disabled scenarios.
+- Disable 2FA and ensure re-authentication required.
+- Remember-device: assert remembered behavior and revocation.
+
+Accessibility tests:
+- Keyboard-only navigation through all steps.
+- Screen reader flow for login, 2FA challenge, TOTP enrollment (including QR alt text), and backup codes.
+- Contrast checks, focus indicators, and aria-live announcements.
+
+Security & load tests:
+- Rate limit tests for OTP sends and verification attempts.
+- Penetration tests around session token, CSRF, and brute force vectors.
+
+Localization tests:
+- Verify all microcopy and error messages translate properly.
+- Ensure date/time/timezone fields are localized and accessible.
+
+---
+
+#### 13) Telemetry & Analytics (event examples)
+Track these events (without logging sensitive values):
+- auth.login.attempt (success/failure, method: password)
+- auth.2fa.challenge.sent (method: email/sms)
+- auth.2fa.verify (success/failure, method)
+- auth.2fa.enroll (method)
+- auth.backup_codes.generated
+- auth.remember_device.enabled/disabled
+- auth.account.locked
+Include non-sensitive metadata: timestamp, userId or anonymous id, IP, device type, geo (if allowed), and outcome codes.
+
+---
+
+#### 14) Implementation Notes Summary (priorities)
+- MVP: email/password login + optional TOTP and Email OTP; SMS optional later if desired.
+- Strongly encourage Authenticator/TOTP as the primary 2FA method in UI.
+- Provide clear enrollment, backup code generation, and recovery guidance.
+- Protect endpoints, encrypt secrets, rate-limit OTPs, and log events for monitoring.
+- Design all screens and interactions to be fully accessible.
+
+
+================================================================================
+FILE: WarpInsight - 4 - Welcome Page & Related Pages Implementation Guide.md
+PATH: ./docs/WarpInsight - 4 - Welcome Page & Related Pages Implementation Guide.md
+TYPE: Markdown
+SIZE: 10,656 bytes
+================================================================================
+
+# ==================== docs/WarpInsight - 4 - Welcome Page & Related Pages Implementation Guide.md ====================
+### WarpInsight — Welcome Page & Related Pages Implementation Guide
+
+#### Purpose
+This document outlines the structure and requirements for building the Welcome (hero) page, along with the Request More Information, Request a Demo, and Subscriptions pages for the WarpInsight application. The focus is on a modern, futuristic, yet simple UI, with a strong emphasis on accessibility for users with disabilities. It includes structural guidance, component suggestions, accessibility notes, and backend integration points.
+
+#### Goals
+- Deliver a fast, intuitive, and visually appealing user experience with a futuristic aesthetic.
+- Ensure full accessibility for keyboard navigation and screen reader users.
+- Clearly present primary Call-to-Action (CTA) buttons: Request More Information, Request a Demo, Subscriptions, Login, and Create Account.
+- Implement functional forms that submit data to the appropriate backend endpoints.
+- Utilize reusable components for consistent styling, behavior, and ARIA microcopy across the application.
+
+### Project Structure (Suggested)
+Organize your React project with a clear separation of concerns:
+-   `src/`
+    -   `components/`: Reusable UI elements (e.g., Hero, NavBar, CTAButton, forms, modals).
+    -   `pages/`: Top-level page components (e.g., Welcome, RequestInfo, RequestDemo, SubscriptionsPage, Login, CreateAccount).
+    -   `styles/`: CSS files for global styles, variables, and component-specific styling.
+    -   `services/`: API client for backend communication.
+    -   `utils/`: Utility functions, especially for accessibility.
+    -   `App.jsx`: Main application component.
+    -   `index.jsx`: Entry point of the React application.
+
+### Visual & User Experience Guidelines
+-   **Aesthetic:** Employ a dark, high-contrast base with vibrant neon accents (e.g., blues, cyans, magentas) to achieve a futuristic and modern feel.
+-   **Layout:** The Welcome page should feature a centered hero section with a prominent headline, a concise subheadline, and two primary CTAs. A navigation bar should be present at the top, containing additional links.
+-   **Motion:** Incorporate subtle particle or glow effects to enhance the futuristic theme. Crucially, respect the `prefers-reduced-motion` media query to disable non-essential animations for users who prefer reduced motion.
+-   **Typography:** Use large, highly readable font sizes (minimum 16px base) with generous line-heights for optimal legibility.
+-   **Color Contrast:** Adhere strictly to WCAG AA/AAA guidelines for color contrast to ensure readability for all users. Utilize online tools to verify contrast ratios.
+-   **Focus Styling:** Implement a highly visible focus indicator (e.g., a distinct outline or glow) for all interactive elements to aid keyboard navigation. Avoid `outline: none`.
+
+**Suggested Color Palette (Example):**
+-   Background: Very dark blue (`#071122`)
+-   Primary Accent: Cyan (`#00E5FF`)
+-   Secondary Accent: Violet (`#7C4DFF`)
+-   Accent Hover: Slightly darker cyan (`#00B4D8`)
+-   Text: Off-white (`#E6F0FF`)
+-   Error Messages: Red (`#FF6B6B`)
+
+### Hero Block (Welcome Page Content)
+This content should be prominently displayed on the main welcome page.
+
+**Headline:**
+WarpInsight — Your data: the final frontier. Embark on a mission of discovery and understanding.
+
+**Subheadline:**
+Embark on a mission to discover, understand, and optimize your site content. Fast, secure, and accessible — with an AI co‑pilot built for your data.
+
+**Primary Call-to-Action (CTA):**
+Request a demo — *aria-label: "Open scheduler: request a demo"*
+
+**Secondary Call-to-Action (CTA):**
+Request more info — *aria-label: "Open form: request more information"*
+
+**Other Navigation Links (smaller, typically in a header/navbar):**
+-   Subscriptions — *aria-label: "View subscription plans"*
+-   Login — *aria-label: "Log in to your WarpInsight account"*
+-   Create account — *aria-label: "Create a new WarpInsight account"*
+
+### Accessible Microcopy (ARIA-friendly)
+These `aria-label` attributes are crucial for screen reader users to understand the purpose of interactive elements.
+
+-   **Request more info:** `aria-label="Open form: request more information"`
+-   **Request a demo:** `aria-label="Open scheduler: request a demo"`
+-   **Subscriptions:** `aria-label="View subscription plans"`
+-   **Login:** `aria-label="Log in to your WarpInsight account"`
+-   **Create account:** `aria-label="Create a new WarpInsight account"`
+
+### Welcome Page Implementation Notes
+-   The main hero section should be a `<header>` element with `role="banner"` and `aria-labelledby` pointing to the main headline.
+-   The primary and secondary CTAs should be implemented using a reusable `CTAButton` component that can render either a native `<button>` or an `<a>` tag, depending on whether it triggers an action (like opening a modal) or navigates to a new page.
+-   Ensure all interactive elements are focusable and have clear focus styles.
+-   The navigation for the "Login" and "Create Account" links should be part of a global navigation bar, separate from the hero's primary CTAs.
+
+### Request More Information Page
+This page will host a form for users to submit inquiries.
+
+**Form Fields:**
+-   Full name (required)
+-   Email (required, use `type="email"`)
+-   Organization (optional)
+-   Message / Inquiry details (required, use a `<textarea>`)
+-   Opt-in checkbox (e.g., "I'd like to receive updates")
+-   Submit button
+
+**Backend Endpoint (Example):**
+-   `POST /api/request-info`
+-   **Payload:** `{ name, email, organization, message, optIn }`
+
+**User Experience Notes:**
+-   Implement clear, inline error messages for form validation.
+-   Use `aria-live="polite"` on status messages (e.g., "Submitting...", "Thanks — we'll contact you soon.") to inform screen reader users of changes.
+-   Upon successful submission, display a confirmation message and provide options to navigate back (e.g., "Return to Welcome Page") or to other relevant sections.
+
+### Request a Demo Page
+This page will facilitate scheduling or requesting a demo.
+
+**Form Fields:**
+-   Name, Email (required)
+-   Preferred date/time (consider an accessible date/time picker or clear text input with format guidance)
+-   Timezone (a dropdown select, defaulting to the user's detected timezone)
+-   Additional notes (optional, use a `<textarea>`)
+-   Submit button
+
+**Backend Endpoint (Example):**
+-   `POST /api/request-demo`
+-   **Payload:** `{ name, email, preferredDateTime, timezone, notes }`
+
+**User Experience Notes:**
+-   Consider integrating with a third-party scheduling tool (like Calendly) for a seamless experience. If so, ensure the integration is accessible.
+-   Provide an alternative method for scheduling (e.g., direct email contact) for users who might face difficulties with an automated scheduler.
+
+### Subscriptions Page
+This page will display available subscription plans and allow users to manage their subscriptions.
+
+**Content:**
+-   A clear grid or list of subscription plans, detailing:
+    -   Plan name (e.g., "Explorer," "Voyager," "Starfleet")
+    -   Price (monthly/annually)
+    -   Key features included in each plan
+-   A "Manage Billing" Call-to-Action (for logged-in users with existing subscriptions).
+-   "Subscribe" Call-to-Action buttons for each plan, leading to a secure checkout process.
+
+**Backend Endpoints (Suggested):**
+-   `GET /api/subscriptions/plans`: To fetch the list of available plans.
+-   `POST /api/subscriptions/subscribe`: To initiate a subscription, typically returning a session or redirect URL for a payment provider (e.g., Stripe Checkout).
+-   `GET /api/subscriptions`: To retrieve and manage the user's current subscription details (requires authentication).
+
+**User Experience Notes:**
+-   **Payment Integration:** Do not handle sensitive payment information directly on your server. Utilize secure client-side SDKs and APIs from reputable payment providers (e.g., Stripe, PayPal).
+-   **Accessibility:** Ensure the plan selection process is fully keyboard-navigable. Provide clear visual focus indicators for selected plans and buttons.
+
+### Backend Wiring (Basic Overview)
+-   **Request Info:** The backend endpoint (`POST /api/request-info`) should process the form data, potentially send an email notification to the sales/support team, and persist the request in a database for tracking.
+-   **Request Demo:** The backend endpoint (`POST /api/request-demo`) should store the demo request and could integrate with a calendar system to automatically schedule or suggest times.
+-   **Subscriptions:** The backend will interact with your chosen payment gateway (e.g., Stripe). It will fetch plan details, create checkout sessions, and manage subscription statuses.
+-   **Authentication:** All endpoints requiring user-specific data (like managing subscriptions or accessing the dashboard) must be protected by an authentication mechanism (e.g., JWT or session-based authentication).
+
+### Accessibility Specifics (Critical Requirements)
+-   **Semantic HTML:** Always use appropriate HTML5 semantic elements (e.g., `<header>`, `<main>`, `<nav>`, `<footer>`, `<form>`, `<button>`, `<a>`, `<label>`) to convey meaning and structure to assistive technologies.
+-   **Skip Link:** Implement a "Skip to main content" link as the very first focusable element on every page. This allows keyboard and screen reader users to bypass repetitive navigation.
+-   **ARIA Attributes:** Use ARIA roles and attributes judiciously. Examples include `aria-label` for descriptive button text, `role="status"` and `aria-live="polite"` for dynamic content updates (like form submission messages), and `aria-describedby` for linking form fields to their descriptions or error messages.
+-   **Focus Management:**
+    -   When a modal or dialog opens, programmatically move keyboard focus into the modal.
+    -   Ensure focus is "trapped" within the modal while it's open, preventing users from tabbing outside of it.
+    -   When a modal closes, return keyboard focus to the element that triggered its opening.
+-   **Color and Contrast:** Strictly adhere to WCAG guidelines for text and interactive element contrast ratios.
+-   **Keyboard Navigation:** All interactive elements (buttons, links, form fields) must be reachable and operable using only the keyboard. Ensure a logical tab order.
+-   **Form Labels:** Every form input must have an associated `<label>` element, correctly linked using `for` and `id` attributes.
+-   **Error Handling:** Provide clear, descriptive, and accessible error messages for form validation. Link error messages to their respective input fields using `aria-describedby`.
+
+
+================================================================================
+FILE: WarpInsight - Critical Analysis & Gap Report.md
+PATH: ./docs/WarpInsight - Critical Analysis & Gap Report.md
+TYPE: Markdown
+SIZE: 27,394 bytes
+================================================================================
+
+# ==================== docs/WarpInsight - Critical Analysis & Gap Report.md ====================
+# WarpInsight - Critical Analysis & Gap Report
+
+**Date**: October 5, 2025  
+**Version**: 1.0  
+**Status**: 🔴 Critical Gaps Identified
+
+---
+
+## Executive Summary
+
+After deep analysis of both specification and scaffold documents, **26 significant gaps and concerns** have been identified across architecture, scalability, and implementation details. While the project shows strong fundamentals (accessibility focus, security depth, clean structure), there's a dangerous gap between "what to build" and "how to build it."
+
+**Revised Project Assessment**: 6.5/10 (down from initial 7.5/10)
+
+**Key Concerns**:
+- Too many unspecified technical decisions
+- Underestimated complexity (MVP: 4 weeks → Reality: 8-10 weeks)
+- Missing operational details
+- Scalability concerns not addressed
+
+---
+
+## 🔴 Critical Missing Pieces (10 Items)
+
+### 1. Real-Time Architecture Undefined
+**Problem**: Spec mentions "real-time progress tracking" but doesn't specify implementation.
+
+**Questions**:
+- WebSockets vs Server-Sent Events vs polling?
+- How does frontend subscribe to job updates?
+- Connection management for long-running analyses?
+- Reconnection strategy?
+
+**Impact**: Could build the wrong infrastructure  
+**Priority**: HIGH  
+**Phase**: MVP (Phase 1)
+
+---
+
+### 2. State Management Strategy Absent
+**Problem**: Scaffold shows components but no centralized state management.
+
+**Questions**:
+- How do multiple components share subscription data?
+- Where does job queue state live?
+- How to handle optimistic updates?
+- Redux vs Zustand vs Context API?
+
+**Impact**: Prop drilling hell, inconsistent state  
+**Priority**: HIGH  
+**Phase**: MVP (Phase 1)
+
+**Recommendation**: Add Zustand (lightweight) or Redux Toolkit (full-featured)
+
+---
+
+### 3. File Storage Strategy Missing
+**Problem**: CSV uploads destination unclear.
+
+**Options**:
+- ❌ Local filesystem (doesn't scale, lost on container restart)
+- ✅ S3/Cloud Storage (scalable, durable)
+- ⚠️ MongoDB GridFS (performance concerns for large files)
+
+**Questions**:
+- Stream processing or full upload first?
+- Pre-signed URLs for direct upload?
+- File size limits? (suggest: 10MB max)
+- Virus scanning?
+
+**Impact**: 10,000 URL CSV handling breaks  
+**Priority**: HIGH  
+**Phase**: Phase 2 (Core Features)
+
+**Recommendation**: S3 with streaming upload from day 1
+
+---
+
+### 4. Database Migration Strategy Gap
+**Problem**: No schema versioning or migration approach defined.
+
+**Questions**:
+- How to add new fields to existing documents?
+- Data backfill strategy?
+- Zero-downtime migration approach?
+- Migration rollback plan?
+
+**Impact**: Breaking changes in production  
+**Priority**: MEDIUM  
+**Phase**: Before Phase 2
+
+**Recommendation**: 
+- Add `backend/app/db/migrations/` directory
+- Use MongoDB change streams for zero-downtime
+- Version all documents with `schemaVersion` field
+
+---
+
+### 5. API Versioning Strategy
+**Problem**: No `/v1/` in endpoint paths.
+
+**Current**: `/api/auth/login`  
+**Should be**: `/api/v1/auth/login`
+
+**Questions**:
+- How to handle breaking API changes?
+- Mobile app backwards compatibility?
+- Version deprecation timeline?
+
+**Impact**: Can't evolve API without breaking clients  
+**Priority**: HIGH  
+**Phase**: MVP (Phase 1)
+
+**Recommendation**: Add API versioning from day 1
+
+---
+
+### 6. Logging/Observability Integration Undefined
+**Problem**: No structured logging format or integration points.
+
+**Missing**:
+- Log format (JSON with correlation IDs?)
+- Where logs go (CloudWatch, DataDog, ELK?)
+- Trace context propagation
+- Error aggregation (Sentry?)
+- Performance monitoring (APM?)
+
+**Impact**: Can't debug production issues  
+**Priority**: MEDIUM  
+**Phase**: MVP (Phase 1)
+
+**Recommendation**: 
+- JSON structured logging from day 1
+- Add correlation ID middleware
+- Integrate Sentry for error tracking
+
+---
+
+### 7. Local Development Environment Incomplete
+**Problem**: README mentions docker-compose but details missing.
+
+**Missing**:
+- Exact Docker Compose services needed
+- Environment variable setup guide
+- Seed data scripts
+- How to run tests locally
+- Hot reload configuration
+
+**Impact**: New developers can't onboard  
+**Priority**: HIGH  
+**Phase**: MVP (Phase 1)
+
+**Recommendation**: Create complete `docker-compose.yml` with all services
+
+---
+
+### 8. File Upload Size Limits Unclear
+**Problem**: No specified limits on CSV uploads.
+
+**Questions**:
+- Max file size? (suggest: 10MB)
+- Max URLs per CSV? (spec says 10,000 but no enforcement)
+- Memory limits for parsing?
+- Timeout limits?
+
+**Impact**: Memory exhaustion, DoS vulnerability  
+**Priority**: HIGH  
+**Phase**: MVP (Phase 1)
+
+**Recommendation**: 
+- 10MB file size limit
+- 10,000 URL limit per CSV
+- Streaming parser (no full load into memory)
+
+---
+
+### 9. Sitemap Parsing Complexity Underestimated
+**Problem**: "Sitemap URL input with auto-discovery" sounds simple but isn't.
+
+**Challenges**:
+- Nested sitemaps (sitemap index files)
+- Large sitemaps (50,000+ URLs)
+- Gzipped sitemaps
+- Rate limiting when fetching
+- Invalid XML handling
+- Robots.txt parsing
+
+**Impact**: Feature doesn't work for real-world sitemaps  
+**Priority**: MEDIUM  
+**Phase**: Phase 2 (Core Features)
+
+**Recommendation**: Use existing library (e.g., `sitemap-parser`) and add comprehensive error handling
+
+---
+
+### 10. Vector Database Choice Impacts Architecture
+**Problem**: Spec lists "Pinecone/Weaviate" without deciding.
+
+**Options**:
+- Pinecone: Managed, expensive at scale ($70+/month)
+- Weaviate: Self-hosted, complex setup
+- MongoDB Atlas Vector Search: Same database, simpler
+- pgvector (PostgreSQL): If considering DB switch
+
+**Impact**: Different SDKs, query patterns, costs  
+**Priority**: MEDIUM  
+**Phase**: Phase 3 (Advanced Features)
+
+**Recommendation**: MongoDB Atlas Vector Search (consolidate tech stack)
+
+---
+
+## ⚠️ Architectural Concerns (8 Items)
+
+### 1. Celery + FastAPI Async Mismatch
+**Problem**: FastAPI is async/await native, Celery is synchronous.
+
+**Conflict**:
+```python
+# FastAPI route (async)
+@app.post("/api/analysis/url")
+async def analyze_url(url: str):
+    # How to call Celery task?
+    task = analyze_task.delay(url)  # This is sync call
+```
+
+**Options**:
+- Keep Celery, use sync functions in routes (loses FastAPI benefit)
+- Switch to `arq` (async task queue for Python)
+- Use `dramatiq` with async support
+
+**Impact**: Not leveraging FastAPI's async capabilities  
+**Priority**: MEDIUM  
+**Phase**: MVP (Phase 1)
+
+**Recommendation**: Evaluate `arq` as alternative to Celery
+
+---
+
+### 2. Dual Database Complexity
+**Problem**: MongoDB for data + Pinecone/Weaviate for vectors = complexity.
+
+**Challenges**:
+- Data consistency between systems
+- Two sets of credentials/connections
+- Embeddings out of sync with source data
+- More infrastructure to manage
+
+**Impact**: Increased operational complexity  
+**Priority**: MEDIUM  
+**Phase**: Phase 3 (Advanced Features)
+
+**Recommendation**: Use MongoDB Atlas Vector Search (unified solution)
+
+---
+
+### 3. JWT Short Expiration + Remember Device Conflict
+**Problem**: 15-minute JWT expiration contradicts "remember this device" UX.
+
+**User Experience**:
+- User checks "Remember this device"
+- Gets logged out every 15 minutes anyway
+- Defeats the purpose
+
+**Solution Needed**:
+- Refresh token with longer expiration (30 days)
+- Silent token refresh in background
+- Remember device = skip 2FA, not extend session
+
+**Impact**: Poor user experience  
+**Priority**: HIGH  
+**Phase**: Phase 3 (Advanced Features)
+
+**Recommendation**: Implement refresh token strategy with clear documentation
+
+---
+
+### 4. Stripe Webhook Reliability Not Addressed
+**Problem**: Webhooks can fail, retry, or arrive out of order.
+
+**Scenarios**:
+- Webhook never arrives → subscription active but not recorded
+- Webhook arrives twice → duplicate processing
+- Webhooks arrive out of order → incorrect state
+
+**Missing**:
+- Idempotency key handling
+- Webhook signature verification
+- Retry logic
+- Manual reconciliation process
+- Event deduplication
+
+**Impact**: Billing inconsistencies, support burden  
+**Priority**: HIGH  
+**Phase**: Phase 2 (Core Features)
+
+**Recommendation**: 
+- Store webhook events in `stripe_events` collection
+- Idempotent processing with event ID
+- Daily reconciliation job
+
+---
+
+### 5. PageSpeed API Rate Limit Recovery Not Specified
+**Problem**: 25,000 requests/day limit across all users.
+
+**What happens when limit hit?**
+- Queue jobs until next day?
+- Show error to users?
+- Upgrade to paid PageSpeed API tier?
+- Use alternative service?
+
+**Missing**:
+- Quota monitoring
+- User notification strategy
+- Graceful degradation
+- Alternative service fallback
+
+**Impact**: Service outage for all users  
+**Priority**: HIGH  
+**Phase**: MVP (Phase 1)
+
+**Recommendation**: 
+- Monitor daily quota usage
+- Alert at 80% threshold
+- Queue jobs with "quota exceeded" status
+- Display ETA to users
+
+---
+
+### 6. Multi-Device 2FA Enrollment Flow Unclear
+**Problem**: How does 2FA work across multiple devices?
+
+**Questions**:
+- User enrolls TOTP on phone, can they use it on tablet?
+- How to add second TOTP device?
+- What if user loses device with TOTP?
+- Backup codes workflow?
+
+**Missing**:
+- Device management UI
+- Backup code generation/usage flow
+- Recovery process
+- Support documentation
+
+**Impact**: Users get locked out  
+**Priority**: MEDIUM  
+**Phase**: Phase 3 (Advanced Features)
+
+**Recommendation**: Design complete 2FA enrollment and recovery flow before implementation
+
+---
+
+### 7. Chat Context Window Management Strategy Missing
+**Problem**: LLMs have token limits (e.g., GPT-4: 128K tokens).
+
+**Challenges**:
+- Long conversations exceed limit
+- User has 10,000 analyses → can't fit all in context
+- How to summarize previous turns?
+- How to select relevant analyses?
+
+**Missing**:
+- Context pruning strategy
+- Conversation summarization
+- Relevance ranking for retrieved documents
+- Token counting and budgeting
+
+**Impact**: Chat breaks on long conversations  
+**Priority**: MEDIUM  
+**Phase**: Phase 3 (Advanced Features)
+
+**Recommendation**: 
+- Implement sliding window (last 10 messages)
+- Summarize older conversation
+- Top-5 relevant analysis results only
+
+---
+
+### 8. Background Job Cancellation/Cleanup Logic Undefined
+**Problem**: User cancels 5,000 URL job after 1,000 complete.
+
+**Questions**:
+- How to stop worker mid-processing?
+- Keep completed results or delete all?
+- Refund unused API credits?
+- Clean up partial results?
+- Update job status atomically?
+
+**Missing**:
+- Cancellation signal handling in worker
+- Partial result handling
+- Status update logic
+- UI feedback
+
+**Impact**: Zombie jobs, resource leaks  
+**Priority**: MEDIUM  
+**Phase**: Phase 2 (Core Features)
+
+**Recommendation**: 
+- Implement graceful shutdown in workers
+- Store partial results
+- Mark job as `cancelled` with progress saved
+
+---
+
+## 🚨 Scalability Red Flags (8 Items)
+
+### 1. 10,000 URL CSV Processing Memory Issue
+**Problem**: Loading entire CSV into memory won't scale.
+
+**Bad Approach**:
+```python
+df = pd.read_csv(uploaded_file)  # Loads all 10,000 rows
+for url in df['url']:
+    analyze(url)
+```
+
+**Issues**:
+- 10MB file fully loaded
+- Memory spike per user
+- Crashes on concurrent uploads
+
+**Good Approach**:
+```python
+for chunk in pd.read_csv(uploaded_file, chunksize=100):
+    for url in chunk['url']:
+        enqueue_analysis(url)
+```
+
+**Priority**: HIGH  
+**Phase**: Phase 2 (Core Features)
+
+**Recommendation**: Streaming CSV parser with chunked processing
+
+---
+
+### 2. MongoDB Without Sharding Plan
+**Problem**: Single collection will grow unbounded.
+
+**Estimates**:
+- 1,000 users × 1,000 analyses/month = 1M documents/month
+- ~10KB per document = 10GB/month
+- 1 year = 120GB
+
+**Missing**:
+- Sharding key strategy (userId?)
+- Index optimization
+- Query performance monitoring
+- TTL indexes for auto-deletion
+
+**Priority**: MEDIUM  
+**Phase**: Phase 2 (Core Features)
+
+**Recommendation**: 
+- Add TTL index on timestamp field
+- Shard by userId when > 100M documents
+- Monitor index usage
+
+---
+
+### 3. Redis Single Point of Failure
+**Problem**: Redis used for cache, sessions, AND job queue.
+
+**If Redis crashes**:
+- All sessions lost → all users logged out
+- Job queue lost → all in-progress analyses lost
+- Cache lost → performance degradation
+
+**Missing**:
+- High availability setup (Redis Sentinel)
+- Persistence configuration (AOF/RDB)
+- Backup strategy
+- Separate Redis instances per concern
+
+**Priority**: HIGH  
+**Phase**: Phase 2 (Core Features)
+
+**Recommendation**: 
+- Redis Sentinel (3 nodes minimum)
+- Enable AOF persistence
+- Consider separate Redis for sessions vs cache
+
+---
+
+### 4. Worker Scaling Strategy Unclear
+**Problem**: No auto-scaling defined for background workers.
+
+**Questions**:
+- How many workers to start with? (1, 5, 10?)
+- When to add workers? (queue length threshold?)
+- When to remove workers? (idle time?)
+- Max worker count?
+- Worker health checks?
+
+**Missing**:
+- Auto-scaling rules
+- Worker metrics
+- Dead letter queue for failed jobs
+- Worker restart policy
+
+**Priority**: MEDIUM  
+**Phase**: Phase 2 (Core Features)
+
+**Recommendation**: 
+- Start with 2-3 workers
+- Auto-scale based on queue length (>100 jobs → add worker)
+- Max 10 workers (cost control)
+
+---
+
+### 5. No CDN/Asset Strategy
+**Problem**: React build served from where?
+
+**Typical React Build**:
+- 2-5MB total (JS + CSS + fonts)
+- Without CDN: slow global loading
+- Without caching: repeated downloads
+
+**Missing**:
+- CDN configuration (CloudFront, Cloudflare)
+- Asset versioning for cache busting
+- Compression (Brotli, gzip)
+- Image optimization
+
+**Priority**: MEDIUM  
+**Phase**: Phase 2 (Core Features)
+
+**Recommendation**: 
+- Use CloudFront with S3 origin
+- Enable Brotli compression
+- Set long cache headers (1 year)
+
+---
+
+### 6. Database Connection Pool Exhaustion Risk
+**Problem**: No connection pool limits specified.
+
+**Scenario**:
+- MongoDB default connection pool: 100
+- 50 concurrent API requests
+- Each creates 2 connections (read + write)
+- Pool exhausted → requests timeout
+
+**Missing**:
+- Pool size configuration
+- Connection lifecycle management
+- Slow query monitoring
+- Connection leak detection
+
+**Priority**: MEDIUM  
+**Phase**: MVP (Phase 1)
+
+**Recommendation**: 
+- Set max pool size: 50
+- Connection timeout: 10 seconds
+- Monitor active connections
+
+---
+
+### 7. No API Gateway/Load Balancer Mentioned
+**Problem**: How do multiple backend instances work?
+
+**Missing**:
+- Load balancer setup (ALB, NGINX)
+- Health check endpoints
+- Session affinity (sticky sessions?)
+- SSL termination
+- Rate limiting at edge
+
+**Priority**: MEDIUM  
+**Phase**: Phase 2 (Core Features)
+
+**Recommendation**: 
+- Use AWS ALB or NGINX
+- Implement health check at `/api/health`
+- No sticky sessions (JWT is stateless)
+
+---
+
+### 8. Job Queue Priority System Missing
+**Problem**: All jobs treated equally.
+
+**Scenario**:
+- Enterprise user submits 10,000 URL job
+- Starter user submits 1 URL
+- Starter user waits behind enterprise job
+
+**Missing**:
+- Priority queue system
+- Job scheduling algorithm
+- Fair use policy
+- Queue jumping for small jobs
+
+**Priority**: LOW  
+**Phase**: Phase 3 (Advanced Features)
+
+**Recommendation**: 
+- Implement priority queues by subscription tier
+- Small jobs (<10 URLs) get priority
+- Round-robin between users
+
+---
+
+## 🎯 What Documents DO Well
+
+### Specification Document Strengths
+✅ Phased development approach (MVP → Enterprise)  
+✅ Detailed user flows for each page  
+✅ WCAG 2.1 AA accessibility requirements  
+✅ Clear subscription tier definitions  
+✅ GDPR compliance considerations  
+✅ Success metrics and KPIs defined  
+
+### Scaffold Document Strengths
+✅ Clean separation of concerns (frontend/backend/infra)  
+✅ Comprehensive directory structure  
+✅ Dedicated accessibility utilities and components  
+✅ Security depth (multiple auth methods, encryption)  
+✅ Testing structure (unit/integration/e2e/a11y)  
+✅ Service layer pattern for abstraction  
+
+---
+
+## 🔧 Missing Technical Details Checklist
+
+### Frontend
+- [ ] Bundle size budgets (recommend: <500KB initial, <2MB total)
+- [ ] Code splitting strategy (route-based minimum)
+- [ ] Image optimization approach (WebP, lazy loading)
+- [ ] Service Worker for PWA
+- [ ] Error boundary implementation
+- [ ] Analytics integration points (Google Analytics, Mixpanel?)
+- [ ] State management library choice
+- [ ] Form validation library (React Hook Form, Formik?)
+
+### Backend
+- [ ] Request/response logging format (JSON with correlation ID)
+- [ ] Correlation ID propagation across services
+- [ ] Database connection pool size and settings
+- [ ] Worker concurrency settings (threads per worker)
+- [ ] Memory limits per container (recommend: 512MB-1GB)
+- [ ] Health check endpoint implementation details
+- [ ] Graceful shutdown handling
+- [ ] Request timeout limits
+
+### DevOps
+- [ ] Backup/restore procedures (database, Redis, files)
+- [ ] Disaster recovery plan (RTO/RPO targets)
+- [ ] Database snapshot schedule (daily? hourly?)
+- [ ] Log retention policy (30 days? 90 days?)
+- [ ] Secret rotation strategy (quarterly? annually?)
+- [ ] Certificate renewal automation (Let's Encrypt?)
+- [ ] Incident response runbook
+- [ ] On-call rotation setup
+
+---
+
+## 💡 Phased Implementation Recommendations
+
+### Phase 1: MVP (Weeks 1-4 → Reality: 8-10 weeks)
+
+**Infrastructure**:
+- ✅ Single Redis instance (Redis Cloud free tier)
+- ✅ MongoDB Atlas M10 cluster
+- ✅ Basic error logging to stdout (captured by Docker)
+- ✅ Manual payment tracking (spreadsheet for validation)
+- ✅ Polling for job status (every 5 seconds, not real-time)
+- ✅ Local file storage for CSV (<1MB limit, S3 in Phase 2)
+- ✅ Environment variables in `.env` file
+
+**Features**:
+- ✅ Email/password authentication only
+- ✅ Single URL analysis
+- ✅ Basic results table
+- ✅ One subscription tier (manual)
+- ❌ No 2FA
+- ❌ No CSV upload
+- ❌ No chat interface
+
+**Tech Decisions**:
+- State management: React Context API (upgrade to Zustand in Phase 2)
+- API versioning: `/api/v1/` from day 1
+- Task queue: Celery with Redis (2 workers)
+- File upload: Not in MVP
+
+---
+
+### Phase 2: Core Features (Weeks 5-8 → Reality: 10-12 weeks)
+
+**Infrastructure**:
+- ✅ Server-Sent Events for real-time updates
+- ✅ S3 for file storage (streaming upload)
+- ✅ Structured JSON logging (CloudWatch)
+- ✅ Redis Sentinel for high availability
+- ✅ Automated Stripe subscription
+- ✅ Worker auto-scaling (2-5 workers based on queue)
+- ✅ CDN for static assets (CloudFront)
+
+**Features**:
+- ✅ CSV upload (max 10MB, 10,000 URLs)
+- ✅ Sitemap analysis
+- ✅ Job pause/resume
+- ✅ Progress tracking
+- ✅ Subscription management UI
+- ✅ Usage monitoring
+
+**Tech Decisions**:
+- State management: Upgrade to Zustand
+- Real-time: Server-Sent Events (simpler than WebSockets)
+- File storage: S3 with streaming parser
+- Monitoring: Sentry for errors, basic CloudWatch metrics
+
+---
+
+### Phase 3: Advanced Features (Weeks 9-12 → Reality: 14-18 weeks)
+
+**Infrastructure**:
+- ✅ MongoDB Atlas Vector Search (not separate vector DB)
+- ✅ APM monitoring (DataDog or New Relic)
+- ✅ Database read replicas
+- ✅ Advanced caching strategies (Redis cache aside)
+- ✅ Rate limiting per tier
+- ✅ API gateway (AWS API Gateway or NGINX)
+
+**Features**:
+- ✅ AI chat interface with RAG
+- ✅ TOTP 2FA (authenticator apps)
+- ✅ Email/SMS OTP options
+- ✅ Remember device functionality
+- ✅ Backup codes
+- ✅ Multiple subscription tiers
+- ✅ API access (Enterprise tier)
+
+**Tech Decisions**:
+- LLM: OpenAI GPT-4o-mini (cost-effective)
+- Vector DB: MongoDB Atlas Vector Search
+- Embeddings: text-embedding-3-small
+- Chat context: Sliding window (last 10 messages, top-5 documents)
+
+---
+
+### Phase 4: Enterprise (Weeks 13+ → Reality: 20-24 weeks)
+
+**Infrastructure**:
+- ✅ Multi-region deployment
+- ✅ Database sharding
+- ✅ Advanced monitoring dashboards
+- ✅ SLA tracking and reporting
+- ✅ White-label infrastructure
+
+**Features**:
+- ✅ Team accounts with role-based access
+- ✅ Advanced API with webhooks
+- ✅ White-label options
+- ✅ Custom domains
+- ✅ SSO integration (SAML)
+- ✅ Advanced analytics and reporting
+
+---
+
+## 🚨 Biggest Risks
+
+### 1. Chat Interface Underestimation (Phase 3)
+**Risk Level**: 🔴 HIGH
+
+The chat interface is the most underspecified and complex feature:
+- RAG implementation is non-trivial
+- Cost per message: $0.01-0.10 (with context)
+- 1,000 active users × 50 messages/month = $500-5,000/month in LLM costs
+- Context window management is complex
+- Quality of responses depends on embedding strategy
+
+**Mitigation**:
+- Start with simple keyword search, not RAG
+- Add RAG incrementally
+- Implement strict rate limits (50 messages/hour)
+- Cache common queries aggressively
+
+---
+
+### 2. PageSpeed API Quota Exhaustion
+**Risk Level**: 🔴 HIGH
+
+25,000 requests/day across ALL users:
+- 100 users × 100 analyses/day = 10,000 requests (40% of quota)
+- Growth to 500 users = 50,000 requests needed (2× over quota)
+- No alternative service mentioned
+- No graceful degradation
+
+**Mitigation**:
+- Implement strict per-user daily limits
+- Cache results for 24 hours (deduplicate URLs)
+- Monitor quota usage in real-time
+- Have backup plan (Lighthouse CI alternative)
+
+---
+
+### 3. Stripe Webhook Reliability
+**Risk Level**: 🟡 MEDIUM
+
+Webhooks are notoriously unreliable:
+- Network issues cause missed webhooks
+- Retries cause duplicate processing
+- Out-of-order delivery causes state issues
+
+**Mitigation**:
+- Store all webhook events
+- Idempotent processing with event ID
+- Daily reconciliation job
+- Manual admin interface for corrections
+
+---
+
+### 4. Real-time Updates at Scale
+**Risk Level**: 🟡 MEDIUM
+
+Long-running jobs need real-time updates:
+- 1,000 concurrent jobs = 1,000 open connections
+- Server resource consumption
+- Connection stability over hours
+- Mobile app background connections
+
+**Mitigation**:
+- Start with polling (Phase 1)
+- Use Server-Sent Events over WebSockets (simpler)
+- Implement connection pooling
+- Fallback to polling if SSE fails
+
+---
+
+## 📊 Revised Complexity Estimates
+
+| Component | Original Estimate | Realistic Estimate | Risk Level |
+|-----------|-------------------|-------------------|------------|
+| **Auth System** | 2 weeks | 3-4 weeks | 🟡 Medium |
+| - Basic email/password | 1 week | 1-2 weeks | 🟢 Low |
+| - 2FA (TOTP + OTP + backup codes) | 1 week | 2-3 weeks | 🟡 Medium |
+| - Remember device | - | 1 week | 🟡 Medium |
+| **Analysis Worker** | 2 weeks | 4-5 weeks | 🔴 High |
+| - Single URL analysis | 1 week | 1-2 weeks | 🟢 Low |
+| - CSV upload + batch processing | 1 week | 2-3 weeks | 🟡 Medium |
+| - Sitemap parsing | - | 1-2 weeks | 🟡 Medium |
+| - Progress tracking + pause/resume | - | 1 week | 🟡 Medium |
+| **Chat Interface** | 2 weeks | 5-6 weeks | 🔴 High |
+| - Basic chat UI | 1 week | 1-2 weeks | 🟢 Low |
+| - RAG implementation | 1 week | 3-4 weeks | 🔴 High |
+| - Vector embeddings setup | - | 1 week | 🟡 Medium |
+| - Context management | - | 1 week | 🟡 Medium |
+| **Subscription Management** | 1 week | 2-3 weeks | 🟡 Medium |
+| - Stripe integration | 1 week | 1-2 weeks | 🟢 Low |
+| - Webhook handling | - | 1 week | 🟡 Medium |
+| - Usage tracking | - | 1 week | 🟢 Low |
+| **Real-time Updates** | 1 week | 2 weeks | 🟡 Medium |
+| - Server-Sent Events setup | 1 week | 1-2 weeks | 🟢 Low |
+| - Connection management | - | 1 week | 🟡 Medium |
+
+**Original Total (Phase 1 MVP)**: 4 weeks  
+**Realistic Total (Phase 1 MVP)**: **8-10 weeks**
+
+**Original Total (Through Phase 3)**: 12 weeks  
+**Realistic Total (Through Phase 3)**: **20-24 weeks**
+
+---
+
+## ✅ Immediate Action Items
+
+### Priority 1 (Before Writing Any Code)
+
+1. **Create Technical Decisions Document**
+   - Choose state management: Zustand
+   - Choose real-time: Server-Sent Events
+   - Choose file storage: S3
+   - Choose task queue: Celery
+   - Choose vector DB: MongoDB Atlas Vector Search
+   - Choose LLM: OpenAI GPT-4o-mini
+   - Choose API versioning: `/api/v1/`
+
+2. **Update Scaffold**
+   - Add `backend/app/middleware/` directory
+   - Add `backend/app/sse/` directory (for real-time)
+   - Add `backend/app/storage/` directory (for file handling)
+   - Add `frontend/src/store/` directory (for Zustand)
+   - Add `frontend/src/config/` directory (for constants)
+
+3. **Update Specification**
+   - Add file upload limits: 10MB max, 10,000 URLs
+   - Add job timeout: 24 hours max
+   - Add error message standards
+   - Add API versioning paths
+   - Add PageSpeed quota management plan
+
+### Priority 2 (During MVP Development)
+
+4. **Create Complete Docker Compose**
+   - All services (frontend, backend, mongo, redis, workers)
+   - Environment variables documented
+   - Seed data script included
+   - Health checks configured
+
+5. **Implement Observability**
+   - Structured JSON logging
+   - Correlation ID middleware
+   - Sentry error tracking
+   - Basic CloudWatch metrics
+
+6. **Design Database Indexes**
+   - userId on analysis_results
+   - Compound index on (userId, timestamp)
+   - TTL index for auto-deletion
+   - Index monitoring plan
+
+### Priority 3 (Before Phase 2)
+
+7. **Document Recovery Procedures**
+   - Database backup/restore
+   - Redis failover process
+   - Job queue recovery
+   - Incident response runbook
+
+8. **Load Testing Plan**
+   - Test with 100 concurrent users
+   - Test with 1,000 URL CSV
+   - Test PageSpeed API rate limiting
+   - Test database query performance
+
+9. **Cost Analysis**
+   - PageSpeed API usage projections
+   - LLM API cost estimates
+   - Infrastructure costs per user
+   - Break-even analysis
+
+---
+
+## 📋 Gap Summary
+
+- **Critical Gaps**: 10 items
+- **Architectural Concerns**: 8 items
+- **Scalability Issues**: 8 items
+- **Total Issues Identified**: 26 items
+
+**Categories**:
+- 🔴 HIGH Priority: 12 items
+- 🟡 MEDIUM Priority: 12 items
+- 🟢 LOW Priority: 2 items
+
+**Phase Impact**:
+- MVP (Phase 1): 8 high-priority items must be addressed
+- Phase 2: 6 medium-priority items needed
+- Phase 3: 12 items (chat interface complexity)
+
+---
+
+## 🎯 Final Recommendation
+
+**DO NOT start coding until**:
+1. ✅ Technical decisions documented
+2. ✅ Scaffold updated with missing directories
+3. ✅ Spec updated with operational details
+4. ✅ Docker Compose environment complete
+5. ✅ Observability strategy defined
+
+**Start with a Minimum Lovable Product**:
+- ✅ Email/password auth only
+- ✅ Single URL analysis (manual entry)
+- ✅ Simple results table
+- ✅ Manual subscription (spreadsheet tracking)
+- ❌ No 2FA (add in Phase 3)
+- ❌ No CSV upload (add in Phase 2)
+- ❌ No chat interface (add in Phase 3)
+- ❌ No real-time updates (polling is fine for MVP)
+
+**Validate core value proposition** (PageSpeed analysis + insights) before building all supporting features.
+
+---
+
+## 📚 Next Steps
+
+Choose one or more:
+
+1. **Create Technical Decisions Document** (`WarpInsight - 3 - Technical Decisions.md`)
+   - Finalize all architectural choices
+   - Document rationale for each decision
+   - Include alternatives considered
+
+2. **Update Project Scaffold** (`WarpInsight - 2 - Project Scaffold.md`)
+   - Add missing directories
+   - Add middleware layer
+   - Add state management
+   - Add real-time update strategy
+
+3. **Update Specification** (`WarpInsight - 1 - App Specification.md`)
+   - Add operational limits
+   - Add error handling details
+   - Add recovery procedures
+   - Add cost estimates
+
+4. **All of the Above** (Recommended)
+
+---
+
+**End of Critical Analysis Report**
+
+
+================================================================================
+END OF CONSOLIDATION
+================================================================================

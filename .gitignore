@@ -1,0 +1,425 @@
+# .gitignore - WarpInsight Root (Python Backend + React Frontend)
+# Path: warpinsight/.gitignore
+
+# ==================== PYTHON / BACKEND ====================
+
+# Byte-compiled / optimized / DLL files
+__pycache__/
+*.py[cod]
+*$py.class
+
+# C extensions
+*.so
+
+# Distribution / packaging
+.Python
+build/
+develop-eggs/
+dist/
+downloads/
+eggs/
+.eggs/
+lib/
+lib64/
+parts/
+sdist/
+var/
+wheels/
+share/python-wheels/
+*.egg-info/
+.installed.cfg
+*.egg
+MANIFEST
+
+# PyInstaller
+*.manifest
+*.spec
+
+# Installer logs
+pip-log.txt
+pip-delete-this-directory.txt
+
+# Unit test / coverage reports
+htmlcov/
+.tox/
+.nox/
+.coverage
+.coverage.*
+.cache
+nosetests.xml
+coverage.xml
+*.cover
+*.py,cover
+.hypothesis/
+.pytest_cache/
+cover/
+
+# Translations
+*.mo
+*.pot
+
+# Django stuff (if using Django instead of FastAPI)
+*.log
+local_settings.py
+db.sqlite3
+db.sqlite3-journal
+
+# Flask stuff (if using Flask instead of FastAPI)
+instance/
+.webassets-cache
+
+# Scrapy stuff
+.scrapy
+
+# Sphinx documentation
+docs/_build/
+
+# PyBuilder
+.pybuilder/
+target/
+
+# Jupyter Notebook
+.ipynb_checkpoints
+
+# IPython
+profile_default/
+ipython_config.py
+
+# pyenv
+.python-version
+
+# pipenv
+Pipfile.lock
+
+# poetry
+poetry.lock
+
+# pdm
+.pdm.toml
+
+# PEP 582
+__pypackages__/
+
+# Celery stuff
+celerybeat-schedule
+celerybeat.pid
+
+# SageMath parsed files
+*.sage.py
+
+# Virtual environments
+venv/
+env/
+ENV/
+env.bak/
+venv.bak/
+.venv/
+
+# Spyder project settings
+.spyderproject
+.spyproject
+
+# Rope project settings
+.ropeproject
+
+# mypy
+.mypy_cache/
+.dmypy.json
+dmypy.json
+
+# Pyre type checker
+.pyre/
+
+# pytype static type analyzer
+.pytype/
+
+# Cython debug symbols
+cython_debug/
+
+# ==================== NODE.JS / FRONTEND ====================
+
+# Dependencies
+node_modules/
+/.pnp
+.pnp.js
+
+# Testing
+/coverage
+
+# Production builds
+/frontend/dist
+/frontend/build
+
+# Misc
+.DS_Store
+*.pem
+
+# Debug
+npm-debug.log*
+yarn-debug.log*
+yarn-error.log*
+lerna-debug.log*
+pnpm-debug.log*
+
+# Local env files
+.env
+.env*.local
+.env.development.local
+.env.test.local
+.env.production.local
+
+# Vercel
+.vercel
+
+# Next.js (if using Next.js in future)
+.next/
+out/
+
+# Nuxt.js (if using Nuxt.js in future)
+.nuxt
+dist
+
+# Gatsby files (if using Gatsby in future)
+.cache/
+public
+
+# vuepress build output (if using VuePress in future)
+.vuepress/dist
+
+# Serverless directories
+.serverless/
+
+# FuseBox cache
+.fusebox/
+
+# DynamoDB Local files
+.dynamodb/
+
+# TernJS port file
+.tern-port
+
+# Stores VSCode versions used for testing VSCode extensions
+.vscode-test
+
+# yarn v2
+.yarn/cache
+.yarn/unplugged
+.yarn/build-state.yml
+.yarn/install-state.gz
+.pnp.*
+
+# Vite
+*.local
+.vite
+
+# ==================== DATABASES ====================
+
+# MongoDB
+*.mdb
+
+# SQLite
+*.db
+*.sqlite
+*.sqlite3
+
+# PostgreSQL
+*.pgdata
+
+# Redis
+dump.rdb
+
+# ==================== IDES / EDITORS ====================
+
+# VSCode
+.vscode/*
+!.vscode/settings.json
+!.vscode/tasks.json
+!.vscode/launch.json
+!.vscode/extensions.json
+!.vscode/*.code-snippets
+*.code-workspace
+
+# PyCharm
+.idea/
+*.iml
+*.iws
+*.ipr
+
+# Sublime Text
+*.sublime-project
+*.sublime-workspace
+
+# Vim
+*.swp
+*.swo
+*~
+
+# Emacs
+*~
+\#*\#
+.\#*
+
+# ==================== OPERATING SYSTEMS ====================
+
+# macOS
+.DS_Store
+.AppleDouble
+.LSOverride
+Icon
+._*
+.DocumentRevisions-V100
+.fseventsd
+.Spotlight-V100
+.TemporaryItems
+.Trashes
+.VolumeIcon.icns
+.com.apple.timemachine.donotpresent
+.AppleDB
+.AppleDesktop
+Network Trash Folder
+Temporary Items
+.apdisk
+
+# Windows
+Thumbs.db
+Thumbs.db:encryptable
+ehthumbs.db
+ehthumbs_vista.db
+*.stackdump
+[Dd]esktop.ini
+$RECYCLE.BIN/
+*.cab
+*.msi
+*.msix
+*.msm
+*.msp
+*.lnk
+
+# Linux
+*~
+.fuse_hidden*
+.directory
+.Trash-*
+.nfs*
+
+# ==================== DOCKER ====================
+
+# Docker
+*.dockerignore
+docker-compose.override.yml
+
+# ==================== SECRETS & CREDENTIALS ====================
+
+# Environment variables
+.env
+.env.local
+.env.development
+.env.test
+.env.production
+.env.*.local
+
+# API keys and secrets
+secrets/
+*.pem
+*.key
+*.crt
+*.p12
+*.pfx
+*.keystore
+
+# AWS
+.aws/
+*.aws
+
+# GCP
+*.gcp
+gcloud-service-key.json
+
+# Azure
+.azure/
+
+# ==================== LOGS ====================
+
+# Log files
+logs/
+*.log
+npm-debug.log*
+yarn-debug.log*
+yarn-error.log*
+lerna-debug.log*
+.pnpm-debug.log*
+
+# ==================== TEMPORARY FILES ====================
+
+# Temporary files
+tmp/
+temp/
+*.tmp
+*.bak
+*.swp
+*.swo
+*~
+
+# ==================== BUILD ARTIFACTS ====================
+
+# Build directories
+/build
+/dist
+/out
+
+# ==================== TESTING ====================
+
+# Test coverage
+coverage/
+*.lcov
+.nyc_output
+
+# E2E tests
+/playwright-report/
+/playwright/.cache/
+
+# ==================== PROJECT SPECIFIC ====================
+
+# Uploads directory (if storing user uploads locally - don't commit)
+uploads/
+
+# Database backups
+backups/
+*.backup
+
+# Media files (if too large)
+# media/
+
+# Static files collected (Django)
+staticfiles/
+
+# User data (if storing locally)
+user_data/
+
+# Analysis results cache
+cache/
+
+# ==================== DOCUMENTATION ====================
+
+# Generated docs
+docs/_build/
+site/
+
+# ==================== MISC ====================
+
+# OS generated files
+.Spotlight-V100
+.Trashes
+
+# Thumbnails
+._*
+
+# Files that might appear in the root
+.htaccess
+
+# Lock files (keep package-lock.json and poetry.lock, remove others if needed)
+# package-lock.json  # Uncomment if you want to ignore this
+# poetry.lock        # Uncomment if you want to ignore this
+
+# Sentry
+.sentryclirc

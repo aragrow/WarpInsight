@@ -1,0 +1,51 @@
+# requirements.txt - WarpInsight Backend Python Dependencies
+# Path: warpinsight/backend/requirements.txt
+
+# Web Framework
+fastapi
+uvicorn[standard]
+
+# Database
+motor
+pymongo
+
+# Authentication & Security
+python-jose[cryptography]
+passlib[bcrypt]
+python-multipart
+
+# Environment Variables
+python-dotenv
+
+# Email
+aiosmtplib
+
+# Redis for Caching & Sessions
+redis
+
+# Task Queue (for background jobs)
+celery
+
+# HTTP Client
+httpx
+
+# Validation & Settings
+pydantic
+pydantic-settings
+
+# CORS Middleware (included with FastAPI but explicit)
+# fastapi already includes this
+
+# Testing (optional - for development)
+pytest
+pytest-asyncio
+pytest-cov
+
+# Code Quality (optional - for development)
+black
+flake8
+mypy
+
+# Additional utilities
+python-dateutil
+pytz
