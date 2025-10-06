@@ -1,0 +1,134 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width,initial-scale=1" />
+  <title>Dashboard — {{ user.name or user.email }}</title>
+
+  {# Link to your existing layout CSS. Place layout.css at: static/css/layout.css #}
+  <link rel="stylesheet" href="{{ url_for('static', filename='css/layout.css') }}" />
+
+  <style>
+    /* Minimal fallback styling in case layout.css isn't loaded yet */
+    :root { --accent: #0b66ff; --muted:#666; --card:#fff; --bg:#f6f8fb; }
+    body { margin:0; font-family: Inter, system-ui, -apple-system, "Segoe UI", Roboto, Arial; background:var(--bg); color:#111; }
+    .app-header { display:flex; justify-content:space-between; align-items:center; padding:14px 20px; background:var(--card); box-shadow: 0 6px 18px rgba(17,24,39,0.06); }
+    .brand { font-weight:700; color:var(--accent); }
+    .container { max-width:1100px; margin:28px auto; padding:0 20px; }
+    .grid { display:grid; grid-template-columns: 1fr 320px; gap:20px; align-items:start; }
+    .card { background:var(--card); border-radius:10px; padding:18px; box-shadow: 0 6px 18px rgba(17,24,39,0.06); }
+    .muted { color:var(--muted); font-size:13px; }
+    .roles { display:inline-block; padding:6px 10px; background:#eef3ff; color:var(--accent); border-radius:999px; font-weight:600; font-size:13px; }
+    a.btn { color:var(--accent); text-decoration:none; font-weight:600; }
+    @media (max-width:900px){ .grid{ grid-template-columns: 1fr; } .container{ margin:12px; } }
+  </style>
+</head>
+<body>
+  <header class="app-header">
+    <div class="brand">WarpInsight</div>
+    <nav class="nav">
+      <a href="{{ url_for('dashboard.index') }}">Dashboard</a>
+      <a href="{{ url_for('auth.logout') }}" class="btn">Logout</a>
+    </nav>
+  </header>
+
+  <main class="container">
+    <div class="grid">
+      <!-- Main column -->
+      <div class="main">
+        <div class="card">
+          <h2>Welcome, {{ user.name or user.email }}</h2>
+          <p class="muted">This is your backend dashboard. Use the widgets below to display metrics and quick actions.</p>
+
+          <div class="row" style="margin-top:16px;">
+            <div class="stat card" style="margin-right:12px;">
+              <strong>Account</strong>
+              <div class="muted" style="margin-top:6px;">
+                Email: {{ user.email }}<br/>
+                Roles:
+                {% if user.roles %}
+                  {% for r in user.roles %}
+                    <span class="roles">{{ r }}</span>{% if not loop.last %} {% endif %}
+                  {% endfor %}
+                {% else %}
+                  <span class="muted">none</span>
+                {% endif %}
+              </div>
+            </div>
+
+            <div class="stat card">
+              <strong>Status</strong>
+              <div class="muted" style="margin-top:6px;">
+                Active: {{ user.is_active }}<br/>
+                Verified: {{ user.is_verified }}
+              </div>
+            </div>
+          </div>
+
+          <section style="margin-top:18px;">
+            <h3>Account details</h3>
+            <ul class="muted">
+              <li>Created: {{ user.created_at }}</li>
+              <li>Last updated: {{ user.modified_at or user.updated_at }}</li>
+            </ul>
+          </section>
+
+          <section style="margin-top:18px;">
+            <h3>Quick actions</h3>
+            <p>
+              <a class="btn" href="/profile">Edit profile</a> ·
+              <a class="btn" href="/settings">Settings</a>
+            </p>
+          </section>
+        </div>
+
+        <!-- Placeholder for additional widgets -->
+        <div class="card" style="margin-top:16px;">
+          <h3>Widgets</h3>
+          <p class="muted">Add charts, recent activity, metrics, etc. This section can be populated by server-rendering or a frontend app mounted below.</p>
+          <div id="widgets-root"></div>
+        </div>
+      </div>
+
+      <!-- Sidebar -->
+      <aside>
+        <div class="card">
+          <h3>Your Roles & Permissions</h3>
+          <div class="muted" style="margin-top:8px;">
+            {% if user.roles %}
+              <ul>
+                {% for r in user.roles %}
+                  <li><strong>{{ r }}</strong> — (permissions view available via roles collection)</li>
+                {% endfor %}
+              </ul>
+            {% else %}
+              <p class="muted">No roles assigned.</p>
+            {% endif %}
+          </div>
+        </div>
+
+        <div class="card" style="margin-top:12px;">
+          <h3>Help</h3>
+          <p class="muted">Need help? Contact support or check documentation.</p>
+        </div>
+      </aside>
+    </div>
+
+    <footer style="margin-top:28px; text-align:center;" class="muted">
+      © {{ (config.SITE_NAME or 'WarpInsight') }} {{ now().year if false else '' }}
+    </footer>
+  </main>
+
+  {# Provide initial data for a client-side app (if you use layout.jsx) #}
+  <script>
+    window.__INITIAL_DATA__ = {{ user | tojson | safe }};
+  </script>
+
+  {# Load your layout JS/JSX. Put compiled JS at static/js/layout.js or keep raw layout.jsx if you have in-browser transpile (not recommended). #}
+  <script defer src="{{ url_for('static', filename='js/layout.js') }}"></script>
+  <!-- If you serve raw JSX and use an in-browser transpiler (eg. Babel), you can load layout.jsx:
+  <script type="text/babel" src="{{ url_for('static', filename='js/layout.jsx') }}"></script>
+  -->
+
+</body>
+</html>

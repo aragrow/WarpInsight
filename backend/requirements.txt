@@ -49,3 +49,9 @@ mypy
 # Additional utilities
 python-dateutil
 pytz
+
+Flask
+flask-cors
+pymongo
+argon2-cffi        # or bcrypt if you chose that
+python-dotenv      # optional, for loading .env locally
