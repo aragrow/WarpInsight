@@ -1,55 +1,79 @@
-# backend/models/user.py
-from utils import utc_now
+# user.py - WarpInsight User Model (FastAPI + Motor for async MongoDB)
+# Path: backend/models/user.py
+
+from typing import Optional, Dict, Any, List
 from bson import ObjectId
-from flask_login import UserMixin
-from werkzeug.security import generate_password_hash, check_password_hash
+from passlib.context import CryptContext
+from utils.datetime_utils import utc_now
 
-class User(UserMixin):
-    def __init__(self, doc):
+# Password hashing context (replaces werkzeug)
+pwd_context = CryptContext(schemes=["bcrypt"], deprecated="auto")
+
+class User:
+    """User wrapper class (replaces Flask-Login UserMixin)"""
+    
+    def __init__(self, doc: Dict[str, Any]):
         self._doc = doc
-        # Flask-Login expects .id as string
         self.id = str(doc.get("_id"))
-
+    
     @property
-    def roles(self):
+    def roles(self) -> List[str]:
         return self._doc.get("roles", [])
-
+    
     @property
-    def email(self):
+    def email(self) -> str:
         return self._doc.get("email")
-
+    
     @property
-    def name(self):
+    def name(self) -> str:
         return self._doc.get("name")
-
-    def to_public(self):
+    
+    @property
+    def is_active(self) -> bool:
+        return self._doc.get("is_active", True)
+    
+    @property
+    def is_verified(self) -> bool:
+        return self._doc.get("is_verified", False)
+    
+    def to_public(self) -> Dict[str, Any]:
         return UserModel.to_public(self._doc)
 
 
 class UserModel:
+    """User database operations"""
     collection_name = "users"
-
+    
     @classmethod
-    def create_or_update_user(cls, db, email, name="", password=None, roles=None, is_active=True, is_verified=False):
+    async def create_or_update_user(
+        cls,
+        db,
+        email: str,
+        name: str = "",
+        password: Optional[str] = None,
+        roles: Optional[List[str]] = None,
+        is_active: bool = True,
+        is_verified: bool = False
+    ) -> Optional[Dict[str, Any]]:
         """
-        Upsert user by email. If password is provided it should be a plaintext password
-        (will be hashed here). Sets modified_at always, created_at on insert.
-        Returns the user document (with ObjectId _id).
+        Upsert user by email. If password is provided it should be plaintext
+        (will be hashed here). Returns the user document.
         """
         if not email:
             return None
+        
         email_norm = email.lower()
         now = utc_now()
         roles = roles if roles is not None else ["user"]
-
+        
         pwd_hash = None
         if password is not None:
-            # password may already be a hash if caller hashed it; detect common werkzeug prefix "$pbkdf2" or "$pbkdf2:sha256"
-            if password.startswith("$") and "$pbkdf2" in password:
+            # Check if already hashed (bcrypt starts with $2b$)
+            if password.startswith("$2b$") or password.startswith("$2a$"):
                 pwd_hash = password
             else:
-                pwd_hash = generate_password_hash(password)
-
+                pwd_hash = pwd_context.hash(password)
+        
         doc = {
             "email": email_norm,
             "name": name,
@@ -60,7 +84,7 @@ class UserModel:
         }
         if pwd_hash is not None:
             doc["password"] = pwd_hash
-
+        
         set_on_insert = {
             "email": email_norm,
             "created_at": now,
@@ -71,57 +95,63 @@ class UserModel:
         }
         if pwd_hash is not None:
             set_on_insert["password"] = pwd_hash
-
-        db[cls.collection_name].update_one(
+        
+        await db[cls.collection_name].update_one(
             {"email": email_norm},
             {"$set": doc, "$setOnInsert": set_on_insert},
             upsert=True,
         )
-
-        return db[cls.collection_name].find_one({"email": email_norm})
-
+        
+        return await db[cls.collection_name].find_one({"email": email_norm})
+    
     @classmethod
-    def find_by_email(cls, db, email):
+    async def find_by_email(cls, db, email: str) -> Optional[Dict[str, Any]]:
+        """Find user by email"""
         if not email:
             return None
-        return db[cls.collection_name].find_one({"email": email.lower()})
-
+        return await db[cls.collection_name].find_one({"email": email.lower()})
+    
     @classmethod
-    def get_user_by_id(cls, db, user_id):
+    async def get_user_by_id(cls, db, user_id: str) -> Optional[Dict[str, Any]]:
+        """Get user by ID"""
         try:
             oid = ObjectId(user_id) if not isinstance(user_id, ObjectId) else user_id
         except Exception:
             return None
-        return db[cls.collection_name].find_one({"_id": oid})
-
+        return await db[cls.collection_name].find_one({"_id": oid})
+    
     @classmethod
-    def verify_password(cls, user_or_doc, plaintext_password):
+    def verify_password(cls, user_or_doc: Dict[str, Any], plaintext_password: str) -> bool:
         """
-        Accepts either a user doc or a dict-like with 'password' key.
-        Returns True if matches, False otherwise.
+        Verify password against hash.
+        Accepts either a user doc or dict with 'password' key.
         """
         if not user_or_doc:
             return False
         pwd_hash = user_or_doc.get("password")
         if not pwd_hash:
             return False
-        return check_password_hash(pwd_hash, plaintext_password)
-
+        return pwd_context.verify(plaintext_password, pwd_hash)
+    
     @classmethod
-    def delete_user(cls, db, user_id):
+    async def delete_user(cls, db, user_id: str):
+        """Delete user by ID"""
         try:
             oid = ObjectId(user_id) if not isinstance(user_id, ObjectId) else user_id
         except Exception:
             return None
-        return db[cls.collection_name].delete_one({"_id": oid})
-
+        return await db[cls.collection_name].delete_one({"_id": oid})
+    
     @classmethod
-    def list_users(cls, db, filter=None):
-        filter = filter or {}
-        return list(db[cls.collection_name].find(filter))
-
+    async def list_users(cls, db, filter_dict: Optional[Dict] = None) -> List[Dict[str, Any]]:
+        """List all users with optional filter"""
+        filter_dict = filter_dict or {}
+        cursor = db[cls.collection_name].find(filter_dict)
+        return await cursor.to_list(length=None)
+    
     @staticmethod
-    def to_public(user):
+    def to_public(user: Optional[Dict[str, Any]]) -> Optional[Dict[str, Any]]:
+        """Convert user document to public format (no password)"""
         if not user:
             return None
         return {
@@ -134,3 +164,38 @@ class UserModel:
             "created_at": user.get("created_at"),
             "modified_at": user.get("modified_at"),
         }
+
+
+# Convenience functions for imports
+async def find_by_email(db, email: str) -> Optional[Dict[str, Any]]:
+    """Find user by email - convenience function"""
+    return await UserModel.find_by_email(db, email)
+
+
+def to_public(user: Optional[Dict[str, Any]]) -> Optional[Dict[str, Any]]:
+    """Convert to public format - convenience function"""
+    return UserModel.to_public(user)
+
+
+async def create_user(
+    db,
+    email: str,
+    password: str,
+    name: str = "",
+    roles: Optional[List[str]] = None
+) -> Optional[Dict[str, Any]]:
+    """Create new user - convenience function"""
+    return await UserModel.create_or_update_user(
+        db=db,
+        email=email,
+        name=name,
+        password=password,
+        roles=roles,
+        is_active=True,
+        is_verified=False
+    )
+
+
+def verify_password(user: Dict[str, Any], password: str) -> bool:
+    """Verify password - convenience function"""
+    return UserModel.verify_password(user, password)

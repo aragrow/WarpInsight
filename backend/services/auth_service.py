@@ -1,9 +1,8 @@
 # backend/services/auth_service.py
 from argon2 import PasswordHasher
 from pymongo.errors import DuplicateKeyError
-from ..utils import utc_now
 from bson import ObjectId
-
+    
 ph = PasswordHasher()
 
 def register(db, name, email, password, roles=None, is_active=True, is_verified=False):

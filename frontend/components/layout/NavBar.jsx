@@ -78,6 +78,19 @@ const NavBar = () => {
           className={`navbar-nav ${isMenuOpen ? 'active' : ''}`}
           role="menubar"
         >
+
+          <li role="none">
+            <Link 
+              to={ROUTES.HOME}
+              className="navbar-link"
+              onClick={closeMenu}
+              aria-label="Go Home"
+              role="menuitem"
+            >
+              HOME
+            </Link>
+          </li>
+
           <li role="none">
             <Link 
               to={ROUTES.SUBSCRIPTIONS}
