@@ -1,0 +1,241 @@
+/* frontend/src/styles/loginpage.css */
+
+/* Login Page Layout */
+.login-page {
+  min-height: 100vh;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: linear-gradient(135deg, #071122 0%, #0a1628 100%);
+  padding: 2rem 1rem;
+}
+
+.login-container {
+  width: 100%;
+  max-width: 480px;
+  background: rgba(14, 26, 46, 0.8);
+  border: 1px solid rgba(0, 229, 255, 0.2);
+  border-radius: 12px;
+  padding: 2.5rem;
+  box-shadow: 
+    0 8px 32px rgba(0, 0, 0, 0.4),
+    0 0 0 1px rgba(0, 229, 255, 0.1) inset;
+  backdrop-filter: blur(10px);
+}
+
+/* Header */
+.login-header {
+  text-align: center;
+  margin-bottom: 2rem;
+}
+
+.login-brand {
+  font-size: 2rem;
+  font-weight: 700;
+  color: #00E5FF;
+  margin: 0 0 0.5rem 0;
+  text-shadow: 0 0 20px rgba(0, 229, 255, 0.5);
+  letter-spacing: 0.05em;
+}
+
+.login-tagline {
+  font-size: 0.875rem;
+  color: #8AA4C5;
+  margin: 0;
+  font-weight: 300;
+}
+
+/* Footer Links */
+.login-footer {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 0.75rem;
+  margin-top: 1.5rem;
+  padding-top: 1.5rem;
+  border-top: 1px solid rgba(0, 229, 255, 0.1);
+}
+
+.login-link {
+  color: #00E5FF;
+  text-decoration: none;
+  font-size: 0.875rem;
+  transition: all 0.2s ease;
+  position: relative;
+}
+
+.login-link:hover {
+  color: #00B4D8;
+  text-shadow: 0 0 8px rgba(0, 229, 255, 0.3);
+}
+
+.login-link:focus {
+  outline: 2px solid #00E5FF;
+  outline-offset: 4px;
+  border-radius: 2px;
+}
+
+.login-divider {
+  color: #4A5568;
+  font-size: 0.75rem;
+}
+
+/* Back Link */
+.login-back {
+  margin-top: 2rem;
+  text-align: center;
+}
+
+.login-back .login-link {
+  font-size: 0.875rem;
+  color: #8AA4C5;
+}
+
+.login-back .login-link:hover {
+  color: #00E5FF;
+}
+
+/* Two Factor Specific Styles */
+.two-factor-challenge {
+  animation: fadeIn 0.3s ease;
+}
+
+.two-factor-actions {
+  margin-top: 1.5rem;
+  padding-top: 1.5rem;
+  border-top: 1px solid rgba(0, 229, 255, 0.1);
+  display: flex;
+  flex-direction: column;
+  gap: 0.75rem;
+}
+
+.action-link {
+  background: none;
+  border: none;
+  color: #00E5FF;
+  font-size: 0.875rem;
+  cursor: pointer;
+  padding: 0.5rem;
+  text-align: center;
+  transition: all 0.2s ease;
+  border-radius: 4px;
+}
+
+.action-link:hover:not(:disabled) {
+  color: #00B4D8;
+  background: rgba(0, 229, 255, 0.05);
+}
+
+.action-link:focus {
+  outline: 2px solid #00E5FF;
+  outline-offset: 2px;
+}
+
+.action-link:disabled {
+  color: #4A5568;
+  cursor: not-allowed;
+}
+
+.cancel-link {
+  color: #8AA4C5;
+  margin-top: 0.5rem;
+}
+
+/* Method Switcher */
+.method-switcher {
+  margin-top: 1rem;
+}
+
+.method-switcher .form-hint {
+  margin-bottom: 0.5rem;
+  text-align: center;
+}
+
+.method-buttons {
+  display: flex;
+  gap: 0.5rem;
+  justify-content: center;
+  flex-wrap: wrap;
+}
+
+.method-buttons .action-link {
+  padding: 0.5rem 1rem;
+  border: 1px solid rgba(0, 229, 255, 0.3);
+  border-radius: 6px;
+  font-size: 0.813rem;
+}
+
+.method-buttons .action-link:hover:not(:disabled) {
+  border-color: #00E5FF;
+  background: rgba(0, 229, 255, 0.1);
+}
+
+/* Method Badge */
+.method-badge {
+  margin-top: 1.5rem;
+  padding: 0.75rem;
+  background: rgba(124, 77, 255, 0.1);
+  border: 1px solid rgba(124, 77, 255, 0.3);
+  border-radius: 6px;
+  text-align: center;
+  font-size: 0.813rem;
+  color: #B4A3FF;
+}
+
+/* Animations */
+@keyframes fadeIn {
+  from {
+    opacity: 0;
+    transform: translateY(-10px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+/* Responsive Design */
+@media (max-width: 640px) {
+  .login-page {
+    padding: 1rem;
+  }
+
+  .login-container {
+    padding: 2rem 1.5rem;
+  }
+
+  .login-brand {
+    font-size: 1.75rem;
+  }
+
+  .login-footer {
+    flex-direction: column;
+    gap: 0.5rem;
+  }
+
+  .login-divider {
+    display: none;
+  }
+}
+
+/* Reduced Motion */
+@media (prefers-reduced-motion: reduce) {
+  .login-link,
+  .action-link,
+  .two-factor-challenge {
+    transition: none;
+    animation: none;
+  }
+}
+
+/* High Contrast Mode */
+@media (prefers-contrast: high) {
+  .login-container {
+    border: 2px solid #00E5FF;
+  }
+
+  .login-link:focus,
+  .action-link:focus {
+    outline-width: 3px;
+  }
+}

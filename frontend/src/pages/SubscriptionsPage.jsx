@@ -1,60 +1,165 @@
 // frontend/src/pages/SubscriptionsPage.jsx
-import React from 'react';
+import { Link } from 'react-router-dom';
+import '../../styles/welcome.css';
+import '../../styles/subscriptions.css';
 
 const plans = [
-  { id: 'free', title: 'Free', price: '$0', features: ['Basic analytics', 'Community support'] },
-  { id: 'pro', title: 'Pro', price: '$19/mo', features: ['Advanced reports', 'Priority support', 'Custom dashboards'] },
-  { id: 'enterprise', title: 'Enterprise', price: 'Contact us', features: ['SLA', 'Dedicated account', 'Onboarding'] }
+  { 
+    id: 'starter', 
+    title: 'Starter', 
+    price: '$0', 
+    period: '/month',
+    features: [
+      '100 URL analyses/month',
+      '7-day data retention',
+      'Basic analytics',
+      'CSV upload',
+      'Email support'
+    ] 
+  },
+  { 
+    id: 'professional', 
+    title: 'Professional', 
+    price: '$29', 
+    period: '/month',
+    features: [
+      '1,000 URL analyses/month',
+      '30-day data retention',
+      'Chat with your Data',
+      'CSV upload',
+      'SEO & AIO Recomendations',
+      'Chat support',
+      'Advanced analytics',
+      'Export reports'
+    ],
+    popular: true
+  },
+  { 
+    id: 'enterprise', 
+    title: 'Enterprise', 
+    price: 'Custom', 
+    period: '',
+    features: [
+      'Unlimited analyses',
+      '1-year data retention',
+      'Chat with your Data',
+      'Priority support',
+      'CSV upload',
+      'SEO & AIO Recomendations',
+      'API access',
+      'Team accounts',
+      'Advanced analytics',
+      'Export reports',
+      'Custom integrations',
+      'Our Staff in your Team'
+    ] 
+  }
 ];
 
 function SubscriptionsPage() {
   return (
-    <main style={{ padding: '2rem', fontFamily: 'system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial', color: '#071122' }}>
-      <h1>Subscriptions</h1>
-      <p>Choose a plan that fits your team's needs. You can upgrade or cancel anytime.</p>
+    <div className="welcome-root">
+      {/* Skip to main content link for accessibility */}
+      <a href="#main-content" className="skip-link">
+        Skip to main content
+      </a>
 
-      <section aria-labelledby="plans-heading" style={{ display: 'grid', gap: '1rem', gridTemplateColumns: 'repeat(auto-fit, minmax(220px, 1fr))', marginTop: '1.5rem' }}>
-        <h2 id="plans-heading" style={{ position: 'absolute', left: '-9999px', top: 'auto', width: '1px', height: '1px', overflow: 'hidden' }}>Available plans</h2>
+      {/* Navigation Bar */}
+      <nav className="welcome-nav" role="navigation" aria-label="Main navigation">
+        <div className="nav-container">
+          <div className="nav-brand">
+            <Link to="/" aria-label="WarpInsight home">
+              WarpInsight
+            </Link>
+          </div>
+          <div className="nav-links">
+            <Link to="/subscriptions" className="nav-link nav-link-active" aria-label="View subscription plans" aria-current="page">
+              Subscriptions
+            </Link>
+            <Link to="/login" className="nav-link" aria-label="Log in to your WarpInsight account">
+              Login
+            </Link>
+            <Link to="/create-account" className="nav-link nav-link-cta" aria-label="Create a new WarpInsight account">
+              Create account
+            </Link>
+          </div>
+        </div>
+      </nav>
 
-        {plans.map(plan => (
-          <article key={plan.id} style={{ border: '1px solid #e6eef6', borderRadius: 8, padding: '1rem', background: '#fff' }}>
-            <header>
-              <h3 style={{ margin: 0 }}>{plan.title}</h3>
-              <p style={{ margin: '0.25rem 0 1rem', fontWeight: 700 }}>{plan.price}</p>
-            </header>
+      {/* Main Content */}
+      <main id="main-content" className="subscriptions-main">
+        {/* Header Section */}
+        <section className="subscriptions-header">
+          <h1 className="subscriptions-title">Choose Your Plan</h1>
+          <p className="subscriptions-subtitle">
+            Choose a plan that fits your needs. You can upgrade or cancel anytime.
+          </p>
+        </section>
 
-            <ul style={{ margin: 0, paddingLeft: '1.25rem' }}>
-              {plan.features.map((f, i) => (
-                <li key={i}>{f}</li>
-              ))}
-            </ul>
+        {/* Plans Grid */}
+        <section 
+          aria-labelledby="plans-heading" 
+          className="plans-grid"
+        >
+          <h2 id="plans-heading" className="sr-only">Available plans</h2>
 
-            <div style={{ marginTop: '1rem' }}>
-              <button
-                onClick={() => alert(`Selected plan: ${plan.title}`)}
-                style={{
-                  padding: '0.6rem 0.9rem',
-                  backgroundColor: '#007bff',
-                  color: '#fff',
-                  border: 'none',
-                  borderRadius: 6,
-                  cursor: 'pointer',
-                  fontWeight: 700
-                }}
-                aria-label={`Subscribe to ${plan.title} plan`}
-              >
-                {plan.price === '$0' ? 'Get started' : plan.price === 'Contact us' ? 'Contact sales' : 'Subscribe'}
-              </button>
-            </div>
-          </article>
-        ))}
-      </section>
+          {plans.map(plan => (
+            <article 
+              key={plan.id} 
+              className={`plan-card ${plan.popular ? 'plan-card-popular' : ''}`}
+            >
+              {plan.popular && (
+                <div className="plan-badge">Most Popular</div>
+              )}
+              
+              <header className="plan-header">
+                <h3 className="plan-title">{plan.title}</h3>
+                <div className="plan-price">
+                  <span className="price-amount">{plan.price}</span>
+                  {plan.period && <span className="price-period">{plan.period}</span>}
+                </div>
+              </header>
 
-      <section style={{ marginTop: '2rem', maxWidth: 720 }}>
-        <h2>Billing details</h2>
-        <p style={{ marginTop: 0 }}>Billing functionality is not yet connected — this is a demo UI. If you want, I can wire this up to your billing API (Stripe, Paddle, etc.).</p>
-      </section>
-    </main>
+              <ul className="plan-features">
+                {plan.features.map((feature, i) => (
+                  <li key={i} className="plan-feature">
+                    <span className="feature-icon" aria-hidden="true">✓</span>
+                    {feature}
+                  </li>
+                ))}
+              </ul>
+
+              <div className="plan-action">
+                <button
+                  onClick={() => alert(`Selected plan: ${plan.title}`)}
+                  className={`plan-button ${plan.popular ? 'plan-button-primary' : 'plan-button-secondary'}`}
+                  aria-label={`Subscribe to ${plan.title} plan`}
+                >
+                  {plan.price === '$0' ? 'Get Started' : plan.price === 'Custom' ? 'Contact Sales' : 'Subscribe'}
+                </button>
+              </div>
+            </article>
+          ))}
+        </section>
+
+        {/* Additional Info */}
+        <section className="billing-info">
+          <h2 className="billing-title">Billing Information</h2>
+          <p className="billing-text">
+            All plans include secure payment processing via Stripe. Cancel anytime with no hidden fees.
+            Enterprise plans include custom SLAs and dedicated support.
+          </p>
+          <p className="billing-note">
+            <strong>Note:</strong> Billing functionality is not yet connected — this is a demo UI.
+          </p>
+        </section>
+      </main>
+
+      {/* Footer */}
+      <footer className="welcome-footer" role="contentinfo">
+        <p>&copy; {new Date().getFullYear()} WarpInsight. All rights reserved.</p>
+      </footer>
+    </div>
   );
 }
 

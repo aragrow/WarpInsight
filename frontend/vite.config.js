@@ -40,7 +40,7 @@ export default defineConfig({
       '@': resolve(__dirname, './src'),
       '@components': resolve(__dirname, './src/components'),
       '@pages': resolve(__dirname, './src/pages'),
-      '@utils': resolve(__dirname, './src/utils'),
+      '@utils': resolve(__dirname, './utils'),
       '@styles': resolve(__dirname, './src/styles'),
       '@services': resolve(__dirname, './src/services'),
       '@constants': resolve(__dirname, './src/constants'),

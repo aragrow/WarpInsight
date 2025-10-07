@@ -1,134 +1,183 @@
 // frontend/src/pages/LoginPage.jsx
-import React, { useState } from 'react';
+import { useState } from 'react';
+import { useNavigate, Link } from 'react-router-dom';
+import authService from '../services/authService';
+import LoginForm from '../components/forms/LoginForm';
+import TwoFactorChallenge from '../components/forms/TwoFactorChallenge';
+import StatusBanner from '../components/ui/Toast/StatusBanner';
+import '../../styles/loginpage.css';
 
-export default function LoginPage() {
-  const [email, setEmail] = useState('');
-  const [password, setPassword] = useState('');
-  const [remember, setRemember] = useState(false);
-  const [loading, setLoading] = useState(false);
+const LoginPage = () => {
+  const navigate = useNavigate();
+  
+  // State management
+  const [stage, setStage] = useState('login'); // 'login' | '2fa'
+  const [sessionToken, setSessionToken] = useState(null);
+  const [twoFactorMethod, setTwoFactorMethod] = useState(null);
+  const [availableMethods, setAvailableMethods] = useState([]);
+  const [contactInfo, setContactInfo] = useState('');
+  const [rememberDevice, setRememberDevice] = useState(false);
   const [error, setError] = useState(null);
-  const [successMsg, setSuccessMsg] = useState(null);
+  const [loading, setLoading] = useState(false);
 
-  const handleSubmit = async (e) => {
-    e.preventDefault();
-    setError(null);
-    setSuccessMsg(null);
-
-    // Simple client-side validation
-    if (!email) return setError('Please enter your email.');
-    if (!password) return setError('Please enter your password.');
-
+  /**
+   * Handle login form submission
+   */
+  const handleLogin = async (email, password, remember) => {
     setLoading(true);
+    setError(null);
+    setRememberDevice(remember);
+
     try {
-      // Replace the URL with your real auth endpoint
-      const res = await fetch('/api/auth/login', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ email, password, remember }),
-      });
+      const response = await authService.login(email, password, remember);
 
-      if (!res.ok) {
-        const body = await res.json().catch(() => ({}));
-        throw new Error(body.message || `Login failed (${res.status})`);
+      if (response.requires2FA) {
+        // 2FA is required
+        setSessionToken(response.sessionToken);
+        setAvailableMethods(response.methods);
+        setTwoFactorMethod(response.methods[0]); // Default to first method
+        setContactInfo(response.contactInfo);
+        setStage('2fa');
+      } else {
+        // Direct login success
+        authService.setSession(response.token, response.refreshToken);
+        navigate('/dashboard');
       }
-
-      const body = await res.json();
-      setSuccessMsg('Signed in successfully.');
-      // TODO: Save token / redirect / update auth state
-      // e.g., localStorage.setItem('token', body.token);
-      // navigate to dashboard: window.location.href = '/dashboard';
     } catch (err) {
-      setError(err.message || 'An unexpected error occurred.');
+      setError(err.message);
     } finally {
       setLoading(false);
     }
   };
 
+  /**
+   * Handle 2FA verification
+   */
+  const handle2FAVerification = async (code) => {
+    setLoading(true);
+    setError(null);
+
+    try {
+      const response = await authService.verify2FA(
+        sessionToken,
+        code,
+        twoFactorMethod,
+        rememberDevice
+      );
+
+      // Login successful
+      navigate('/dashboard');
+    } catch (err) {
+      setError(err.message);
+      setLoading(false);
+    }
+  };
+
+  /**
+   * Handle 2FA method change
+   */
+  const handleMethodChange = async (method) => {
+    setLoading(true);
+    setError(null);
+    setTwoFactorMethod(method);
+
+    try {
+      // Request new challenge for email/sms
+      if (method === 'email' || method === 'sms') {
+        const response = await authService.request2FAChallenge(sessionToken, method);
+        setContactInfo(response.contactInfo);
+      }
+    } catch (err) {
+      setError(err.message);
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  /**
+   * Handle return to login
+   */
+  const handleBackToLogin = () => {
+    setStage('login');
+    setSessionToken(null);
+    setTwoFactorMethod(null);
+    setError(null);
+  };
+
   return (
-    <main style={{ padding: '2rem', fontFamily: 'system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial' }}>
-      <div style={{ maxWidth: 520, margin: '0 auto', background: '#fff', padding: '2rem', borderRadius: 8, boxShadow: '0 6px 18px rgba(7,17,34,0.08)' }}>
-        <h1 style={{ marginTop: 0 }}>Sign in</h1>
-        <p style={{ marginTop: 0, color: '#555' }}>Use your WarpInsight account to access the dashboard.</p>
+    <div className="login-page">
+      <div className="login-container">
+        {/* Logo/Brand */}
+        <div className="login-header">
+          <h1 className="login-brand">WarpInsight</h1>
+          <p className="login-tagline">Secure Access Portal</p>
+        </div>
 
-        <form onSubmit={handleSubmit} aria-label="Login form" noValidate>
-          {error && (
-            <div role="alert" style={{ background: '#ffe6e6', color: '#900', padding: '0.75rem', borderRadius: 6, marginBottom: '1rem' }}>
-              {error}
-            </div>
-          )}
-
-          {successMsg && (
-            <div role="status" style={{ background: '#e6ffed', color: '#084', padding: '0.75rem', borderRadius: 6, marginBottom: '1rem' }}>
-              {successMsg}
-            </div>
-          )}
-
-          <label htmlFor="email" style={{ display: 'block', fontWeight: 600, marginBottom: 6 }}>
-            Email
-          </label>
-          <input
-            id="email"
-            name="email"
-            type="email"
-            value={email}
-            onChange={(e) => setEmail(e.target.value)}
-            required
-            autoComplete="email"
-            style={{ width: '100%', padding: '0.75rem', borderRadius: 6, border: '1px solid #ddd', marginBottom: '1rem' }}
+        {/* Error Banner */}
+        {error && (
+          <StatusBanner
+            type="error"
+            message={error}
+            onDismiss={() => setError(null)}
           />
+        )}
 
-          <label htmlFor="password" style={{ display: 'block', fontWeight: 600, marginBottom: 6 }}>
-            Password
-          </label>
-          <input
-            id="password"
-            name="password"
-            type="password"
-            value={password}
-            onChange={(e) => setPassword(e.target.value)}
-            required
-            autoComplete="current-password"
-            style={{ width: '100%', padding: '0.75rem', borderRadius: 6, border: '1px solid #ddd', marginBottom: '0.75rem' }}
+        {/* Login Stage */}
+        {stage === 'login' && (
+          <>
+            <LoginForm
+              onSubmit={handleLogin}
+              loading={loading}
+            />
+
+            {/* Additional Links */}
+            <div className="login-footer">
+              <Link 
+                to="/forgot-password" 
+                className="login-link"
+                aria-label="Reset your password"
+              >
+                Forgot password?
+              </Link>
+              <span className="login-divider">•</span>
+              <Link 
+                to="/create-account" 
+                className="login-link"
+                aria-label="Create a new WarpInsight account"
+              >
+                Create account
+              </Link>
+            </div>
+          </>
+        )}
+
+        {/* 2FA Challenge Stage */}
+        {stage === '2fa' && (
+          <TwoFactorChallenge
+            method={twoFactorMethod}
+            availableMethods={availableMethods}
+            contactInfo={contactInfo}
+            sessionToken={sessionToken}
+            onVerify={handle2FAVerification}
+            onMethodChange={handleMethodChange}
+            onCancel={handleBackToLogin}
+            loading={loading}
           />
+        )}
 
-          <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: '1rem' }}>
-            <label style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-              <input
-                type="checkbox"
-                checked={remember}
-                onChange={(e) => setRemember(e.target.checked)}
-                aria-label="Remember me"
-              />
-              <span>Remember me</span>
-            </label>
-
-            <a href="/forgot-password" style={{ color: '#007bff', textDecoration: 'none' }}>
-              Forgot password?
-            </a>
-          </div>
-
-          <button
-            type="submit"
-            disabled={loading}
-            style={{
-              width: '100%',
-              padding: '0.9rem',
-              backgroundColor: loading ? '#7aa7ff' : '#007bff',
-              color: '#fff',
-              border: 'none',
-              borderRadius: 6,
-              cursor: loading ? 'default' : 'pointer',
-              fontWeight: 700,
-            }}
+        {/* Back to Welcome */}
+        <div className="login-back">
+          <Link 
+            to="/" 
+            className="login-link"
+            aria-label="Return to welcome page"
           >
-            {loading ? 'Signing in…' : 'Sign in'}
-          </button>
-        </form>
-
-        <p style={{ marginTop: '1rem', color: '#666' }}>
-          New to WarpInsight? <a href="/create-account" style={{ color: '#007bff' }}>Create an account</a>
-        </p>
+            ← Back to Welcome
+          </Link>
+        </div>
       </div>
-    </main>
+    </div>
   );
-}
+};
+
+export default LoginPage;

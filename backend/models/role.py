@@ -2,13 +2,7 @@
 # Path: backend/models/role.py
 
 from typing import Optional, Dict, Any, List
-from datetime import datetime
-
-
-def utc_now():
-    """Get current UTC datetime"""
-    return datetime.utcnow()
-
+from utils.datetime_utils import utc_now
 
 class RoleModel:
     """Role database operations"""

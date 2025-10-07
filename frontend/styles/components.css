@@ -717,3 +717,266 @@
     gap: var(--spacing-md);
   }
 }
+
+/* frontend/src/styles/components.css */
+
+/* ============================================================================
+   CTA Button Styles
+   ============================================================================ */
+
+.cta-button {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 0.5rem;
+  padding: 0.75rem 1.5rem;
+  font-size: 1rem;
+  font-weight: 600;
+  font-family: inherit;
+  border: none;
+  border-radius: 8px;
+  cursor: pointer;
+  transition: all 0.2s ease;
+  text-decoration: none;
+  white-space: nowrap;
+  user-select: none;
+}
+
+.cta-button:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+
+.cta-button:focus {
+  outline: none;
+  box-shadow: 0 0 0 3px rgba(0, 229, 255, 0.3);
+}
+
+/* Primary Variant */
+.cta-button-primary {
+  background: linear-gradient(135deg, #00E5FF 0%, #00B4D8 100%);
+  color: #071122;
+  box-shadow: 
+    0 4px 12px rgba(0, 229, 255, 0.3),
+    0 0 0 1px rgba(0, 229, 255, 0.2) inset;
+}
+
+.cta-button-primary:hover:not(:disabled) {
+  background: linear-gradient(135deg, #00B4D8 0%, #0096B8 100%);
+  box-shadow: 
+    0 6px 16px rgba(0, 229, 255, 0.4),
+    0 0 0 1px rgba(0, 229, 255, 0.3) inset;
+  transform: translateY(-1px);
+}
+
+.cta-button-primary:active:not(:disabled) {
+  transform: translateY(0);
+  box-shadow: 
+    0 2px 8px rgba(0, 229, 255, 0.3),
+    0 0 0 1px rgba(0, 229, 255, 0.2) inset;
+}
+
+/* Secondary Variant */
+.cta-button-secondary {
+  background: transparent;
+  color: #00E5FF;
+  border: 2px solid #00E5FF;
+}
+
+.cta-button-secondary:hover:not(:disabled) {
+  background: rgba(0, 229, 255, 0.1);
+  border-color: #00B4D8;
+  color: #00B4D8;
+}
+
+.cta-button-secondary:active:not(:disabled) {
+  background: rgba(0, 229, 255, 0.2);
+}
+
+/* Ghost Variant */
+.cta-button-ghost {
+  background: transparent;
+  color: #E6F0FF;
+  border: 1px solid rgba(230, 240, 255, 0.2);
+}
+
+.cta-button-ghost:hover:not(:disabled) {
+  background: rgba(230, 240, 255, 0.05);
+  border-color: rgba(230, 240, 255, 0.3);
+}
+
+/* Full Width */
+.cta-button-full {
+  width: 100%;
+}
+
+/* Loading State */
+.cta-button-loading {
+  pointer-events: none;
+}
+
+.cta-button-spinner {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.spinner {
+  width: 18px;
+  height: 18px;
+  animation: spin 1s linear infinite;
+}
+
+.spinner-circle {
+  stroke-dasharray: 60;
+  stroke-dashoffset: 45;
+  stroke-linecap: round;
+}
+
+.cta-button-text-loading {
+  opacity: 0.7;
+}
+
+@keyframes spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+/* ============================================================================
+   Status Banner Styles
+   ============================================================================ */
+
+.status-banner {
+  display: flex;
+  align-items: flex-start;
+  gap: 0.75rem;
+  padding: 1rem;
+  border-radius: 8px;
+  margin-bottom: 1.5rem;
+  border: 1px solid;
+  animation: slideIn 0.3s ease;
+}
+
+.status-banner-icon {
+  flex-shrink: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  margin-top: 0.125rem;
+}
+
+.status-banner-message {
+  flex: 1;
+  font-size: 0.875rem;
+  line-height: 1.5;
+}
+
+.status-banner-close {
+  flex-shrink: 0;
+  background: none;
+  border: none;
+  color: inherit;
+  cursor: pointer;
+  padding: 0.25rem;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: 4px;
+  opacity: 0.7;
+  transition: opacity 0.2s ease;
+}
+
+.status-banner-close:hover {
+  opacity: 1;
+}
+
+.status-banner-close:focus {
+  outline: 2px solid currentColor;
+  outline-offset: 2px;
+}
+
+/* Success Variant */
+.status-banner-success {
+  background: rgba(72, 187, 120, 0.1);
+  border-color: rgba(72, 187, 120, 0.3);
+  color: #9AE6B4;
+}
+
+/* Error Variant */
+.status-banner-error {
+  background: rgba(255, 107, 107, 0.1);
+  border-color: rgba(255, 107, 107, 0.3);
+  color: #FEB2B2;
+}
+
+/* Warning Variant */
+.status-banner-warning {
+  background: rgba(237, 137, 54, 0.1);
+  border-color: rgba(237, 137, 54, 0.3);
+  color: #F6AD55;
+}
+
+/* Info Variant */
+.status-banner-info {
+  background: rgba(0, 229, 255, 0.1);
+  border-color: rgba(0, 229, 255, 0.3);
+  color: #63B3ED;
+}
+
+@keyframes slideIn {
+  from {
+    opacity: 0;
+    transform: translateY(-10px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+/* ============================================================================
+   Responsive Design
+   ============================================================================ */
+
+@media (max-width: 640px) {
+  .cta-button {
+    padding: 0.625rem 1.25rem;
+    font-size: 0.938rem;
+  }
+
+  .status-banner {
+    padding: 0.875rem;
+  }
+
+  .status-banner-message {
+    font-size: 0.813rem;
+  }
+}
+
+/* ============================================================================
+   Accessibility
+   ============================================================================ */
+
+/* Reduced Motion */
+@media (prefers-reduced-motion: reduce) {
+  .cta-button,
+  .status-banner,
+  .spinner {
+    transition: none;
+    animation: none;
+  }
+}
+
+/* High Contrast */
+@media (prefers-contrast: high) {
+  .cta-button:focus {
+    outline: 3px solid currentColor;
+    outline-offset: 3px;
+  }
+
+  .status-banner {
+    border-width: 2px;
+  }
+}
