@@ -15,6 +15,43 @@ settings = get_settings()
 _client: Optional[AsyncIOMotorClient] = None
 _database: Optional[AsyncIOMotorDatabase] = None
 
+INDEX_CONFIGS = [
+    # Collection: users
+    {"collection": "users", "key": "email", "options": {"unique": True, "name": "unique_email_idx"}},
+    {"collection": "users", "key": "failedLoginAttempts", "options": {"name": "failed_login_attempts_idx"}},
+
+    # Collection: otp_codes (TTL and compound for lookup)
+    {"collection": "otp_codes", "key": "expiresAt", "options": {"expireAfterSeconds": 0, "name": "ttl_otp_expires_idx"}},
+    {"collection": "otp_codes", "key": [("userId", 1), ("method", 1)], "options": {"name": "user_method_otp_idx"}},
+
+    # Collection: two_factor_sessions (TTL and unique token)
+    {"collection": "two_factor_sessions", "key": "expiresAt", "options": {"expireAfterSeconds": 0, "name": "ttl_2fa_expires_idx"}},
+    {"collection": "two_factor_sessions", "key": "sessionToken", "options": {"unique": True, "name": "unique_session_token_idx"}},
+
+    # Collection: password_reset_tokens (TTL, unique token, and user lookup)
+    {"collection": "password_reset_tokens", "key": "expiresAt", "options": {"expireAfterSeconds": 0, "name": "ttl_reset_expires_idx"}},
+    {"collection": "password_reset_tokens", "key": "token", "options": {"unique": True, "name": "unique_reset_token_idx"}},
+    {"collection": "password_reset_tokens", "key": "userId", "options": {"name": "reset_token_user_idx"}},
+
+    # Collection: analysis_results (user isolation, sorting, and job lookups)
+    {"collection": "analysis_results", "key": "userId", "options": {"name": "analysis_result_user_idx"}},
+    {"collection": "analysis_results", "key": [("userId", 1), ("timestamp", -1)], "options": {"name": "user_timestamp_result_idx"}},
+    {"collection": "analysis_results", "key": "url", "options": {"name": "analysis_result_url_idx"}},
+    {"collection": "analysis_results", "key": "jobId", "options": {"name": "analysis_result_jobid_idx"}},
+
+    # Collection: analysis_jobs (user isolation, unique job ID, status lookup)
+    {"collection": "analysis_jobs", "key": "userId", "options": {"name": "analysis_job_user_idx"}},
+    {"collection": "analysis_jobs", "key": "jobId", "options": {"unique": True, "name": "unique_analysis_jobid_idx"}},
+    {"collection": "analysis_jobs", "key": [("userId", 1), ("status", 1)], "options": {"name": "user_status_job_idx"}},
+
+    # Collection: subscriptions (unique user, stripe customer ID lookup)
+    {"collection": "subscriptions", "key": "userId", "options": {"unique": True, "name": "unique_subscription_user_idx"}},
+    {"collection": "subscriptions", "key": "stripeCustomerId", "options": {"name": "stripe_customer_id_idx"}},
+
+    # Collection: auth_events (security monitoring)
+    {"collection": "auth_events", "key": [("userId", 1), ("timestamp", -1)], "options": {"name": "user_timestamp_auth_event_idx"}},
+    {"collection": "auth_events", "key": "eventType", "options": {"name": "auth_event_type_idx"}},
+]
 
 async def connect_to_mongo():
     """
@@ -78,69 +115,41 @@ def get_database() -> AsyncIOMotorDatabase:
 
 async def create_indexes():
     """
-    Create database indexes for optimal performance
+    Create database indexes for optimal performance and data integrity.
+
+    NOTE: MongoDB's create_index is idempotent. We iterate over a structured 
+    configuration list, logging any errors but continuing the process to ensure 
+    all possible indexes are created.
     """
     db = get_database()
     
-    try:
-        # Users collection indexes
-        await db.users.create_index("email", unique=True)
-        await db.users.create_index("failedLoginAttempts")
-        logger.info("Created indexes on 'users' collection")
+    logger.info("Starting database index verification and creation...")
+
+    # Iterate over the structured configuration list
+    for config in INDEX_CONFIGS:
+        collection_name = config["collection"]
+        key = config["key"]
+        options = config["options"]
+        index_name = options.get("name", str(key)) # Use provided name or generate default
+
+        # Use getattr to dynamically access the collection object
+        collection = getattr(db, collection_name, None)
         
-        # OTP codes - TTL index for automatic cleanup
-        await db.otp_codes.create_index(
-            "expiresAt",
-            expireAfterSeconds=0  # Delete when expiresAt is reached
-        )
-        await db.otp_codes.create_index([("userId", 1), ("method", 1)])
-        logger.info("Created indexes on 'otp_codes' collection")
-        
-        # 2FA sessions - TTL index
-        await db.two_factor_sessions.create_index(
-            "expiresAt",
-            expireAfterSeconds=0
-        )
-        await db.two_factor_sessions.create_index("sessionToken", unique=True)
-        logger.info("Created indexes on 'two_factor_sessions' collection")
-        
-        # Password reset tokens - TTL index
-        await db.password_reset_tokens.create_index(
-            "expiresAt",
-            expireAfterSeconds=0
-        )
-        await db.password_reset_tokens.create_index("token", unique=True)
-        await db.password_reset_tokens.create_index("userId")
-        logger.info("Created indexes on 'password_reset_tokens' collection")
-        
-        # Analysis results - user isolation and queries
-        await db.analysis_results.create_index("userId")
-        await db.analysis_results.create_index([("userId", 1), ("timestamp", -1)])
-        await db.analysis_results.create_index("url")
-        await db.analysis_results.create_index("jobId")
-        logger.info("Created indexes on 'analysis_results' collection")
-        
-        # Analysis jobs
-        await db.analysis_jobs.create_index("userId")
-        await db.analysis_jobs.create_index("jobId", unique=True)
-        await db.analysis_jobs.create_index([("userId", 1), ("status", 1)])
-        logger.info("Created indexes on 'analysis_jobs' collection")
-        
-        # Subscriptions
-        await db.subscriptions.create_index("userId", unique=True)
-        await db.subscriptions.create_index("stripeCustomerId")
-        logger.info("Created indexes on 'subscriptions' collection")
-        
-        # Auth events - for security monitoring
-        await db.auth_events.create_index([("userId", 1), ("timestamp", -1)])
-        await db.auth_events.create_index("eventType")
-        logger.info("Created indexes on 'auth_events' collection")
-        
-        logger.info("All database indexes created successfully")
-        
-    except Exception as e:
-        logger.error(f"Error creating indexes: {str(e)}")
-        # Don't raise - indexes are not critical for basic functionality
+        if collection is None:
+            logger.critical(f"Collection '{collection_name}' not found in database instance. Skipping index creation.")
+            continue
+
+        try:
+            # The core idempotent index creation call
+            await collection.create_index(key, **options)
+            logger.info(f"Created/verified index '{index_name}' on collection '{collection_name}'")
+        except Exception as e:
+            # Isolate failure of one index to ensure subsequent indexes are created
+            if "already exists" not in str(e):
+                logger.warning(str(e))
+            
+    logger.info("All database index creation process completed.")
+
 
 
 async def check_database_health() -> bool:

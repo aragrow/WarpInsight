@@ -3,18 +3,33 @@
 Password Utilities
 Handles password hashing and verification using bcrypt
 """
-from passlib.context import CryptContext
 import logging
+import warnings
+
+# --- WARNING SUPPRESSION FIX ---
+# This specific warning is non-fatal but noisy, caused by a version mismatch
+# between passlib and bcrypt in newer Python environments.
+try:
+    warnings.filterwarnings(
+        "ignore", 
+        category=UserWarning, 
+        message=".*error reading bcrypt version.*",
+        module="passlib.handlers.bcrypt"
+    )
+except Exception:
+    # Fail silently if warning filtering setup fails for some reason
+    pass
+
+# Now import CryptContext after setting the filter
+from passlib.context import CryptContext
 
 logger = logging.getLogger(__name__)
 
 # Create password context with bcrypt
 pwd_context = CryptContext(
-    schemes=["bcrypt"],
-    deprecated="auto",
-    bcrypt__rounds=12  # Cost factor of 12 (good balance of security and performance)
+    schemes=["argon2", "bcrypt"],
+    deprecated="auto"
 )
-
 
 def hash_password(password: str) -> str:
     """
@@ -26,8 +41,15 @@ def hash_password(password: str) -> str:
     Returns:
         Hashed password string
     """
-    hashed = pwd_context.hash(password)
-    logger.debug("Password hashed successfully")
+
+    try:
+        hashed = pwd_context.hash(password)
+        logger.debug("Password hashed successfully")
+    except Exception as e:
+        logger.error(f"Password hashing error: {str(e)}", exc_info=True)
+        # Re-raise the exception for the API endpoint to handle
+        raise
+    
     return hashed
 
 
@@ -43,6 +65,7 @@ def verify_password(plain_password: str, hashed_password: str) -> bool:
         True if password matches, False otherwise
     """
     try:
+            
         is_valid = pwd_context.verify(plain_password, hashed_password)
         
         if is_valid:
@@ -53,7 +76,7 @@ def verify_password(plain_password: str, hashed_password: str) -> bool:
         return is_valid
         
     except Exception as e:
-        logger.error(f"Password verification error: {str(e)}")
+        logger.error(f"Password verification error: {str(e)}", exc_info=True)
         return False
 
 

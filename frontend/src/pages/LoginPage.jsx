@@ -1,7 +1,8 @@
 // frontend/src/pages/LoginPage.jsx
-import { useState } from 'react';
+// frontend/src/pages/LoginPage.jsx - NEW VERSION WITH ZUSTAND
+import { useEffect } from 'react';
 import { useNavigate, Link } from 'react-router-dom';
-import authService from '../services/authService';
+import { useAuthStore } from '../store';  // ✅ Single import for all auth state
 import LoginForm from '../components/forms/LoginForm';
 import TwoFactorChallenge from '../components/forms/TwoFactorChallenge';
 import StatusBanner from '../components/ui/Toast/StatusBanner';
@@ -10,99 +11,86 @@ import '../../styles/loginpage.css';
 const LoginPage = () => {
   const navigate = useNavigate();
   
-  // State management
-  const [stage, setStage] = useState('login'); // 'login' | '2fa'
-  const [sessionToken, setSessionToken] = useState(null);
-  const [twoFactorMethod, setTwoFactorMethod] = useState(null);
-  const [availableMethods, setAvailableMethods] = useState([]);
-  const [contactInfo, setContactInfo] = useState('');
-  const [rememberDevice, setRememberDevice] = useState(false);
-  const [error, setError] = useState(null);
-  const [loading, setLoading] = useState(false);
+  // ✅ SOLUTION: All state from one hook with selector for performance
+  const {
+    // State
+    isAuthenticated,
+    requires2FA,
+    sessionToken,
+    twoFactorMethod,
+    availableMethods,
+    contactInfo,
+    rememberDevice,
+    error,
+    isLoading,
+    
+    // Actions
+    login,
+    verify2FA,
+    set2FAMethod,
+    toggleRememberDevice,
+    clearError,
+    resend2FACode
+  } = useAuthStore();
+
+  // Redirect if already authenticated
+  useEffect(() => {
+    if (isAuthenticated) {
+      navigate('/dashboard');
+    }
+  }, [isAuthenticated, navigate]);
 
   /**
    * Handle login form submission
+   * ✅ Much simpler - store handles all the complexity
    */
   const handleLogin = async (email, password, remember) => {
-    setLoading(true);
-    setError(null);
-    setRememberDevice(remember);
-
-    try {
-      const response = await authService.login(email, password, remember);
-
-      if (response.requires2FA) {
-        // 2FA is required
-        setSessionToken(response.sessionToken);
-        setAvailableMethods(response.methods);
-        setTwoFactorMethod(response.methods[0]); // Default to first method
-        setContactInfo(response.contactInfo);
-        setStage('2fa');
-      } else {
-        // Direct login success
-        authService.setSession(response.token, response.refreshToken);
-        navigate('/dashboard');
-      }
-    } catch (err) {
-      setError(err.message);
-    } finally {
-      setLoading(false);
+    const result = await login(email, password, remember);
+    
+    // Store handles all state updates, we just check result
+    if (result.success) {
+      navigate('/dashboard');
     }
+    // Error is already set in store, will display automatically
   };
 
   /**
    * Handle 2FA verification
+   * ✅ No manual state management needed
    */
   const handle2FAVerification = async (code) => {
-    setLoading(true);
-    setError(null);
-
-    try {
-      const response = await authService.verify2FA(
-        sessionToken,
-        code,
-        twoFactorMethod,
-        rememberDevice
-      );
-
-      // Login successful
+    const result = await verify2FA(code);
+    
+    if (result.success) {
       navigate('/dashboard');
-    } catch (err) {
-      setError(err.message);
-      setLoading(false);
     }
+    // Error handling automatic
   };
 
   /**
    * Handle 2FA method change
+   * ✅ Store handles the API call
    */
   const handleMethodChange = async (method) => {
-    setLoading(true);
-    setError(null);
-    setTwoFactorMethod(method);
-
-    try {
-      // Request new challenge for email/sms
-      if (method === 'email' || method === 'sms') {
-        const response = await authService.request2FAChallenge(sessionToken, method);
-        setContactInfo(response.contactInfo);
-      }
-    } catch (err) {
-      setError(err.message);
-    } finally {
-      setLoading(false);
+    set2FAMethod(method);
+    
+    // Request new code if switching to email/sms
+    if (method === 'email' || method === 'sms') {
+      await resend2FACode();
     }
   };
 
   /**
    * Handle return to login
+   * ✅ Store provides centralized reset
    */
   const handleBackToLogin = () => {
-    setStage('login');
-    setSessionToken(null);
-    setTwoFactorMethod(null);
-    setError(null);
+    clearError();
+    // Could add a reset2FA action if needed
   };
+
+  // ✅ Determine which stage to show based on store state
+  const stage = requires2FA ? '2fa' : 'login';
 
   return (
     <div className="login-page">
@@ -113,12 +101,12 @@ const LoginPage = () => {
           <p className="login-tagline">Secure Access Portal</p>
         </div>
 
-        {/* Error Banner */}
+        {/* Error Banner - automatically shows when error exists in store */}
         {error && (
           <StatusBanner
             type="error"
             message={error}
-            onDismiss={() => setError(null)}
+            onDismiss={clearError}  // ✅ Direct action from store
           />
         )}
 
@@ -127,7 +115,7 @@ const LoginPage = () => {
           <>
             <LoginForm
               onSubmit={handleLogin}
-              loading={loading}
+              loading={isLoading}  // ✅ From store
             />
 
             {/* Additional Links */}
@@ -154,14 +142,14 @@ const LoginPage = () => {
         {/* 2FA Challenge Stage */}
         {stage === '2fa' && (
           <TwoFactorChallenge
-            method={twoFactorMethod}
-            availableMethods={availableMethods}
-            contactInfo={contactInfo}
-            sessionToken={sessionToken}
+            method={twoFactorMethod}  // ✅ From store
+            availableMethods={availableMethods}  // ✅ From store
+            contactInfo={contactInfo}  // ✅ From store
+            sessionToken={sessionToken}  // ✅ From store
             onVerify={handle2FAVerification}
             onMethodChange={handleMethodChange}
             onCancel={handleBackToLogin}
-            loading={loading}
+            loading={isLoading}  // ✅ From store
           />
         )}
 

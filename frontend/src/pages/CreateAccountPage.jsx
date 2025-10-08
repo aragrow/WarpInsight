@@ -1,7 +1,12 @@
 // frontend/src/pages/CreateAccountPage.jsx
+// FIXED VERSION - Uses authService properly
 import React, { useState } from 'react';
+import { useNavigate, Link } from 'react-router-dom';
+import authService from '../services/authService';
 
 export default function CreateAccountPage() {
+  const navigate = useNavigate();
+  
   const [name, setName] = useState('');
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
@@ -24,27 +29,37 @@ export default function CreateAccountPage() {
     setError(null);
     setSuccessMsg(null);
 
-    const v = validate();
-    if (v) return setError(v);
+    console.log('Form submitted'); // Debug log
+
+    const validationError = validate();
+    if (validationError) {
+      console.log('Validation error:', validationError); // Debug log
+      setError(validationError);
+      return;
+    }
 
     setLoading(true);
+    console.log('Calling authService.register...'); // Debug log
+
     try {
-      // Replace endpoint with your real registration API
-      const res = await fetch('/api/auth/register', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ name, email, password }),
+      // Use authService instead of fetch
+      const result = await authService.register({
+        name: name.trim(),
+        email: email.trim(),
+        password: password
       });
 
-      if (!res.ok) {
-        const body = await res.json().catch(() => ({}));
-        throw new Error(body.message || `Registration failed (${res.status})`);
-      }
+      console.log('Registration successful:', result); // Debug log
 
-      setSuccessMsg('Account created successfully. Redirecting to login...');
-      // Optionally redirect after a short delay
-      setTimeout(() => (window.location.href = '/login'), 1400);
+      setSuccessMsg('Account created successfully! Redirecting...');
+      
+      // Redirect to dashboard after successful registration
+      setTimeout(() => {
+        navigate('/dashboard');
+      }, 1500);
+
     } catch (err) {
+      console.error('Registration error:', err); // Debug log
       setError(err.message || 'An unexpected error occurred.');
     } finally {
       setLoading(false);
@@ -52,44 +67,245 @@ export default function CreateAccountPage() {
   };
 
   return (
-    <main style={{ padding: '2rem', fontFamily: 'system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial' }}>
-      <div style={{ maxWidth: 520, margin: '0 auto', background: '#fff', padding: '2rem', borderRadius: 8, boxShadow: '0 6px 18px rgba(7,17,34,0.06)' }}>
-        <h1 style={{ marginTop: 0 }}>Create an account</h1>
-        <p style={{ color: '#555' }}>Start using WarpInsight — create your account below.</p>
+    <main style={{ 
+      minHeight: '100vh',
+      display: 'flex',
+      alignItems: 'center',
+      justifyContent: 'center',
+      padding: '2rem', 
+      fontFamily: 'system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial',
+      background: 'linear-gradient(135deg, #f7fbff 0%, #eef6ff 100%)'
+    }}>
+      <div style={{ 
+        maxWidth: 520, 
+        width: '100%',
+        background: '#fff', 
+        padding: '2rem', 
+        borderRadius: 8, 
+        boxShadow: '0 6px 18px rgba(7,17,34,0.06)' 
+      }}>
+        <h1 style={{ marginTop: 0, color: '#071122' }}>Create an account</h1>
+        <p style={{ color: '#555', marginBottom: '1.5rem' }}>
+          Start using WarpInsight — create your account below.
+        </p>
 
         <form onSubmit={handleSubmit} noValidate aria-label="Create account form">
+          {/* Error Message */}
           {error && (
-            <div role="alert" style={{ background: '#ffe6e6', color: '#900', padding: '0.75rem', borderRadius: 6, marginBottom: '1rem' }}>
+            <div 
+              role="alert" 
+              style={{ 
+                background: '#ffe6e6', 
+                color: '#900', 
+                padding: '0.75rem', 
+                borderRadius: 6, 
+                marginBottom: '1rem',
+                border: '1px solid #ffcccc'
+              }}
+            >
               {error}
             </div>
           )}
+
+          {/* Success Message */}
           {successMsg && (
-            <div role="status" style={{ background: '#e6ffed', color: '#084', padding: '0.75rem', borderRadius: 6, marginBottom: '1rem' }}>
+            <div 
+              role="status" 
+              style={{ 
+                background: '#e6ffed', 
+                color: '#084', 
+                padding: '0.75rem', 
+                borderRadius: 6, 
+                marginBottom: '1rem',
+                border: '1px solid #b3e6c0'
+              }}
+            >
               {successMsg}
             </div>
           )}
 
-          <label htmlFor="name" style={{ display: 'block', fontWeight: 600, marginBottom: 6 }}>Full name</label>
-          <input id="name" value={name} onChange={(e) => setName(e.target.value)} required style={{ width: '100%', padding: '0.75rem', borderRadius: 6, border: '1px solid #ddd', marginBottom: '1rem' }} />
+          {/* Full Name */}
+          <div style={{ marginBottom: '1rem' }}>
+            <label 
+              htmlFor="name" 
+              style={{ 
+                display: 'block', 
+                fontWeight: 600, 
+                marginBottom: 6,
+                color: '#333'
+              }}
+            >
+              Full name
+            </label>
+            <input 
+              id="name" 
+              type="text"
+              value={name} 
+              onChange={(e) => setName(e.target.value)} 
+              disabled={loading}
+              required 
+              autoComplete="name"
+              style={{ 
+                width: '100%', 
+                padding: '0.75rem', 
+                borderRadius: 6, 
+                border: '1px solid #ddd',
+                fontSize: '1rem',
+                boxSizing: 'border-box'
+              }} 
+            />
+          </div>
 
-          <label htmlFor="email" style={{ display: 'block', fontWeight: 600, marginBottom: 6 }}>Email</label>
-          <input id="email" type="email" value={email} onChange={(e) => setEmail(e.target.value)} required style={{ width: '100%', padding: '0.75rem', borderRadius: 6, border: '1px solid #ddd', marginBottom: '1rem' }} />
+          {/* Email */}
+          <div style={{ marginBottom: '1rem' }}>
+            <label 
+              htmlFor="email" 
+              style={{ 
+                display: 'block', 
+                fontWeight: 600, 
+                marginBottom: 6,
+                color: '#333'
+              }}
+            >
+              Email
+            </label>
+            <input 
+              id="email" 
+              type="email" 
+              value={email} 
+              onChange={(e) => setEmail(e.target.value)} 
+              disabled={loading}
+              required 
+              autoComplete="email"
+              style={{ 
+                width: '100%', 
+                padding: '0.75rem', 
+                borderRadius: 6, 
+                border: '1px solid #ddd',
+                fontSize: '1rem',
+                boxSizing: 'border-box'
+              }} 
+            />
+          </div>
 
-          <label htmlFor="password" style={{ display: 'block', fontWeight: 600, marginBottom: 6 }}>Password</label>
-          <input id="password" type="password" value={password} onChange={(e) => setPassword(e.target.value)} required style={{ width: '100%', padding: '0.75rem', borderRadius: 6, border: '1px solid #ddd', marginBottom: '1rem' }} />
+          {/* Password */}
+          <div style={{ marginBottom: '1rem' }}>
+            <label 
+              htmlFor="password" 
+              style={{ 
+                display: 'block', 
+                fontWeight: 600, 
+                marginBottom: 6,
+                color: '#333'
+              }}
+            >
+              Password
+            </label>
+            <input 
+              id="password" 
+              type="password" 
+              value={password} 
+              onChange={(e) => setPassword(e.target.value)} 
+              disabled={loading}
+              required 
+              autoComplete="new-password"
+              minLength={8}
+              style={{ 
+                width: '100%', 
+                padding: '0.75rem', 
+                borderRadius: 6, 
+                border: '1px solid #ddd',
+                fontSize: '1rem',
+                boxSizing: 'border-box'
+              }} 
+            />
+            <small style={{ color: '#666', fontSize: '0.875rem' }}>
+              Must be at least 8 characters
+            </small>
+          </div>
 
-          <label htmlFor="confirm" style={{ display: 'block', fontWeight: 600, marginBottom: 6 }}>Confirm password</label>
-          <input id="confirm" type="password" value={confirm} onChange={(e) => setConfirm(e.target.value)} required style={{ width: '100%', padding: '0.75rem', borderRadius: 6, border: '1px solid #ddd', marginBottom: '1rem' }} />
+          {/* Confirm Password */}
+          <div style={{ marginBottom: '1.5rem' }}>
+            <label 
+              htmlFor="confirm" 
+              style={{ 
+                display: 'block', 
+                fontWeight: 600, 
+                marginBottom: 6,
+                color: '#333'
+              }}
+            >
+              Confirm password
+            </label>
+            <input 
+              id="confirm" 
+              type="password" 
+              value={confirm} 
+              onChange={(e) => setConfirm(e.target.value)} 
+              disabled={loading}
+              required 
+              autoComplete="new-password"
+              style={{ 
+                width: '100%', 
+                padding: '0.75rem', 
+                borderRadius: 6, 
+                border: '1px solid #ddd',
+                fontSize: '1rem',
+                boxSizing: 'border-box'
+              }} 
+            />
+          </div>
 
-          <button type="submit" disabled={loading} style={{ width: '100%', padding: '0.9rem', backgroundColor: loading ? '#7aa7ff' : '#007bff', color: '#fff', border: 'none', borderRadius: 6, cursor: loading ? 'default' : 'pointer', fontWeight: 700 }}>
+          {/* Submit Button */}
+          <button 
+            type="submit" 
+            disabled={loading} 
+            style={{ 
+              width: '100%', 
+              padding: '0.9rem', 
+              backgroundColor: loading ? '#7aa7ff' : '#007bff', 
+              color: '#fff', 
+              border: 'none', 
+              borderRadius: 6, 
+              cursor: loading ? 'not-allowed' : 'pointer', 
+              fontWeight: 700,
+              fontSize: '1rem',
+              transition: 'background-color 0.2s'
+            }}
+          >
             {loading ? 'Creating account…' : 'Create account'}
           </button>
         </form>
 
-        <p style={{ marginTop: '1rem', color: '#666' }}>
-          Already have an account? <a href="/login" style={{ color: '#007bff' }}>Sign in</a>
+        {/* Login Link */}
+        <p style={{ marginTop: '1.5rem', textAlign: 'center', color: '#666' }}>
+          Already have an account?{' '}
+          <Link 
+            to="/login" 
+            style={{ 
+              color: '#007bff', 
+              textDecoration: 'none',
+              fontWeight: 600
+            }}
+          >
+            Sign in
+          </Link>
+        </p>
+
+        {/* Back to Home */}
+        <p style={{ marginTop: '0.5rem', textAlign: 'center' }}>
+          <Link 
+            to="/" 
+            style={{ 
+              color: '#666', 
+              textDecoration: 'none',
+              fontSize: '0.875rem'
+            }}
+          >
+            ← Back to home
+          </Link>
         </p>
       </div>
     </main>
   );
-}   
+}

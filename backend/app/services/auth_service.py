@@ -1,4 +1,3 @@
-# backend/app/services/auth_service.py
 """
 Authentication Service
 Handles user authentication, 2FA sessions, device tokens, and security events
@@ -20,9 +19,12 @@ logger = logging.getLogger(__name__)
 
 class AuthService:
     def __init__(self):
+        # Initialize other services (which now also have lazy DB access)
         self.email_service = EmailService()
         self.otp_service = OTPService()
-        self.db = get_database()
+        
+        # REMOVED: self.db = get_database()
+        # The database connection will now be accessed inside the async methods.
 
     # ========================================================================
     # Failed Login Attempts & Account Lockout
@@ -30,7 +32,8 @@ class AuthService:
 
     async def increment_failed_attempts(self, user_id: ObjectId) -> None:
         """Increment failed login attempts counter"""
-        await self.db.users.update_one(
+        db = get_database() # Access database instance here
+        await db.users.update_one(
             {"_id": user_id},
             {
                 "$inc": {"failedLoginAttempts": 1},
@@ -40,7 +43,8 @@ class AuthService:
 
     async def reset_failed_attempts(self, user_id: ObjectId) -> None:
         """Reset failed login attempts counter"""
-        await self.db.users.update_one(
+        db = get_database() # Access database instance here
+        await db.users.update_one(
             {"_id": user_id},
             {
                 "$set": {
@@ -52,7 +56,8 @@ class AuthService:
 
     async def is_account_locked(self, user_id: ObjectId) -> bool:
         """Check if account is locked due to failed attempts"""
-        user = await self.db.users.find_one({"_id": user_id})
+        db = get_database() # Access database instance here
+        user = await db.users.find_one({"_id": user_id})
         
         if not user:
             return False
@@ -88,6 +93,7 @@ class AuthService:
         Create temporary session token for 2FA flow
         Returns session token that's valid for 10 minutes
         """
+        db = get_database() # Access database instance here
         session_token = secrets.token_urlsafe(32)
         session_data = {
             "sessionToken": session_token,
@@ -97,14 +103,15 @@ class AuthService:
             "expiresAt": datetime.utcnow() + timedelta(minutes=10)
         }
 
-        await self.db.two_factor_sessions.insert_one(session_data)
+        await db.two_factor_sessions.insert_one(session_data)
         logger.info(f"Created 2FA session for user: {user_id}")
 
         return session_token
 
     async def validate_2fa_session(self, session_token: str) -> Optional[Dict]:
         """Validate 2FA session token"""
-        session = await self.db.two_factor_sessions.find_one({
+        db = get_database() # Access database instance here
+        session = await db.two_factor_sessions.find_one({
             "sessionToken": session_token,
             "expiresAt": {"$gt": datetime.utcnow()}
         })
@@ -119,12 +126,13 @@ class AuthService:
 
     async def invalidate_2fa_session(self, session_token: str) -> None:
         """Invalidate 2FA session after successful verification"""
-        await self.db.two_factor_sessions.delete_one({
+        db = get_database() # Access database instance here
+        await db.two_factor_sessions.delete_one({
             "sessionToken": session_token
         })
 
     # ========================================================================
-    # Contact Info Masking
+    # Contact Info Masking (No DB needed)
     # ========================================================================
 
     async def get_masked_contact_info(self, user: Dict, method: str) -> str:
@@ -150,7 +158,7 @@ class AuthService:
         return ''
 
     # ========================================================================
-    # OTP Code Sending
+    # OTP Code Sending (Relies on otp_service, no direct DB)
     # ========================================================================
 
     async def send_otp_code(self, user: Dict, method: str) -> None:
@@ -158,7 +166,8 @@ class AuthService:
         user_id = str(user['_id'])
 
         if method == 'email':
-            code = await self.otp_service.generate_otp(user_id, method)
+            # otp_service handles its own DB connection
+            code = await self.otp_service.generate_otp(user_id, method) 
             await self.email_service.send_2fa_code_email(
                 email=user['email'],
                 name=user.get('name', ''),
@@ -167,7 +176,8 @@ class AuthService:
             logger.info(f"Sent email OTP to user: {user_id}")
 
         elif method == 'sms':
-            code = await self.otp_service.generate_otp(user_id, method)
+            # otp_service handles its own DB connection
+            code = await self.otp_service.generate_otp(user_id, method) 
             # SMS sending would be implemented here
             # await self.sms_service.send_2fa_code(user['phone'], code)
             logger.info(f"Sent SMS OTP to user: {user_id}")
@@ -178,7 +188,8 @@ class AuthService:
 
     async def verify_backup_code(self, user_id: ObjectId, code: str) -> bool:
         """Verify and consume backup code"""
-        user = await self.db.users.find_one({"_id": user_id})
+        db = get_database() # Access database instance here
+        user = await db.users.find_one({"_id": user_id})
         
         if not user:
             return False
@@ -188,7 +199,7 @@ class AuthService:
 
         if code_hash in backup_codes:
             # Remove used backup code
-            await self.db.users.update_one(
+            await db.users.update_one(
                 {"_id": user_id},
                 {"$pull": {"backupCodes": code_hash}}
             )
@@ -203,6 +214,7 @@ class AuthService:
 
     async def create_device_token(self, user_id: ObjectId) -> str:
         """Create a remember-device token"""
+        db = get_database() # Access database instance here
         device_token = secrets.token_urlsafe(32)
         device_data = {
             "deviceId": secrets.token_urlsafe(16),
@@ -212,7 +224,7 @@ class AuthService:
             "lastUsed": datetime.utcnow()
         }
 
-        await self.db.users.update_one(
+        await db.users.update_one(
             {"_id": user_id},
             {"$push": {"rememberDevices": device_data}}
         )
@@ -226,6 +238,7 @@ class AuthService:
 
     async def create_password_reset_token(self, user_id: ObjectId) -> str:
         """Create password reset token"""
+        db = get_database() # Access database instance here
         reset_token = secrets.token_urlsafe(32)
         reset_data = {
             "token": reset_token,
@@ -234,14 +247,15 @@ class AuthService:
             "expiresAt": datetime.utcnow() + timedelta(hours=1)
         }
 
-        await self.db.password_reset_tokens.insert_one(reset_data)
+        await db.password_reset_tokens.insert_one(reset_data)
         logger.info(f"Created password reset token for user: {user_id}")
 
         return reset_token
 
     async def validate_password_reset_token(self, token: str) -> Optional[ObjectId]:
         """Validate password reset token"""
-        reset_doc = await self.db.password_reset_tokens.find_one({
+        db = get_database() # Access database instance here
+        reset_doc = await db.password_reset_tokens.find_one({
             "token": token,
             "expiresAt": {"$gt": datetime.utcnow()}
         })
@@ -253,13 +267,15 @@ class AuthService:
 
     async def invalidate_password_reset_token(self, token: str) -> None:
         """Invalidate password reset token after use"""
-        await self.db.password_reset_tokens.delete_one({"token": token})
+        db = get_database() # Access database instance here
+        await db.password_reset_tokens.delete_one({"token": token})
 
     async def update_password(self, user_id: ObjectId, new_password: str) -> None:
         """Update user password"""
+        db = get_database() # Access database instance here
         password_hash = hash_password(new_password)
         
-        await self.db.users.update_one(
+        await db.users.update_one(
             {"_id": user_id},
             {
                 "$set": {
@@ -272,7 +288,7 @@ class AuthService:
         logger.info(f"Password updated for user: {user_id}")
 
     # ========================================================================
-    # Token Refresh
+    # Token Refresh (No direct DB needed, relies on JWT)
     # ========================================================================
 
     async def refresh_access_token(self, refresh_token: str) -> Optional[Dict[str, str]]:
@@ -322,6 +338,7 @@ class AuthService:
         metadata: Dict = None
     ) -> None:
         """Log authentication events for security monitoring"""
+        db = get_database() # Access database instance here
         event = {
             "userId": user_id,
             "eventType": event_type,
@@ -330,5 +347,5 @@ class AuthService:
             "metadata": metadata or {}
         }
 
-        await self.db.auth_events.insert_one(event)
+        await db.auth_events.insert_one(event)
         logger.info(f"Auth event logged: {event_type} for user: {user_id}")

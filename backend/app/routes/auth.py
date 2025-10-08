@@ -3,10 +3,10 @@
 Authentication Routes
 Handles login, 2FA, password reset, and session management
 """
-from fastapi import APIRouter, HTTPException, Depends, status
+from fastapi import APIRouter, HTTPException, Depends, status, Request
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel, EmailStr, Field
-from typing import Optional, List
+from typing import Optional, List, Dict
 from datetime import datetime, timedelta
 import logging
 
@@ -15,7 +15,7 @@ from ..services.totp_service import TOTPService
 from ..services.otp_service import OTPService
 from ..services.email_service import EmailService
 from ..auth.jwt import create_access_token, create_refresh_token
-from ..auth.password_utils import verify_password
+from ..auth.password_utils import verify_password, hash_password
 from ..utils.rate_limiter import rate_limit
 from ..db.mongo import get_database
 
@@ -35,7 +35,8 @@ email_service = EmailService()
 
 class LoginRequest(BaseModel):
     email: EmailStr
-    password: str = Field(..., min_length=8)
+    # ADDED max_length=64 to prevent bcrypt 72-byte error
+    password: str = Field(..., min_length=8, max_length=64) 
     rememberDevice: bool = False
 
 
@@ -47,6 +48,21 @@ class LoginResponse(BaseModel):
     token: Optional[str] = None
     refreshToken: Optional[str] = None
     user: Optional[dict] = None
+
+# --- NEW REGISTRATION MODELS ---
+class RegisterRequest(BaseModel):
+    name: str = Field(..., min_length=1, max_length=100)
+    email: EmailStr
+    # ADDED max_length=64 to prevent bcrypt 72-byte error
+    password: str = Field(..., min_length=8, max_length=64)
+
+
+class RegisterResponse(BaseModel):
+    success: bool
+    user: Dict # User data (id, name, email)
+    token: str
+    refreshToken: str
+# ---------------------------------
 
 
 class TwoFactorChallengeRequest(BaseModel):
@@ -80,7 +96,8 @@ class ForgotPasswordRequest(BaseModel):
 
 class ResetPasswordRequest(BaseModel):
     token: str
-    newPassword: str = Field(..., min_length=8)
+    # ADDED max_length=64 to prevent bcrypt 72-byte error
+    newPassword: str = Field(..., min_length=8, max_length=64)
 
 
 class RefreshTokenRequest(BaseModel):
@@ -91,9 +108,99 @@ class RefreshTokenRequest(BaseModel):
 # ENDPOINTS
 # ============================================================================
 
+# --- NEW REGISTER ENDPOINT ---
+@router.post("/register", response_model=RegisterResponse, status_code=status.HTTP_201_CREATED)
+@rate_limit(max_attempts=5, window_seconds=3600)  # 5 attempts per hour
+async def register(request: Request, user_data: RegisterRequest):
+    """
+    Register a new user account
+    
+    Returns user data and authentication tokens
+    """
+    try:
+        # Get database instance
+        db = get_database()
+        
+        # Check if email already exists
+        existing_user = await db.users.find_one({"email": user_data.email.lower()})
+        if existing_user:
+            logger.warning(f"Registration attempt with existing email: {user_data.email}")
+            # Use HTTP_409_CONFLICT as expected by robust frontend error handling
+            raise HTTPException(
+                status_code=status.HTTP_409_CONFLICT, 
+                detail="Email already registered. Please login or use a different email."
+            )
+        
+        # Hash password
+        # Pydantic validation now ensures user_data.password is <= 64 characters.
+        hashed_password = hash_password(user_data.password)
+        
+        # Create user document
+        user_doc = {
+            "name": user_data.name.strip(),
+            "email": user_data.email.lower(),
+            "passwordHash": hashed_password, # Renamed to align with `login` endpoint's check
+            "createdAt": datetime.utcnow(),
+            "updatedAt": datetime.utcnow(),
+            "isActive": True,
+            "emailVerified": False, 
+            "mfaMethods": [], 
+            "failedLoginAttempts": 0,
+            "roles": ["user"] 
+        }
+        
+        # Insert into database
+        result = await db.users.insert_one(user_doc)
+        user_id = result.inserted_id
+        
+        logger.info(f"New user registered: {user_id} - {user_data.email}")
+        
+        # Create access and refresh tokens
+        access_token = create_access_token(
+            data={"sub": str(user_id), "email": user_data.email}
+        )
+        refresh_token = create_refresh_token(
+            data={"sub": str(user_id)}
+        )
+        
+        # Log registration event
+        await auth_service.log_auth_event(
+            user_id=user_id,
+            event_type="user_registered",
+            method="email_password"
+        )
+        
+        # Send welcome email (optional)
+        try:
+            await email_service.send_welcome_email(user_data.email, user_data.name)
+        except Exception as e:
+            logger.warning(f"Failed to send welcome email: {str(e)}")
+            
+        return RegisterResponse(
+            success=True,
+            user={
+                "id": str(user_id),
+                "name": user_data.name,
+                "email": user_data.email,
+                "emailVerified": False
+            },
+            token=access_token,
+            refreshToken=refresh_token
+        )
+        
+    except HTTPException:
+        raise
+    except Exception as e:
+        logger.error(f"Registration error: {str(e)}", exc_info=True)
+        raise HTTPException(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail="An error occurred during registration. Please try again."
+        )
+# -----------------------------
+
 @router.post("/login", response_model=LoginResponse)
 @rate_limit(max_attempts=5, window_seconds=900)  # 5 attempts per 15 minutes
-async def login(request: LoginRequest):
+async def login(request: Request, user_data: LoginRequest):
     """
     Authenticate user with email and password
     Returns session token if 2FA enabled, or access token if not
@@ -103,18 +210,18 @@ async def login(request: LoginRequest):
         users_collection = db.users
         
         # Find user by email
-        user = await users_collection.find_one({"email": request.email.lower()})
+        user = await users_collection.find_one({"email": user_data.email.lower()})
         
         if not user:
             # Generic error to prevent email enumeration
-            logger.warning(f"Login attempt for non-existent email: {request.email}")
+            logger.warning(f"Login attempt for non-existent email: {user_data.email}")
             raise HTTPException(
                 status_code=status.HTTP_401_UNAUTHORIZED,
                 detail="Invalid email or password. Please try again."
             )
         
         # Verify password
-        if not verify_password(request.password, user.get("passwordHash")):
+        if not verify_password(user_data.password, user.get("passwordHash")):
             logger.warning(f"Failed login attempt for user: {user['_id']}")
             
             # Increment failed attempts
@@ -143,7 +250,7 @@ async def login(request: LoginRequest):
             # 2FA is enabled - create temporary session token
             session_token = await auth_service.create_2fa_session(
                 user_id=str(user['_id']),
-                remember_device=request.rememberDevice
+                remember_device=user_data.rememberDevice
             )
             
             # Get contact info for default method
@@ -172,7 +279,7 @@ async def login(request: LoginRequest):
             )
             
             # Handle remember device
-            if request.rememberDevice:
+            if user_data.rememberDevice:
                 await auth_service.create_device_token(user['_id'])
             
             # Log successful login

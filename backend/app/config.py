@@ -20,7 +20,7 @@ class Settings(BaseSettings):
     
     # Database
     MONGODB_URI: str = "mongodb+srv://python:cwNFqHAjsMx6mCas@cluster0.abl026o.mongodb.net/?retryWrites=true&w=majority&appName=Cluster0"
-    DATABASE_NAME: str = "warpinsight_ai"
+    MONGODB_DB_NAME: str = "warpinsight_ai"
 
     # JWT Authentication
     JWT_SECRET: str = "f8b7e0c1d2a3b4c5d6e7f8a9b0c1d2e3f4a5b6c7d8e9f0a1"
@@ -33,6 +33,8 @@ class Settings(BaseSettings):
         "http://localhost:3000",
         "http://127.0.0.1:3000",
         "http://localhost:5173",
+        "http://127.0.0.1:8000",
+        "http://localhost:8000",
     ]
     
     # Email (SMTP)

@@ -4,7 +4,7 @@ Rate Limiter
 Implements rate limiting for API endpoints to prevent abuse
 """
 from functools import wraps
-from typing import Callable
+from typing import Callable, Any
 from datetime import datetime, timedelta
 from collections import defaultdict
 from fastapi import HTTPException, Request, status
@@ -26,29 +26,40 @@ def rate_limit(max_attempts: int, window_seconds: int):
         
     Example:
         @rate_limit(max_attempts=5, window_seconds=900)  # 5 attempts per 15 minutes
-        async def login(request: LoginRequest):
+        async def login(request: Request, body: LoginRequest):
             ...
     """
     def decorator(func: Callable):
         @wraps(func)
-        async def wrapper(*args, **kwargs):
-            # Get request object from kwargs
+        async def wrapper(*args: Any, **kwargs: Any):
+            # --- START: Robust Request Object Retrieval ---
+            # The previous logic could mistakenly assign a Pydantic model if it
+            # was passed in as a positional arg, causing an AttributeError.
+            # We now reliably search for the Request object by type in both args and kwargs.
             request = None
+            
+            # Check positional arguments first
             for arg in args:
                 if isinstance(arg, Request):
                     request = arg
                     break
             
+            # If not found, check keyword arguments (FastAPI usually passes dependencies as kwargs)
             if request is None:
-                # If no request object, try to get from kwargs
-                request = kwargs.get('request')
-            
+                for kwarg_value in kwargs.values():
+                    if isinstance(kwarg_value, Request):
+                        request = kwarg_value
+                        break
+            # --- END: Robust Request Object Retrieval ---
+
             if request is None:
                 # No request object found, skip rate limiting
-                logger.warning(f"No request object found for rate limiting in {func.__name__}")
+                # This should only happen if the endpoint signature does not include Request
+                logger.warning(f"No request object found for rate limiting in {func.__name__}. Skipping.")
                 return await func(*args, **kwargs)
             
             # Get client identifier (IP address)
+            # This line is now safe because 'request' is confirmed to be the FastAPI Request object
             client_ip = request.client.host if request.client else "unknown"
             
             # Create unique key for this endpoint and client

@@ -26176,3 +26176,2104 @@ index d05a499..88f0748 100644
  import App from './App';
 ```
 
+
+---
+## Branch: dev-5
+**Created:** 2025-10-06 22:28:07  
+**Commit Message:** Frontend working, Pending backend.
+
+### Files Changed:
+```
+ README.md                             |   4 +
+ backend/api/auth.py                   |  40 --
+ backend/app.py                        |  13 -
+ backend/app/config.py                 |  75 +++
+ backend/app/main.py                   | 174 +++++++
+ backend/backend.py                    |  88 ----
+ backend/config.py                     |  19 -
+ backend/extensions.py                 |  68 ---
+ backend/models/role.py                | 179 +++++++-
+ backend/models/user.py                | 167 ++++---
+ backend/services/auth_service.py      |   3 +-
+ backend/tasks.py                      |  10 -
+ backend/utils/__init__.py             |  32 ++
+ backend/utils/datetime_utils.py       | 104 +++++
+ branch-summary.md                     | 838 ++++++++++++++++++++++++++++++++++
+ frontend/components/layout/NavBar.jsx |  13 +
+ frontend/utils/__init__.py            |   0
+ frontend/utils/utils.py               |   6 +
+ 18 files changed, 1518 insertions(+), 315 deletions(-)
+```
+
+### Code Changes:
+```diff
+diff --git a/README.md b/README.md
+index 52e3949..975e99a 100644
+--- a/README.md
++++ b/README.md
+@@ -1,2 +1,6 @@
+ # WarpInsight
+ We empower teams to chart, analyze, and converse with their website universe — by URL, sitemap, or CSV
++
++To start the React frontend in Dev: npm run dev 
++
++To start the Fast Api backend: uvicorn app.main:app --reload --port 8000
+diff --git a/backend/api/auth.py b/backend/api/auth.py
+deleted file mode 100644
+index 4eb0c3e..0000000
+--- a/backend/api/auth.py
++++ /dev/null
+@@ -1,40 +0,0 @@
+-from flask import Blueprint, request, jsonify, current_app
+-from pymongo.errors import DuplicateKeyError
+-from ..services.auth_service import register, verify_password
+-from ..models.user import find_by_email, to_public
+-
+-bp = Blueprint("auth", __name__)
+-
+-@bp.route("/register", methods=["POST"])
+-def register_route():
+-    data = request.get_json() or {}
+-    name = data.get("name","").strip()
+-    email = data.get("email","").strip().lower()
+-    password = data.get("password","")
+-
+-    try:
+-        user_id = register(current_app.db, name, email, password)
+-        return jsonify({"message":"Account created", "user_id": user_id}), 201
+-    except DuplicateKeyError:
+-        return jsonify({"message":"Email already registered"}), 409
+-    except ValueError as ve:
+-        return jsonify({"message": str(ve)}), 400
+-    except Exception as e:
+-        current_app.logger.exception("Register error: %s", e)
+-        return jsonify({"message":"Internal error"}), 500
+-
+-@bp.route("/login", methods=["POST"])
+-def login_route():
+-    data = request.get_json() or {}
+-    email = data.get("email","").strip().lower()
+-    password = data.get("password","")
+-
+-    user = find_by_email(current_app.db, email)
+-    if not user:
+-        return jsonify({"message":"Invalid credentials"}), 401
+-
+-    if not verify_password(user["password"], password):
+-        return jsonify({"message":"Invalid credentials"}), 401
+-
+-    # TODO: issue JWT or session cookie here
+-    return jsonify({"message":"Login successful", "user": to_public(user)}), 200
+\ No newline at end of file
+diff --git a/backend/app.py b/backend/app.py
+deleted file mode 100644
+index 0181cac..0000000
+--- a/backend/app.py
++++ /dev/null
+@@ -1,13 +0,0 @@
+-# backend/app.py
+-# How to run: flask --app backend --debug run --port=5001uv
+-
+-from . import create_app
+-import os
+-
+-app = create_app()
+-
+-if __name__ == "__main__":
+-    port = int(os.getenv("PORT", 5001))
+-    debug = os.getenv("FLASK_ENV") == "development"
+-    # Note: Flask's built-in server is for development only
+-    app.run(host="0.0.0.0", port=port, debug=debug) 
+\ No newline at end of file
+diff --git a/backend/app/config.py b/backend/app/config.py
+new file mode 100644
+index 0000000..e8a081e
+--- /dev/null
++++ b/backend/app/config.py
+@@ -0,0 +1,75 @@
++# config.py - WarpInsight Configuration
++# Path: backend/app/config.py
++
++from pydantic_settings import BaseSettings
++from typing import List, Optional
++from functools import lru_cache
++
++
++class Settings(BaseSettings):
++    """Application settings from environment variables"""
++    
++    # Application
++    APP_NAME: str = "WarpInsight"
++    APP_VERSION: str = "0.1.0"
++    ENVIRONMENT: str = "development"
++    DEBUG: bool = True
++    
++    # API
++    API_V1_PREFIX: str = "/api/v1"
++    
++    # Database
++    MONGODB_URI: str = "mongodb+srv://python:cwNFqHAjsMx6mCas@cluster0.abl026o.mongodb.net/?retryWrites=true&w=majority&appName=Cluster0"
++    DATABASE_NAME: str = "warpinsight_a"
++
++    # JWT Authentication
++    JWT_SECRET: str = "f8b7e0c1d2a3b4c5d6e7f8a9b0c1d2e3f4a5b6c7d8e9f0a1"
++    JWT_ALGORITHM: str = "HS256"
++    ACCESS_TOKEN_EXPIRE_MINUTES: int = 15
++    REFRESH_TOKEN_EXPIRE_DAYS: int = 30
++    
++    # CORS
++    BACKEND_CORS_ORIGINS: List[str] = [
++        "http://localhost:3000",
++        "http://127.0.0.1:3000",
++        "http://localhost:5173",
++    ]
++    
++    # Email (SMTP)
++    SMTP_HOST: Optional[str] = None
++    SMTP_PORT: int = 587
++    SMTP_USER: Optional[str] = None
++    SMTP_PASSWORD: Optional[str] = None
++    SMTP_FROM_EMAIL: Optional[str] = None
++    SMTP_FROM_NAME: Optional[str] = "WarpInsight"
++    
++    # Redis (for caching and sessions)
++    REDIS_URI: Optional[str] = "redis://localhost:6379"
++    
++    # PageSpeed Insights API
++    PAGESPEED_API_KEY: Optional[str] = None
++    
++    # File Upload
++    MAX_UPLOAD_SIZE: int = 10 * 1024 * 1024  # 10MB
++    MAX_URLS_PER_CSV: int = 10000
++    
++    # Rate Limiting
++    RATE_LIMIT_ENABLED: bool = True
++    RATE_LIMIT_PER_MINUTE: int = 60
++    
++    class Config:
++        env_file = ".env"
++        case_sensitive = True
++
++
++@lru_cache()
++def get_settings() -> Settings:
++    """
++    Get cached settings instance.
++    Use this function to get settings throughout the app.
++    """
++    return Settings()
++
++
++# Convenience function for quick access
++settings = get_settings()
+\ No newline at end of file
+diff --git a/backend/app/main.py b/backend/app/main.py
+new file mode 100644
+index 0000000..01e111a
+--- /dev/null
++++ b/backend/app/main.py
+@@ -0,0 +1,174 @@
++# main.py - WarpInsight FastAPI Application
++# Path: backend/app/main.py
++
++from fastapi import FastAPI
++from fastapi.middleware.cors import CORSMiddleware
++from contextlib import asynccontextmanager
++import logging
++
++# Import configuration
++from .config import settings
++
++# Import database
++from .db.mongodb import (
++    connect_to_mongo,
++    close_mongo_connection,
++    create_indexes,
++    get_database
++)
++
++# Import models for initialization
++from .models.role import ensure_default_roles
++
++# Import routes (uncomment as you create them)
++# from .api.auth import router as auth_router
++# from .api.users import router as users_router
++
++# Configure logging
++logging.basicConfig(
++    level=logging.DEBUG if settings.DEBUG else logging.INFO,
++    format='%(asctime)s - %(name)s - %(levelname)s - %(message)s'
++)
++logger = logging.getLogger(__name__)
++
++
++# Lifespan context manager for startup/shutdown events
++@asynccontextmanager
++async def lifespan(app: FastAPI):
++    """
++    Handle application startup and shutdown.
++    Replaces Flask's before_first_request and teardown_appcontext.
++    """
++    # ========== STARTUP ==========
++    logger.info("🚀 Starting WarpInsight API...")
++    logger.info(f"Environment: {settings.ENVIRONMENT}")
++    logger.info(f"Debug mode: {settings.DEBUG}")
++    
++    # 1. Connect to MongoDB
++    await connect_to_mongo()
++    
++    # 2. Create database indexes
++    await create_indexes()
++    
++    # 3. Initialize default roles
++    db = await get_database()
++    await ensure_default_roles(db)
++    
++    logger.info("✅ Application startup complete")
++    
++    yield
++    
++    # ========== SHUTDOWN ==========
++    logger.info("🛑 Shutting down WarpInsight API...")
++    await close_mongo_connection()
++    logger.info("✅ Application shutdown complete")
++
++
++# Create FastAPI app (replaces Flask's create_app)
++app = FastAPI(
++    title=settings.APP_NAME,
++    description="PageSpeed Analysis Platform API",
++    version=settings.APP_VERSION,
++    lifespan=lifespan,
++    docs_url=f"{settings.API_V1_PREFIX}/docs",
++    redoc_url=f"{settings.API_V1_PREFIX}/redoc",
++    openapi_url=f"{settings.API_V1_PREFIX}/openapi.json",
++    debug=settings.DEBUG
++)
++
++# Configure CORS (replaces Flask-CORS)
++app.add_middleware(
++    CORSMiddleware,
++    allow_origins=settings.BACKEND_CORS_ORIGINS,
++    allow_credentials=True,
++    allow_methods=["*"],
++    allow_headers=["*"],
++)
++
++
++# ========== ROOT ROUTES ==========
++
++@app.get("/")
++async def root():
++    """Root endpoint"""
++    return {
++        "message": f"{settings.APP_NAME} API",
++        "version": settings.APP_VERSION,
++        "status": "running",
++        "environment": settings.ENVIRONMENT
++    }
++
++
++@app.get("/ping")
++async def ping():
++    """Health check endpoint (Flask equivalent)"""
++    return {"ok": True}
++
++
++@app.get("/api/health")
++async def health_check():
++    """Detailed health check"""
++    return {
++        "status": "healthy",
++        "service": "warpinsight-api",
++        "version": settings.APP_VERSION,
++        "environment": settings.ENVIRONMENT
++    }
++
++
++# ========== REGISTER ROUTERS (equivalent to Flask blueprints) ==========
++
++# Uncomment as you create the route files
++# app.include_router(
++#     auth_router,
++#     prefix=f"{settings.API_V1_PREFIX}/auth",
++#     tags=["Authentication"]
++# )
++# 
++# app.include_router(
++#     users_router,
++#     prefix=f"{settings.API_V1_PREFIX}/users",
++#     tags=["Users"]
++# )
++
++
++# ========== ERROR HANDLERS ==========
++
++from fastapi import Request, status
++from fastapi.responses import JSONResponse
++from fastapi.exceptions import RequestValidationError
++
++
++@app.exception_handler(RequestValidationError)
++async def validation_exception_handler(request: Request, exc: RequestValidationError):
++    """Handle validation errors"""
++    return JSONResponse(
++        status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
++        content={
++            "detail": exc.errors(),
++            "message": "Validation error"
++        }
++    )
++
++
++@app.exception_handler(Exception)
++async def general_exception_handler(request: Request, exc: Exception):
++    """Handle general exceptions"""
++    logger.error(f"Unhandled exception: {exc}", exc_info=True)
++    return JSONResponse(
++        status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
++        content={
++            "message": "Internal server error",
++            "detail": str(exc) if settings.DEBUG else "An error occurred"
++        }
++    )
++
++
++if __name__ == "__main__":
++    import uvicorn
++    uvicorn.run(
++        app,
++        host="0.0.0.0",
++        port=8000,
++        reload=settings.DEBUG
++    )
+\ No newline at end of file
+diff --git a/backend/backend.py b/backend/backend.py
+deleted file mode 100644
+index e7ec0e3..0000000
+--- a/backend/backend.py
++++ /dev/null
+@@ -1,88 +0,0 @@
+-import os
+-from flask import Flask
+-from flask_cors import CORS
+-from pymongo import MongoClient
+-from pymongo.errors import ServerSelectionTimeoutError, ConfigurationError
+-from dotenv import load_dotenv
+-
+-# Load .env from backend/.env for local development
+-load_dotenv()
+-
+-
+-def create_app(test_config=None):
+-    """Application factory for WarpInsight backend."""
+-    app = Flask(__name__, instance_relative_config=True)
+-
+-    # Basic config from environment
+-    app.config.from_mapping(
+-        SECRET_KEY=os.getenv("SECRET_KEY", "dev"),
+-        MONGO_URI=os.getenv("MONGO_URI"),
+-        MONGO_DB_NAME=os.getenv("MONGO_DB_NAME"),
+-        FRONTEND_ORIGIN=os.getenv("FRONTEND_ORIGIN", "http://localhost:5173")
+-    )
+-
+-    if test_config:
+-        app.config.update(test_config)
+-
+-    # CORS - restrict in production by setting FRONTEND_ORIGIN
+-    CORS(app, origins=[app.config["FRONTEND_ORIGIN"]])
+-
+-    # Validate Mongo configuration
+-    if not app.config["MONGO_URI"]:
+-        raise RuntimeError("MONGO_URI environment variable is required")
+-
+-    # Create Mongo client
+-    client = MongoClient(
+-        app.config["MONGO_URI"],
+-        serverSelectionTimeoutMS=5000,
+-        maxPoolSize=int(os.getenv("MONGO_MAX_POOL", 50)),
+-        tls=True,
+-    )
+-
+-    # Test connection
+-    try:
+-        client.admin.command("ping")
+-        app.logger.info("Connected to MongoDB")
+-    except ServerSelectionTimeoutError as exc:
+-        app.logger.error("Could not connect to MongoDB: %s", exc)
+-        raise
+-
+-    # Choose database: prefer explicit MONGO_DB_NAME from env
+-    db_name = app.config.get("MONGO_DB_NAME")
+-    if db_name:
+-        db = client[db_name]
+-    else:
+-        try:
+-            db = client.get_database()
+-        except ConfigurationError:
+-            raise RuntimeError(
+-                "No database specified. Set MONGO_DB_NAME in env or include DB name in MONGO_URI."
+-            )
+-
+-    app.db = db
+-
+-    # Ensure indexes
+-    try:
+-        app.db.users.create_index("email", unique=True, background=True)
+-    except Exception:
+-        # Index creation failure should not crash the app startup in all cases; log and continue
+-        app.logger.exception("Failed to ensure indexes on users collection")
+-
+-    # Register blueprints
+-    from backend.api.auth import bp as auth_bp
+-    app.register_blueprint(auth_bp)
+-
+-    # Health check
+-    @app.route("/ping")
+-    def ping():
+-        return {"ok": True, "message": "Backend is running"}
+-
+-    return app
+-
+-
+-if __name__ == "__main__":
+-    # Run direct for development
+-    app = create_app()
+-    port = int(os.getenv("PORT", 5001))
+-    debug = os.getenv("FLASK_ENV") == "development"
+-    app.run(host="0.0.0.0", port=port, debug=debug)
+\ No newline at end of file
+diff --git a/backend/config.py b/backend/config.py
+deleted file mode 100644
+index d694628..0000000
+--- a/backend/config.py
++++ /dev/null
+@@ -1,19 +0,0 @@
+-# background/config.py
+-
+-import os
+-from dotenv import load_dotenv
+-
+-load_dotenv()  # loads .env in development
+-
+-class Config:
+-    SECRET_KEY = os.getenv("SECRET_KEY", "dev")
+-    MONGO_URI = os.getenv("MONGO_URI")
+-    MONGO_DB_NAME = os.getenv("MONGO_DB_NAME")
+-    FRONTEND_ORIGIN = os.getenv("FRONTEND_ORIGIN", "http://localhost:5173")
+-    MONGO_MAX_POOL = int(os.getenv("MONGO_MAX_POOL", 50))
+-    FLASK_ENV = os.getenv("FLASK_ENV", "production")
+-
+-def load_config(app, test_config=None):
+-    app.config.from_object(Config)
+-    if test_config:
+-        app.config.update(test_config)
+\ No newline at end of file
+diff --git a/backend/extensions.py b/backend/extensions.py
+deleted file mode 100644
+index 5a8270d..0000000
+--- a/backend/extensions.py
++++ /dev/null
+@@ -1,68 +0,0 @@
+-# backend/extensions.py
+-from pymongo import MongoClient
+-from pymongo.errors import ServerSelectionTimeoutError
+-from flask_cors import CORS
+-from flask_login import LoginManager
+-from flask_session import Session
+-from flask_wtf import CSRFProtect
+-from bson import ObjectId
+-
+-# extension instances (initialized in init_extensions)
+-login_manager = LoginManager()
+-sess = Session()
+-csrf = CSRFProtect()
+-
+-def init_extensions(app):
+-    # CORS
+-    CORS(app, origins=[app.config["FRONTEND_ORIGIN"]])
+-
+-    # MongoDB client
+-    uri = app.config["MONGO_URI"]
+-    if not uri:
+-        raise RuntimeError("MONGO_URI is required")
+-
+-    client = MongoClient(
+-        uri,
+-        serverSelectionTimeoutMS=5000,
+-        maxPoolSize=app.config.get("MONGO_MAX_POOL", 50),
+-        tls=True
+-    )
+-
+-    # quick ping
+-    try:
+-        client.admin.command("ping")
+-        app.logger.info("Connected to MongoDB")
+-    except ServerSelectionTimeoutError as exc:
+-        app.logger.error("MongoDB connection failed: %s", exc)
+-        raise
+-
+-    # select DB (prefer explicit env var)
+-    db_name = app.config.get("MONGO_DB_NAME")
+-    if db_name:
+-        db = client[db_name]
+-    else:
+-        db = client.get_database()  # OK only if URI includes DB
+-    app.db_client = client
+-    app.db = db
+-
+-    # Flask-Login, Flask-Session, CSRFProtect
+-    login_manager.init_app(app)
+-    sess.init_app(app)
+-    csrf.init_app(app)
+-
+-    # Optional: where to redirect if login required for non-API endpoints
+-    login_manager.login_view = "auth.login_page"  # adjust if you have a login page route
+-
+-    # User loader for flask-login (closure captures app)
+-    @login_manager.user_loader
+-    def load_user(user_id):
+-        try:
+-            oid = ObjectId(user_id)
+-        except Exception:
+-            return None
+-        user_doc = app.db.users.find_one({"_id": oid})
+-        if not user_doc:
+-            return None
+-        # Import here to avoid circular import at module import time
+-        from backend.models.user import User
+-        return User(user_doc)
+\ No newline at end of file
+diff --git a/backend/models/role.py b/backend/models/role.py
+index f130f05..dcf8947 100644
+--- a/backend/models/role.py
++++ b/backend/models/role.py
+@@ -1,52 +1,183 @@
+-# backend/models/role.py
+-from utils import utc_now
++# role.py - WarpInsight Role Model (FastAPI + Motor for async MongoDB)
++# Path: backend/models/role.py
++
++from typing import Optional, Dict, Any, List
++from datetime import datetime
++
++
++def utc_now():
++    """Get current UTC datetime"""
++    return datetime.utcnow()
++
+ 
+ class RoleModel:
++    """Role database operations"""
+     collection_name = "roles"
+-
++    
+     DEFAULT_ROLES = [
+         {"name": "admin", "description": "Administrator", "permissions": ["*"]},
+         {"name": "user", "description": "Regular user", "permissions": ["read", "write"]},
+         {"name": "guest", "description": "Read-only", "permissions": ["read"]},
+     ]
+-
++    
+     @classmethod
+-    def create_or_update_role(cls, db, name, description="", permissions=None):
++    async def create_or_update_role(
++        cls,
++        db,
++        name: str,
++        description: str = "",
++        permissions: Optional[List[str]] = None
++    ) -> Optional[Dict[str, Any]]:
++        """
++        Create or update a role by name.
++        Returns the role document.
++        """
+         permissions = permissions or []
+         now = utc_now()
++        
+         doc = {
+             "name": name,
+             "description": description,
+             "permissions": permissions,
+             "modified_at": now,
+         }
+-        db[cls.collection_name].update_one(
++        
++        await db[cls.collection_name].update_one(
+             {"name": name},
+             {"$set": doc, "$setOnInsert": {"created_at": now}},
+             upsert=True,
+         )
+-        return db[cls.collection_name].find_one({"name": name})
+-
++        
++        return await db[cls.collection_name].find_one({"name": name})
++    
+     @classmethod
+-    def get_role(cls, db, name):
+-        return db[cls.collection_name].find_one({"name": name})
+-
++    async def get_role(cls, db, name: str) -> Optional[Dict[str, Any]]:
++        """Get role by name"""
++        return await db[cls.collection_name].find_one({"name": name})
++    
+     @classmethod
+-    def delete_role(cls, db, name):
+-        return db[cls.collection_name].delete_one({"name": name})
+-
++    async def delete_role(cls, db, name: str):
++        """Delete role by name"""
++        return await db[cls.collection_name].delete_one({"name": name})
++    
+     @classmethod
+-    def list_roles(cls, db, filter=None):
+-        filter = filter or {}
+-        return list(db[cls.collection_name].find(filter))
+-
++    async def list_roles(
++        cls,
++        db,
++        filter_dict: Optional[Dict] = None
++    ) -> List[Dict[str, Any]]:
++        """List all roles with optional filter"""
++        filter_dict = filter_dict or {}
++        cursor = db[cls.collection_name].find(filter_dict)
++        return await cursor.to_list(length=None)
++    
+     @classmethod
+-    def ensure_default_roles(cls, db):
+-        for r in cls.DEFAULT_ROLES:
+-            cls.create_or_update_role(db, r["name"], r.get("description", ""), r.get("permissions", []))
+-
++    async def ensure_default_roles(cls, db):
++        """
++        Ensure default roles exist in the database.
++        Call this on application startup.
++        """
++        for role in cls.DEFAULT_ROLES:
++            await cls.create_or_update_role(
++                db,
++                role["name"],
++                role.get("description", ""),
++                role.get("permissions", [])
++            )
++    
+     @classmethod
+-    def validate_role(cls, db, role_name):
++    async def validate_role(cls, db, role_name: str) -> bool:
++        """
++        Check if a role exists.
++        Returns True if role exists, False otherwise.
++        """
+         if not role_name:
+             return False
+-        return db[cls.collection_name].find_one({"name": role_name}) is not None
+\ No newline at end of file
++        role = await db[cls.collection_name].find_one({"name": role_name})
++        return role is not None
++    
++    @classmethod
++    async def has_permission(
++        cls,
++        db,
++        role_name: str,
++        permission: str
++    ) -> bool:
++        """
++        Check if a role has a specific permission.
++        Admin role (*) has all permissions.
++        """
++        role = await cls.get_role(db, role_name)
++        if not role:
++            return False
++        
++        permissions = role.get("permissions", [])
++        
++        # Check for wildcard (admin)
++        if "*" in permissions:
++            return True
++        
++        # Check for specific permission
++        return permission in permissions
++    
++    @classmethod
++    async def add_permission(
++        cls,
++        db,
++        role_name: str,
++        permission: str
++    ) -> bool:
++        """
++        Add a permission to a role.
++        Returns True if successful.
++        """
++        result = await db[cls.collection_name].update_one(
++            {"name": role_name},
++            {
++                "$addToSet": {"permissions": permission},
++                "$set": {"modified_at": utc_now()}
++            }
++        )
++        return result.modified_count > 0
++    
++    @classmethod
++    async def remove_permission(
++        cls,
++        db,
++        role_name: str,
++        permission: str
++    ) -> bool:
++        """
++        Remove a permission from a role.
++        Returns True if successful.
++        """
++        result = await db[cls.collection_name].update_one(
++            {"name": role_name},
++            {
++                "$pull": {"permissions": permission},
++                "$set": {"modified_at": utc_now()}
++            }
++        )
++        return result.modified_count > 0
++
++
++# Convenience functions for imports
++
++async def get_role(db, name: str) -> Optional[Dict[str, Any]]:
++    """Get role by name - convenience function"""
++    return await RoleModel.get_role(db, name)
++
++
++async def validate_role(db, role_name: str) -> bool:
++    """Validate role exists - convenience function"""
++    return await RoleModel.validate_role(db, role_name)
++
++
++async def has_permission(db, role_name: str, permission: str) -> bool:
++    """Check if role has permission - convenience function"""
++    return await RoleModel.has_permission(db, role_name, permission)
++
++
++async def ensure_default_roles(db):
++    """Ensure default roles - convenience function"""
++    await RoleModel.ensure_default_roles(db)
+\ No newline at end of file
+diff --git a/backend/models/user.py b/backend/models/user.py
+index 4a767a7..9d648f2 100644
+--- a/backend/models/user.py
++++ b/backend/models/user.py
+@@ -1,55 +1,79 @@
+-# backend/models/user.py
+-from utils import utc_now
++# user.py - WarpInsight User Model (FastAPI + Motor for async MongoDB)
++# Path: backend/models/user.py
++
++from typing import Optional, Dict, Any, List
+ from bson import ObjectId
+-from flask_login import UserMixin
+-from werkzeug.security import generate_password_hash, check_password_hash
++from passlib.context import CryptContext
++from utils.datetime_utils import utc_now
++
++# Password hashing context (replaces werkzeug)
++pwd_context = CryptContext(schemes=["bcrypt"], deprecated="auto")
+ 
+-class User(UserMixin):
+-    def __init__(self, doc):
++class User:
++    """User wrapper class (replaces Flask-Login UserMixin)"""
++    
++    def __init__(self, doc: Dict[str, Any]):
+         self._doc = doc
+-        # Flask-Login expects .id as string
+         self.id = str(doc.get("_id"))
+-
++    
+     @property
+-    def roles(self):
++    def roles(self) -> List[str]:
+         return self._doc.get("roles", [])
+-
++    
+     @property
+-    def email(self):
++    def email(self) -> str:
+         return self._doc.get("email")
+-
++    
+     @property
+-    def name(self):
++    def name(self) -> str:
+         return self._doc.get("name")
+-
+-    def to_public(self):
++    
++    @property
++    def is_active(self) -> bool:
++        return self._doc.get("is_active", True)
++    
++    @property
++    def is_verified(self) -> bool:
++        return self._doc.get("is_verified", False)
++    
++    def to_public(self) -> Dict[str, Any]:
+         return UserModel.to_public(self._doc)
+ 
+ 
+ class UserModel:
++    """User database operations"""
+     collection_name = "users"
+-
++    
+     @classmethod
+-    def create_or_update_user(cls, db, email, name="", password=None, roles=None, is_active=True, is_verified=False):
++    async def create_or_update_user(
++        cls,
++        db,
++        email: str,
++        name: str = "",
++        password: Optional[str] = None,
++        roles: Optional[List[str]] = None,
++        is_active: bool = True,
++        is_verified: bool = False
++    ) -> Optional[Dict[str, Any]]:
+         """
+-        Upsert user by email. If password is provided it should be a plaintext password
+-        (will be hashed here). Sets modified_at always, created_at on insert.
+-        Returns the user document (with ObjectId _id).
++        Upsert user by email. If password is provided it should be plaintext
++        (will be hashed here). Returns the user document.
+         """
+         if not email:
+             return None
++        
+         email_norm = email.lower()
+         now = utc_now()
+         roles = roles if roles is not None else ["user"]
+-
++        
+         pwd_hash = None
+         if password is not None:
+-            # password may already be a hash if caller hashed it; detect common werkzeug prefix "$pbkdf2" or "$pbkdf2:sha256"
+-            if password.startswith("$") and "$pbkdf2" in password:
++            # Check if already hashed (bcrypt starts with $2b$)
++            if password.startswith("$2b$") or password.startswith("$2a$"):
+                 pwd_hash = password
+             else:
+-                pwd_hash = generate_password_hash(password)
+-
++                pwd_hash = pwd_context.hash(password)
++        
+         doc = {
+             "email": email_norm,
+             "name": name,
+@@ -60,7 +84,7 @@ def create_or_update_user(cls, db, email, name="", password=None, roles=None, is
+         }
+         if pwd_hash is not None:
+             doc["password"] = pwd_hash
+-
++        
+         set_on_insert = {
+             "email": email_norm,
+             "created_at": now,
+@@ -71,57 +95,63 @@ def create_or_update_user(cls, db, email, name="", password=None, roles=None, is
+         }
+         if pwd_hash is not None:
+             set_on_insert["password"] = pwd_hash
+-
+-        db[cls.collection_name].update_one(
++        
++        await db[cls.collection_name].update_one(
+             {"email": email_norm},
+             {"$set": doc, "$setOnInsert": set_on_insert},
+             upsert=True,
+         )
+-
+-        return db[cls.collection_name].find_one({"email": email_norm})
+-
++        
++        return await db[cls.collection_name].find_one({"email": email_norm})
++    
+     @classmethod
+-    def find_by_email(cls, db, email):
++    async def find_by_email(cls, db, email: str) -> Optional[Dict[str, Any]]:
++        """Find user by email"""
+         if not email:
+             return None
+-        return db[cls.collection_name].find_one({"email": email.lower()})
+-
++        return await db[cls.collection_name].find_one({"email": email.lower()})
++    
+     @classmethod
+-    def get_user_by_id(cls, db, user_id):
++    async def get_user_by_id(cls, db, user_id: str) -> Optional[Dict[str, Any]]:
++        """Get user by ID"""
+         try:
+             oid = ObjectId(user_id) if not isinstance(user_id, ObjectId) else user_id
+         except Exception:
+             return None
+-        return db[cls.collection_name].find_one({"_id": oid})
+-
++        return await db[cls.collection_name].find_one({"_id": oid})
++    
+     @classmethod
+-    def verify_password(cls, user_or_doc, plaintext_password):
++    def verify_password(cls, user_or_doc: Dict[str, Any], plaintext_password: str) -> bool:
+         """
+-        Accepts either a user doc or a dict-like with 'password' key.
+-        Returns True if matches, False otherwise.
++        Verify password against hash.
++        Accepts either a user doc or dict with 'password' key.
+         """
+         if not user_or_doc:
+             return False
+         pwd_hash = user_or_doc.get("password")
+         if not pwd_hash:
+             return False
+-        return check_password_hash(pwd_hash, plaintext_password)
+-
++        return pwd_context.verify(plaintext_password, pwd_hash)
++    
+     @classmethod
+-    def delete_user(cls, db, user_id):
++    async def delete_user(cls, db, user_id: str):
++        """Delete user by ID"""
+         try:
+             oid = ObjectId(user_id) if not isinstance(user_id, ObjectId) else user_id
+         except Exception:
+             return None
+-        return db[cls.collection_name].delete_one({"_id": oid})
+-
++        return await db[cls.collection_name].delete_one({"_id": oid})
++    
+     @classmethod
+-    def list_users(cls, db, filter=None):
+-        filter = filter or {}
+-        return list(db[cls.collection_name].find(filter))
+-
++    async def list_users(cls, db, filter_dict: Optional[Dict] = None) -> List[Dict[str, Any]]:
++        """List all users with optional filter"""
++        filter_dict = filter_dict or {}
++        cursor = db[cls.collection_name].find(filter_dict)
++        return await cursor.to_list(length=None)
++    
+     @staticmethod
+-    def to_public(user):
++    def to_public(user: Optional[Dict[str, Any]]) -> Optional[Dict[str, Any]]:
++        """Convert user document to public format (no password)"""
+         if not user:
+             return None
+         return {
+@@ -133,4 +163,39 @@ def to_public(user):
+             "is_verified": bool(user.get("is_verified", False)),
+             "created_at": user.get("created_at"),
+             "modified_at": user.get("modified_at"),
+-        }
+\ No newline at end of file
++        }
++
++
++# Convenience functions for imports
++async def find_by_email(db, email: str) -> Optional[Dict[str, Any]]:
++    """Find user by email - convenience function"""
++    return await UserModel.find_by_email(db, email)
++
++
++def to_public(user: Optional[Dict[str, Any]]) -> Optional[Dict[str, Any]]:
++    """Convert to public format - convenience function"""
++    return UserModel.to_public(user)
++
++
++async def create_user(
++    db,
++    email: str,
++    password: str,
++    name: str = "",
++    roles: Optional[List[str]] = None
++) -> Optional[Dict[str, Any]]:
++    """Create new user - convenience function"""
++    return await UserModel.create_or_update_user(
++        db=db,
++        email=email,
++        name=name,
++        password=password,
++        roles=roles,
++        is_active=True,
++        is_verified=False
++    )
++
++
++def verify_password(user: Dict[str, Any], password: str) -> bool:
++    """Verify password - convenience function"""
++    return UserModel.verify_password(user, password)
+\ No newline at end of file
+diff --git a/backend/services/auth_service.py b/backend/services/auth_service.py
+index f334b7f..c66b593 100644
+--- a/backend/services/auth_service.py
++++ b/backend/services/auth_service.py
+@@ -1,9 +1,8 @@
+ # backend/services/auth_service.py
+ from argon2 import PasswordHasher
+ from pymongo.errors import DuplicateKeyError
+-from ..utils import utc_now
+ from bson import ObjectId
+-
++    
+ ph = PasswordHasher()
+ 
+ def register(db, name, email, password, roles=None, is_active=True, is_verified=False):
+diff --git a/backend/tasks.py b/backend/tasks.py
+deleted file mode 100644
+index 0f86774..0000000
+--- a/backend/tasks.py
++++ /dev/null
+@@ -1,10 +0,0 @@
+-# backend/tasks.py
+-
+-from pymongo.errors import OperationFailure
+-
+-def create_indexes(app):
+-    try:
+-        app.db.users.create_index("email", unique=True, background=True)
+-        app.logger.info("Ensured unique index on users.email")
+-    except OperationFailure as e:
+-        app.logger.exception("Failed to create index: %s", e)
+\ No newline at end of file
+diff --git a/backend/utils/__init__.py b/backend/utils/__init__.py
+new file mode 100644
+index 0000000..994dc66
+--- /dev/null
++++ b/backend/utils/__init__.py
+@@ -0,0 +1,32 @@
++# __init__.py - WarpInsight Utils Module
++# Path: backend/utils/__init__.py
++
++from .datetime_utils import (
++    utc_now,
++    utc_now_naive,
++    to_utc,
++    from_timestamp,
++    to_timestamp,
++    add_days,
++    add_hours,
++    add_minutes,
++    format_datetime,
++    parse_datetime,
++    is_expired,
++    time_until_expiry
++)
++
++__all__ = [
++    'utc_now',
++    'utc_now_naive',
++    'to_utc',
++    'from_timestamp',
++    'to_timestamp',
++    'add_days',
++    'add_hours',
++    'add_minutes',
++    'format_datetime',
++    'parse_datetime',
++    'is_expired',
++    'time_until_expiry'
++]
+\ No newline at end of file
+diff --git a/backend/utils/datetime_utils.py b/backend/utils/datetime_utils.py
+new file mode 100644
+index 0000000..ef3b512
+--- /dev/null
++++ b/backend/utils/datetime_utils.py
+@@ -0,0 +1,104 @@
++# datetime_utils.py - WarpInsight DateTime Utilities
++# Path: backend/utils/datetime_utils.py
++
++from datetime import datetime, timedelta
++from typing import Optional
++import pytz
++
++
++def utc_now() -> datetime:
++    """
++    Get current UTC datetime.
++    Returns timezone-aware UTC datetime.
++    """
++    return datetime.now(pytz.UTC)
++
++
++def utc_now_naive() -> datetime:
++    """
++    Get current UTC datetime without timezone info.
++    Use this for MongoDB if storing as naive datetime.
++    """
++    return datetime.utcnow()
++
++
++def to_utc(dt: datetime) -> datetime:
++    """
++    Convert datetime to UTC timezone.
++    If naive, assumes it's already UTC.
++    """
++    if dt.tzinfo is None:
++        return pytz.UTC.localize(dt)
++    return dt.astimezone(pytz.UTC)
++
++
++def from_timestamp(timestamp: float) -> datetime:
++    """
++    Convert Unix timestamp to UTC datetime.
++    """
++    return datetime.fromtimestamp(timestamp, tz=pytz.UTC)
++
++
++def to_timestamp(dt: datetime) -> float:
++    """
++    Convert datetime to Unix timestamp.
++    """
++    return dt.timestamp()
++
++
++def add_days(dt: datetime, days: int) -> datetime:
++    """
++    Add days to a datetime.
++    """
++    return dt + timedelta(days=days)
++
++
++def add_hours(dt: datetime, hours: int) -> datetime:
++    """
++    Add hours to a datetime.
++    """
++    return dt + timedelta(hours=hours)
++
++
++def add_minutes(dt: datetime, minutes: int) -> datetime:
++    """
++    Add minutes to a datetime.
++    """
++    return dt + timedelta(minutes=minutes)
++
++
++def format_datetime(dt: datetime, format_str: str = "%Y-%m-%d %H:%M:%S") -> str:
++    """
++    Format datetime to string.
++    """
++    return dt.strftime(format_str)
++
++
++def parse_datetime(date_str: str, format_str: str = "%Y-%m-%d %H:%M:%S") -> Optional[datetime]:
++    """
++    Parse string to datetime.
++    Returns None if parsing fails.
++    """
++    try:
++        return datetime.strptime(date_str, format_str)
++    except ValueError:
++        return None
++
++
++def is_expired(dt: datetime, expiry_hours: int = 24) -> bool:
++    """
++    Check if a datetime has expired based on hours.
++    """
++    now = utc_now()
++    expiry_time = dt + timedelta(hours=expiry_hours)
++    return now > expiry_time
++
++
++def time_until_expiry(dt: datetime, expiry_hours: int = 24) -> timedelta:
++    """
++    Get time remaining until expiry.
++    Returns negative timedelta if already expired.
++    """
++    now = utc_now()
++    expiry_time = dt + timedelta(hours=expiry_hours)
++    return expiry_time - now
+\ No newline at end of file
+diff --git a/branch-summary.md b/branch-summary.md
+index 1d2279d..020103f 100644
+--- a/branch-summary.md
++++ b/branch-summary.md
+@@ -12154,3 +12154,841 @@ ### Code Changes:
+ \ No newline at end of file
+ ```
+ 
++
++---
++## Branch: dev-3
++**Created:** 2025-10-05 21:37:03  
++**Commit Message:** Created the Create Account and Dashboard but not tested.
++
++### Files Changed:
++```
++ branch-summary.md                        |   8 +
++ frontend/components/layout.jsx           |  50 +++++
++ frontend/index.html                      |   4 +-
++ frontend/src/App.jsx                     |   7 +-
++ frontend/src/pages/CreateAccountPage.jsx |  95 +++++++++
++ frontend/src/pages/WelcomePage.jsx       |  18 +-
++ frontend/styles/layout.css               | 158 +++++++++++++++
++ frontend/styles/welcome.css              | 327 ++++++++++++++++---------------
++ 8 files changed, 492 insertions(+), 175 deletions(-)
++```
++
++### Code Changes:
++```diff
++diff --git a/branch-summary.md b/branch-summary.md
++new file mode 100644
++index 0000000..5cb69c4
++--- /dev/null
+++++ b/branch-summary.md
++@@ -0,0 +1,8 @@
+++# Branch Development Summary
+++
+++This file tracks branch creation and changes for LLM context restoration.
+++
+++**Repository:** https://github.com/aragrow/WarpInsight.git  
+++**Generated by:** GitHub Incremental Branch Creator  
+++**Last updated:** 2025-10-05 17:58:18
+++
++diff --git a/frontend/components/layout.jsx b/frontend/components/layout.jsx
++new file mode 100644
++index 0000000..f98f3e5
++--- /dev/null
+++++ b/frontend/components/layout.jsx
++@@ -0,0 +1,50 @@
+++import React, { useState } from 'react';
+++import { Link } from 'react-router-dom';
+++import '../styles/layout.css'; // We'll create this CSS next
+++
+++export default function Layout({ title, children }) {
+++  const [menuOpen, setMenuOpen] = useState(false);
+++
+++  const toggleMenu = () => setMenuOpen(!menuOpen);
+++
+++  return (
+++    <div className="layout-root">
+++      <header className="layout-header">
+++        <div className="title-row">
+++        <img
+++          src="/logo.png"
+++          alt="WarpInsight logo"
+++          width={250}
+++          height={194}
+++          className="site-logo"
+++          loading="eager"
+++        />
+++        <h1 className="layout-title">{title}</h1>
+++      </div>
+++
+++        <nav className="layout-nav" aria-label="Primary navigation">
+++          <button
+++            className="hamburger"
+++            aria-label={menuOpen ? 'Close menu' : 'Open menu'}
+++            aria-expanded={menuOpen}
+++            onClick={toggleMenu}
+++          >
+++            <span className="hamburger-bar" />
+++            <span className="hamburger-bar" />
+++            <span className="hamburger-bar" />
+++          </button>
+++
+++          <ul className={`nav-links ${menuOpen ? 'open' : ''}`}>
+++            <li><Link to="/subscriptions" onClick={() => setMenuOpen(false)}>Subscriptions</Link></li>
+++            <li><Link to="/login" onClick={() => setMenuOpen(false)}>Login</Link></li>
+++            <li><Link to="/create-account" onClick={() => setMenuOpen(false)}>Create account</Link></li>
+++          </ul>
+++        </nav>
+++      </header>
+++
+++      <main className="layout-main" tabIndex={-1}>
+++        {children}
+++      </main>
+++    </div>
+++  );
+++}
++\ No newline at end of file
++diff --git a/frontend/index.html b/frontend/index.html
++index 28f1610..8906b21 100644
++--- a/frontend/index.html
+++++ b/frontend/index.html
++@@ -3,9 +3,9 @@
++ <head>
++   <meta charset="UTF-8">
++   <meta name="viewport" content="width=device-width, initial-scale=1.0">
++-  <meta name="description" content="WarpInsight - Your data: the final frontier. Analyze, understand, and optimize your site content with AI-powered insights.">
+++  <meta name="description" content="WarpInsight - Discover the final frontier — your data. Embark on a mission to Analyze, understand, and optimize your site content with AI-powered insights.">
++   <meta name="theme-color" content="#071122">
++-  
+++  Discover the final frontier — your data.
++   <!-- Accessibility -->
++   <meta name="color-scheme" content="dark">
++   
++diff --git a/frontend/src/App.jsx b/frontend/src/App.jsx
++index 01d0c40..950a893 100644
++--- a/frontend/src/App.jsx
+++++ b/frontend/src/App.jsx
++@@ -10,6 +10,7 @@ import SubscriptionsPage from './pages/SubscriptionsPage';
++ import LoginPage from './pages/LoginPage';
++ import CreateAccountPage from './pages/CreateAccountPage';
++ import NotFoundPage from './pages/NotFoundPage';
+++import Layout from '../components/Layout';
++ 
++ // Import Styles
++ import '../styles/variables.css';
++@@ -20,8 +21,9 @@ import '../styles/welcome.css';
++ 
++ function App() {
++   return (
+++    
++     <Router>
++-      <div className="app">
+++      <Layout title="WarpInsight — Discover the final frontier — your data.">
++         <Routes>
++           {/* Public Routes */}
++           <Route path="/" element={<WelcomePage />} />
++@@ -40,8 +42,9 @@ function App() {
++           {/* 404 Not Found */}
++           <Route path="*" element={<NotFoundPage />} />
++         </Routes>
++-      </div>
+++      </Layout>
++     </Router>
+++
++   );
++ }
++ 
++diff --git a/frontend/src/pages/CreateAccountPage.jsx b/frontend/src/pages/CreateAccountPage.jsx
++index e69de29..c8edcb4 100644
++--- a/frontend/src/pages/CreateAccountPage.jsx
+++++ b/frontend/src/pages/CreateAccountPage.jsx
++@@ -0,0 +1,95 @@
+++// frontend/src/pages/CreateAccountPage.jsx
+++import React, { useState } from 'react';
+++
+++export default function CreateAccountPage() {
+++  const [name, setName] = useState('');
+++  const [email, setEmail] = useState('');
+++  const [password, setPassword] = useState('');
+++  const [confirm, setConfirm] = useState('');
+++  const [loading, setLoading] = useState(false);
+++  const [error, setError] = useState(null);
+++  const [successMsg, setSuccessMsg] = useState(null);
+++
+++  const validate = () => {
+++    if (!name.trim()) return 'Please enter your name.';
+++    if (!email.trim()) return 'Please enter an email.';
+++    if (!/\S+@\S+\.\S+/.test(email)) return 'Please enter a valid email address.';
+++    if (password.length < 8) return 'Password must be at least 8 characters.';
+++    if (password !== confirm) return 'Passwords do not match.';
+++    return null;
+++  };
+++
+++  const handleSubmit = async (e) => {
+++    e.preventDefault();
+++    setError(null);
+++    setSuccessMsg(null);
+++
+++    const v = validate();
+++    if (v) return setError(v);
+++
+++    setLoading(true);
+++    try {
+++      // Replace endpoint with your real registration API
+++      const res = await fetch('/api/auth/register', {
+++        method: 'POST',
+++        headers: { 'Content-Type': 'application/json' },
+++        body: JSON.stringify({ name, email, password }),
+++      });
+++
+++      if (!res.ok) {
+++        const body = await res.json().catch(() => ({}));
+++        throw new Error(body.message || `Registration failed (${res.status})`);
+++      }
+++
+++      setSuccessMsg('Account created successfully. Redirecting to login...');
+++      // Optionally redirect after a short delay
+++      setTimeout(() => (window.location.href = '/login'), 1400);
+++    } catch (err) {
+++      setError(err.message || 'An unexpected error occurred.');
+++    } finally {
+++      setLoading(false);
+++    }
+++  };
+++
+++  return (
+++    <main style={{ padding: '2rem', fontFamily: 'system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial' }}>
+++      <div style={{ maxWidth: 520, margin: '0 auto', background: '#fff', padding: '2rem', borderRadius: 8, boxShadow: '0 6px 18px rgba(7,17,34,0.06)' }}>
+++        <h1 style={{ marginTop: 0 }}>Create an account</h1>
+++        <p style={{ color: '#555' }}>Start using WarpInsight — create your account below.</p>
+++
+++        <form onSubmit={handleSubmit} noValidate aria-label="Create account form">
+++          {error && (
+++            <div role="alert" style={{ background: '#ffe6e6', color: '#900', padding: '0.75rem', borderRadius: 6, marginBottom: '1rem' }}>
+++              {error}
+++            </div>
+++          )}
+++          {successMsg && (
+++            <div role="status" style={{ background: '#e6ffed', color: '#084', padding: '0.75rem', borderRadius: 6, marginBottom: '1rem' }}>
+++              {successMsg}
+++            </div>
+++          )}
+++
+++          <label htmlFor="name" style={{ display: 'block', fontWeight: 600, marginBottom: 6 }}>Full name</label>
+++          <input id="name" value={name} onChange={(e) => setName(e.target.value)} required style={{ width: '100%', padding: '0.75rem', borderRadius: 6, border: '1px solid #ddd', marginBottom: '1rem' }} />
+++
+++          <label htmlFor="email" style={{ display: 'block', fontWeight: 600, marginBottom: 6 }}>Email</label>
+++          <input id="email" type="email" value={email} onChange={(e) => setEmail(e.target.value)} required style={{ width: '100%', padding: '0.75rem', borderRadius: 6, border: '1px solid #ddd', marginBottom: '1rem' }} />
+++
+++          <label htmlFor="password" style={{ display: 'block', fontWeight: 600, marginBottom: 6 }}>Password</label>
+++          <input id="password" type="password" value={password} onChange={(e) => setPassword(e.target.value)} required style={{ width: '100%', padding: '0.75rem', borderRadius: 6, border: '1px solid #ddd', marginBottom: '1rem' }} />
+++
+++          <label htmlFor="confirm" style={{ display: 'block', fontWeight: 600, marginBottom: 6 }}>Confirm password</label>
+++          <input id="confirm" type="password" value={confirm} onChange={(e) => setConfirm(e.target.value)} required style={{ width: '100%', padding: '0.75rem', borderRadius: 6, border: '1px solid #ddd', marginBottom: '1rem' }} />
+++
+++          <button type="submit" disabled={loading} style={{ width: '100%', padding: '0.9rem', backgroundColor: loading ? '#7aa7ff' : '#007bff', color: '#fff', border: 'none', borderRadius: 6, cursor: loading ? 'default' : 'pointer', fontWeight: 700 }}>
+++            {loading ? 'Creating account…' : 'Create account'}
+++          </button>
+++        </form>
+++
+++        <p style={{ marginTop: '1rem', color: '#666' }}>
+++          Already have an account? <a href="/login" style={{ color: '#007bff' }}>Sign in</a>
+++        </p>
+++      </div>
+++    </main>
+++  );
+++}   
++\ No newline at end of file
++diff --git a/frontend/src/pages/WelcomePage.jsx b/frontend/src/pages/WelcomePage.jsx
++index 71403ee..48d106b 100644
++--- a/frontend/src/pages/WelcomePage.jsx
+++++ b/frontend/src/pages/WelcomePage.jsx
++@@ -7,25 +7,11 @@ import '../../styles/welcome.css';
++ export default function WelcomePage() {
++   return (
++     <div className="welcome-root">
++-      <a className="skip-link" href="#main-content">Skip to main content</a>
++-
++-      <header className="hero" role="banner" aria-labelledby="hero-title">
++-        <nav className="top-nav" aria-label="Primary navigation">
++-          <div className="brand">WarpInsight</div>
++-          <div className="nav-links">
++-            <Link to="/subscriptions" aria-label="View subscription plans">Subscriptions</Link>
++-            <Link to="/login" aria-label="Log in to your WarpInsight account">Login</Link>
++-            <Link to="/signup" aria-label="Create a new WarpInsight account">Create account</Link>
++-          </div>
++-        </nav>
++-
++-        <div className="hero-inner" id="main-content">
++-          <h1 id="hero-title">WarpInsight — Your data: the final frontier.</h1>
+++        <div className="hero-inner" id="main-content">  
++           <p className="subheadline">
++             Embark on a mission to discover, understand, and optimize your site content.
++             Fast, secure, and accessible — with an AI co‑pilot built for your data.
++           </p>
++-
++           <div className="cta-row" role="region" aria-label="Primary actions">
++             <Link className="btn primary" to="/request-demo" aria-label="Open scheduler: request a demo">
++               Request a demo
++@@ -43,8 +29,6 @@ export default function WelcomePage() {
++             </ul>
++           </div>
++         </div>
++-      </header>
++-
++       <main>
++         {/* For a small welcome we keep the rest minimal; dashboard is behind login */}
++       </main>
++diff --git a/frontend/styles/layout.css b/frontend/styles/layout.css
++new file mode 100644
++index 0000000..61e9278
++--- /dev/null
+++++ b/frontend/styles/layout.css
++@@ -0,0 +1,158 @@
+++/* Layout.css */
+++
+++:root {
+++    --color-bg: #0a1a2a;
+++    --color-text: #f0f4f8;
+++    --color-accent: #4fc3f7;
+++    --color-accent-hover: #3aa0d9;
+++    --font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif;
+++    --border-radius: 6px;
+++    --transition: 0.3s ease;
+++}
+++
+++.layout-root {
+++    background-color: var(--color-bg);
+++    background: var(--color-bg);
+++    background-image: url('/background.png');
+++    color: var(--color-text);
+++    font-family: var(--font-family);
+++    min-height: 100vh;
+++    display: flex;
+++    flex-direction: column;
+++    padding: 1rem 2rem;
+++}
+++
+++.layout-header {
+++    display: flex;
+++    flex-direction: column;
+++    align-items: center;
+++    margin-bottom: 2rem;
+++    position: relative;
+++}
+++
+++.layout-title {
+++    font-size: clamp(2rem, 5vw, 3rem);
+++    font-weight: 900;
+++    margin: 0 0 1rem 0;
+++    text-align: center;
+++}
+++
+++/* Navigation */
+++
+++.layout-nav {
+++    width: 100%;
+++    max-width: 600px;
+++    position: relative;
+++}
+++
+++.nav-links {
+++    list-style: none;
+++    padding: 0;
+++    margin: 0;
+++    display: flex;           /* inline layout */
+++    justify-content: center;
+++    text-align: left;
+++    gap: 2rem;
+++    flex-direction: row;
+++}
+++
+++.nav-links li {
+++    margin: 0;               /* no vertical margin */
+++}
+++.nav-links li a {
+++    color: var(--color-accent);
+++    text-decoration: none;
+++    font-weight: 600;
+++    font-size: 1rem;
+++    transition: color var(--transition);
+++}
+++
+++.nav-links li a:hover,
+++.nav-links li a:focus {
+++    color: var(--color-accent-hover);
+++    outline: none;
+++    text-decoration: underline;
+++}
+++
+++.title-row {
+++    display: flex;
+++    align-items: center;
+++    gap: 1rem;
+++    justify-content: center; /* keeps the whole row centered */
+++    flex-wrap: wrap;          /* wraps on very small screens if needed */
+++}
+++
+++.site-logo {
+++    display: block;
+++    width: 64px;
+++    height: 64px;
+++    object-fit: contain;
+++    flex-shrink: 0;          /* prevents logo from shrinking */
+++}
+++
+++.layout-title {
+++    margin: 0;
+++    font-size: clamp(1.5rem, 3vw, 2.25rem);
+++    line-height: 1.1;
+++    text-align: left;        /* aligns text to left of its container */
+++}
+++
+++/* Hamburger button - hidden on desktop */
+++
+++.hamburger {
+++    display: none;
+++    flex-direction: column;
+++    justify-content: space-around;
+++    width: 28px;
+++    height: 24px;
+++    background: transparent;
+++    border: none;
+++    cursor: pointer;
+++    padding: 0;
+++    margin: 0 auto;
+++    z-index: 1001;
+++}
+++
+++.hamburger:focus {
+++  outline: 2px solid var(--color-accent);
+++  outline-offset: 2px;
+++}
+++
+++.hamburger-bar {
+++  width: 100%;
+++  height: 3px;
+++  background-color: var(--color-accent);
+++  border-radius: 2px;
+++  transition: all 0.3s ease;
+++}
+++
+++/* Responsive styles */
+++
+++@media (max-width: 700px) {
+++    .nav-links {
+++        position: absolute;
+++        top: 100%;
+++        left: 0;
+++        right: 0;
+++        background: var(--color-bg);
+++        flex-direction: column;  /* stack vertically */
+++        align-items: center;
+++        max-height: 0;
+++        overflow: hidden;
+++        transition: max-height 0.3s ease;
+++        border-radius: 0 0 var(--border-radius) var(--border-radius);
+++        box-shadow: 0 4px 8px rgba(0,0,0,0.3);
+++    }
+++
+++    .nav-links.open {
+++        max-height: 300px; /* enough to show all links */
+++    }
+++
+++    .nav-links li {
+++        margin: 1rem 0;
+++    }
+++
+++    .hamburger {
+++        display: flex;
+++    }
+++}
++\ No newline at end of file
++diff --git a/frontend/styles/welcome.css b/frontend/styles/welcome.css
++index 9920c52..484cb31 100644
++--- a/frontend/styles/welcome.css
+++++ b/frontend/styles/welcome.css
++@@ -1,209 +1,228 @@
++-/* ./frontend/styles/welcome.css - WarpInsight Welcome Page Specific Styles */
+++/* welcome.css */
++ 
++-/* ==================== FEATURES SECTION ==================== */
++-
++-.features-section {
++-  padding: var(--spacing-4xl) 0;
++-  background: linear-gradient(180deg, transparent 0%, var(--color-bg-secondary) 100%);
++-}
++-
++-.features-section h2 {
++-  margin-bottom: var(--spacing-3xl);
++-  font-size: var(--font-size-4xl);
++-  background: linear-gradient(135deg, var(--color-text-primary) 0%, var(--color-accent-primary) 100%);
++-  -webkit-background-clip: text;
++-  -webkit-text-fill-color: transparent;
++-  background-clip: text;
+++:root {
+++  --color-bg: #0a1a2a;
+++  --color-text-primary: #f0f4f8;
+++  --color-text-secondary: #a0b8d9;
+++  --color-accent: #4fc3f7;
+++  --color-accent-hover: #3aa0d9;
+++  --font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif;
+++  --max-content-width: 900px;
+++  --border-radius: 6px;
+++  --transition: 0.3s ease;
++ }
++ 
++-.features-grid {
++-  display: grid;
++-  grid-template-columns: repeat(auto-fit, minmax(300px, 1fr));
++-  gap: var(--spacing-xl);
++-  margin-top: var(--spacing-3xl);
+++body, html, #root {
+++  margin: 0;
+++  padding: 0;
+++  height: 100%;
+++  background: var(--color-bg);
+++  color: var(--color-text-primary);
+++  font-family: var(--font-family);
+++  -webkit-font-smoothing: antialiased;
+++  -moz-osx-font-smoothing: grayscale;
++ }
++ 
++-.feature-card {
++-  text-align: center;
++-  transition: transform var(--transition-base), box-shadow var(--transition-base);
++-  border: 1px solid rgba(255, 255, 255, 0.05);
+++.welcome-root {
+++  min-height: 100vh;
+++  display: flex;
+++  background: var(--color-bg);
+++  color: var(--color-text-primary);
+++  font-family: var(--font-family);
+++  padding: 2rem 3rem;
+++  gap: 4rem;
+++  align-items: baseline;
+++  justify-content: center;
++ }
++ 
++-.feature-card:hover {
++-  transform: translateY(-4px);
++-  box-shadow: var(--shadow-glow);
++-  border-color: rgba(0, 229, 255, 0.2);
+++/* Left nav column */
+++.top-nav {
+++  display: flex;
+++  flex-direction: column;
+++  align-items: flex-start;
+++  gap: 1.5rem;
+++  min-width: 180px;
+++  font-weight: 600;
+++  font-size: 1rem;
+++  color: var(--color-accent);
+++  user-select: none;
++ }
++ 
++-.feature-icon {
++-  font-size: 3rem;
++-  margin-bottom: var(--spacing-lg);
++-  display: block;
+++.brand {
+++  font-weight: 900;
+++  font-size: 1.5rem;
+++  margin-bottom: 2rem;
+++  color: var(--color-accent);
++ }
++ 
++-.feature-title {
++-  font-size: var(--font-size-xl);
++-  margin-bottom: var(--spacing-md);
++-  color: var(--color-text-primary);
+++.nav-links {
+++  display: flex;
+++  flex-direction: column;
+++  gap: 1rem;
++ }
++ 
++-.feature-description {
++-  color: var(--color-text-secondary);
++-  line-height: var(--line-height-relaxed);
++-  margin-bottom: 0;
+++.nav-links a {
+++  color: var(--color-accent);
+++  text-decoration: none;
+++  transition: color var(--transition);
++ }
++ 
++-/* ==================== SOCIAL PROOF SECTION ==================== */
++-
++-.social-proof-section {
++-  padding: var(--spacing-4xl) 0;
++-  background-color: var(--color-bg-secondary);
+++.nav-links a:hover,
+++.nav-links a:focus {
+++  color: var(--color-accent-hover);
+++  outline: none;
+++  text-decoration: underline;
++ }
++ 
++-.social-proof-section h2 {
++-  margin-bottom: var(--spacing-3xl);
++-  font-size: var(--font-size-4xl);
+++/* Right main content column */
+++.hero {
+++  max-width: 600px;
+++  flex: 1;
+++  text-align: left;
++ }
++ 
++-.testimonials-grid {
++-  display: grid;
++-  grid-template-columns: repeat(auto-fit, minmax(300px, 1fr));
++-  gap: var(--spacing-xl);
++-  margin-top: var(--spacing-3xl);
+++.hero-inner {
+++  padding: 0;
++ }
++ 
++-.testimonial-card {
++-  display: flex;
++-  flex-direction: column;
++-  gap: var(--spacing-lg);
++-  border-left: 3px solid var(--color-accent-primary);
+++#hero-title {
+++  font-size: clamp(2.5rem, 5vw, 3.5rem);
+++  font-weight: 900;
+++  margin-bottom: 1rem;
+++  line-height: 1.1;
+++  color: var(--color-text-primary);
++ }
++ 
++-.testimonial-quote {
++-  font-size: var(--font-size-lg);
++-  font-style: italic;
+++.subheadline {
+++  font-size: 1.125rem;
+++  font-weight: 400;
++   color: var(--color-text-secondary);
++-  line-height: var(--line-height-relaxed);
++-  margin: 0;
++-}
++-
++-.testimonial-quote p {
++-  margin: 0;
+++  margin-bottom: 2rem;
+++  line-height: 1.5;
++ }
++ 
++-.testimonial-author {
+++.cta-row {
++   display: flex;
++   flex-direction: column;
++-  gap: var(--spacing-xs);
+++  gap: 1rem;
+++  margin-bottom: 2.5rem;
+++  align-items: flex-start;
+++}
+++
+++.btn {
+++  padding: 0.75rem 1.75rem;
+++  font-weight: 700;
+++  font-size: 1rem;
+++  border-radius: var(--border-radius);
+++  cursor: pointer;
+++  user-select: none;
+++  transition: background-color var(--transition), color var(--transition);
+++  border: 2px solid transparent;
+++  display: inline-flex;
+++  align-items: center;
+++  justify-content: center;
+++  min-width: 140px;
+++  text-align: center;
+++  text-decoration: none;
++ }
++ 
++-.testimonial-author cite {
++-  font-style: normal;
+++.btn.primary {
+++  background-color: var(--color-accent);
+++  color: var(--color-bg);
+++  border-color: var(--color-accent);
++ }
++ 
++-.testimonial-author strong {
++-  color: var(--color-text-primary);
++-  font-weight: var(--font-weight-semibold);
++-  display: block;
+++.btn.primary:hover,
+++.btn.primary:focus {
+++  background-color: var(--color-accent-hover);
+++  border-color: var(--color-accent-hover);
+++  outline: none;
++ }
++ 
++-.testimonial-role {
++-  color: var(--color-text-muted);
++-  font-size: var(--font-size-sm);
++-  display: block;
+++.btn.secondary {
+++  background: none;
+++  border: none;
+++  color: var(--color-accent);
+++  font-weight: 600;
+++  cursor: pointer;
+++  padding: 0;
+++  text-decoration: underline;
+++  font-size: 1rem;
++ }
++ 
++-/* ==================== CTA SECTION ==================== */
+++.btn.secondary:hover,
+++.btn.secondary:focus {
+++  color: var(--color-accent-hover);
+++  outline: none;
+++}
++ 
++-.cta-section {
++-  padding: var(--spacing-4xl) 0;
++-  background: radial-gradient(circle at center, rgba(0, 229, 255, 0.05) 0%, transparent 70%);
+++.feature-spotlight {
+++  color: var(--color-text-secondary);
+++  font-weight: 500;
+++  font-size: 1rem;
+++  line-height: 1.6;
+++  padding-left: 1rem;
++ }
++ 
++-.cta-section h2 {
++-  font-size: var(--font-size-4xl);
++-  margin-bottom: var(--spacing-lg);
+++.feature-spotlight ul {
+++  margin: 0;
+++  padding-left: 1.25rem;
+++  list-style-type: disc;
++ }
++ 
++-.cta-description {
++-  font-size: var(--font-size-xl);
++-  color: var(--color-text-secondary);
++-  margin-bottom: var(--spacing-2xl);
++-  max-width: 600px;
++-  margin-left: auto;
++-  margin-right: auto;
+++.feature-spotlight ul li {
+++  margin-bottom: 0.5rem;
++ }
++ 
++-.cta-buttons {
++-  display: flex;
++-  gap: var(--spacing-lg);
++-  justify-content: center;
++-  flex-wrap: wrap;
+++/* Skip link */
+++.skip-link {
+++  position: absolute;
+++  top: 1rem;
+++  left: 1rem;
+++  background: var(--color-accent);
+++  color: var(--color-bg);
+++  padding: 0.5rem 1rem;
+++  border-radius: var(--border-radius);
+++  font-weight: 600;
+++  text-decoration: none;
+++  opacity: 0.9;
+++  transition: opacity var(--transition);
+++  z-index: 1000;
++ }
++ 
++-/* ==================== RESPONSIVE ADJUSTMENTS ==================== */
+++.skip-link:focus,
+++.skip-link:hover {
+++  opacity: 1;
+++  outline: none;
+++  box-shadow: 0 0 0 3px var(--color-accent-hover);
+++}
++ 
++-@media (max-width: 768px) {
++-  .features-section,
++-  .social-proof-section,
++-  .cta-section {
++-    padding: var(--spacing-3xl) 0;
++-  }
++-  
++-  .features-section h2,
++-  .social-proof-section h2,
++-  .cta-section h2 {
++-    font-size: var(--font-size-3xl);
++-  }
++-  
++-  .features-grid,
++-  .testimonials-grid {
++-    grid-template-columns: 1fr;
++-    gap: var(--spacing-lg);
++-  }
++-  
++-  .cta-description {
++-    font-size: var(--font-size-lg);
++-  }
++-  
++-  .cta-buttons {
+++/* Responsive for smaller screens */
+++@media (max-width: 900px) {
+++  .welcome-root {
++     flex-direction: column;
++-    width: 100%;
+++    padding: 2rem 1rem;
+++    gap: 2rem;
++   }
++-  
++-  .cta-buttons .btn {
++-    width: 100%;
++-  }
++-}
++-
++-/* ==================== ANIMATIONS ==================== */
++ 
++-@keyframes fadeInUp {
++-  from {
++-    opacity: 0;
++-    transform: translateY(30px);
+++  .top-nav {
+++    flex-direction: row;
+++    justify-content: center;
+++    min-width: auto;
+++    gap: 2rem;
++   }
++-  to {
++-    opacity: 1;
++-    transform: translateY(0);
++-  }
++-}
++ 
++-/* Add fade-in animation to sections when they come into view */
++-.features-section,
++-.social-proof-section,
++-.cta-section {
++-  animation: fadeInUp 0.6s ease-out;
++-}
+++  .nav-links {
+++    flex-direction: row;
+++    gap: 1.5rem;
+++  }
++ 
++-@media (prefers-reduced-motion: reduce) {
++-  .features-section,
++-  .social-proof-section,
++-  .cta-section {
++-    animation: none;
+++  .hero {
+++    max-width: 100%;
+++    text-align: center;
++   }
++-  
++-  .feature-card:hover {
++-    transform: none;
+++
+++  .cta-row {
+++    align-items: center;
++   }
++ }
++\ No newline at end of file
++```
++
+diff --git a/frontend/components/layout/NavBar.jsx b/frontend/components/layout/NavBar.jsx
+index fd9448a..df35830 100644
+--- a/frontend/components/layout/NavBar.jsx
++++ b/frontend/components/layout/NavBar.jsx
+@@ -78,6 +78,19 @@ const NavBar = () => {
+           className={`navbar-nav ${isMenuOpen ? 'active' : ''}`}
+           role="menubar"
+         >
++
++          <li role="none">
++            <Link 
++              to={ROUTES.HOME}
++              className="navbar-link"
++              onClick={closeMenu}
++              aria-label="Go Home"
++              role="menuitem"
++            >
++              HOME
++            </Link>
++          </li>
++
+           <li role="none">
+             <Link 
+               to={ROUTES.SUBSCRIPTIONS}
+diff --git a/frontend/utils/__init__.py b/frontend/utils/__init__.py
+new file mode 100644
+index 0000000..e69de29
+diff --git a/frontend/utils/utils.py b/frontend/utils/utils.py
+new file mode 100644
+index 0000000..7d30613
+--- /dev/null
++++ b/frontend/utils/utils.py
+@@ -0,0 +1,6 @@
++# backend/utils.py
++from datetime import datetime, timezone
++
++def utc_now():
++    """Timezone-aware UTC now"""
++    return datetime.now(timezone.utc)
+\ No newline at end of file
+```
+
