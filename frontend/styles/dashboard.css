@@ -1,0 +1,137 @@
+.welcome-root {
+    min-height: 100vh;
+    display: flex;
+    flex-direction: column;
+    background-color: var(--color-bg-root);
+    color: var(--color-text-light);
+    font-family: 'Inter', sans-serif;
+}
+
+/* Main Content Area */
+#main-content {
+    flex-grow: 1;
+    width: 100%;
+    padding: 0;
+}
+
+/* Hero Section structure (Container for the inner content) */
+.main-section {
+    padding-top: 2rem;
+    padding-bottom: 2rem;
+    width: 100%;
+}
+
+/* Wrapper for the main H2 title */
+.nav {
+    width: auto;
+    max-width: 25%;
+    margin-left: auto;
+    margin-right: auto;
+    padding-left: 1rem;
+    padding-right: 1rem;
+    float: left;
+}
+
+.content {
+    max-width: 75%;
+    margin-left: auto;
+    margin-right: auto;
+    padding-left: 1rem;
+    padding-right: 1rem;
+    float: right;
+}
+
+.identification {
+    float: right;
+    font-size: 1rem;
+    color: #fff;
+}
+
+.headline {
+    font-size: 1.5rem;
+    font-weight: 800;
+    color: #06b6d4;
+    margin-bottom: 1rem;
+    padding-left: 2rem;
+}
+
+.quick-link-button {
+    width: auto;
+    white-space: nowrap;
+    display: flex;
+    margin-top: 5px;
+    margin-bottom: 5px;
+    margin-left: 1px;
+    font-size: 1.125rem; /* ~18px */
+    font-weight: 600;
+    color: #06b6d4;
+    text-decoration: none;
+    line-height: 1.75rem; /* ~28px */
+}
+
+.quick-link-button:hover {
+    text-decoration: underline;
+    color: white;
+}
+
+.quick-link-button:active {
+    color: yellow;
+}
+
+.quick-link-button:focus {
+    outline: none;
+}
+
+.quick-link-button svg {
+    margin-right: .5rem;
+}
+
+.log-out-button-container {
+    margin-top: 1rem;
+    align-self: baseline;
+    line-height: 1.75rem;
+}
+
+.nav-link {
+    margin-left: 2px;
+    font-size: .5rem;
+    color: red;
+}
+
+.welcome-footer {
+    width: 100%;
+    padding: 1rem;
+    background-color: var(--color-bg-dark);
+    border-top: 1px solid #374151;
+    text-align: center;
+    font-size: 0.875rem;
+    color: #9ca3af;
+}
+
+.lucide {
+    margin-left: 2px;
+}
+
+@media (min-width: 768px) {
+    .nav {
+        max-width: 15%;
+    }
+    .content {
+        max-width: 85%;
+    } 
+    .headline {
+        font-size: 2rem;
+        padding-left: 0;
+    }
+    .log-out-button-container {
+        margin-top: 4rem; /* Equivalent to mt-4 */
+    }
+    .nav-link {
+        margin-left: 1rem;
+        font-size: 1.5rem;
+    }
+
+    .quick-link-button svg {
+        margin-right: 1rem;
+    }
+}

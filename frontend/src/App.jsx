@@ -10,6 +10,7 @@ import CreateAccountPage from './pages/CreateAccountPage';
 import RequestInfoPage from './pages/RequestInfoPage';
 import RequestDemoPage from './pages/RequestDemoPage';
 import SubscriptionsPage from './pages/SubscriptionsPage';
+import DashboardHomePage from './pages/DashboardHomePage';
 import ToastContainer from './components/ui/Toast/ToastContainer';
 // Protected Pages (will create these later)
 // import DashboardPage from './pages/DashboardPage';
@@ -32,16 +33,7 @@ function App() {
           <Route path="/request-info" element={<RequestInfoPage />} />
           <Route path="/request-demo" element={<RequestDemoPage />} />
           <Route path="/subscriptions" element={<SubscriptionsPage />} />
-
-          {/* Protected Routes */}
-          <Route 
-            path="/dashboard" 
-            element={
-              <ProtectedRoute>
-                <div>Dashboard (Protected)</div>
-              </ProtectedRoute>
-            } 
-          />
+          <Route path="/dashboard" element={<DashboardHomePage />} />
           
           <Route 
             path="/settings" 

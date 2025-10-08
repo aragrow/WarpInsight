@@ -28277,3 +28277,22963 @@ index 0000000..7d30613
 \ No newline at end of file
 ```
 
+
+---
+## Branch: dev-6
+**Created:** 2025-10-07 19:27:33  
+**Commit Message:** Create Account and Login Working.
+
+### Files Changed:
+```
+ backend/app/auth/jwt.py                            |   185 +
+ backend/app/auth/password_utils.py                 |    70 +
+ backend/app/config.py                              |     2 +-
+ backend/app/db/mongo.py                            |   162 +
+ backend/app/main.py                                |   159 +-
+ backend/app/routes/auth.py                         |   500 +
+ backend/app/services/auth_service.py               |   334 +
+ backend/app/services/email_service.py              |   344 +
+ backend/app/services/otp_service.py                |   140 +
+ backend/app/services/totp_service.py               |   125 +
+ backend/app/utils/rate_limiter.py                  |   171 +
+ backend/models/role.py                             |     8 +-
+ backend/services/auth_service.py                   |    45 -
+ branch-summary.md                                  | 13184 +++++++++++++++++++
+ frontend/index.html                                |     2 +-
+ frontend/index.jsx                                 |     2 +-
+ frontend/package-lock.json                         |  3729 ++++++
+ frontend/package.json                              |    10 +-
+ frontend/src/App.jsx                               |   114 +-
+ frontend/src/components/forms/LoginForm.jsx        |   189 +
+ frontend/src/components/forms/OTPInput.jsx         |    84 +
+ .../src/components/forms/TwoFactorChallenge.jsx    |   289 +
+ frontend/src/components/ui/CTAButton.jsx           |    70 +
+ frontend/src/components/ui/Toast/StatusBanner.jsx  |    96 +
+ frontend/src/pages/LoginPage.jsx                   |   267 +-
+ frontend/src/pages/SubscriptionsPage.jsx           |   205 +-
+ frontend/src/pages/WelcomePage.jsx                 |    91 +-
+ frontend/src/services/apiClient.js                 |   125 +
+ frontend/src/services/authService.js               |   222 +
+ frontend/styles/components.css                     |   263 +
+ frontend/styles/forms.css                          |   320 +
+ frontend/styles/loginpage.css                      |   241 +
+ frontend/styles/subscriptions.css                  |   288 +
+ frontend/styles/welcome.css                        |   379 +-
+ frontend/vite.config.js                            |     2 +-
+ 35 files changed, 21876 insertions(+), 541 deletions(-)
+```
+
+### Code Changes:
+```diff
+diff --git a/backend/app/auth/jwt.py b/backend/app/auth/jwt.py
+new file mode 100644
+index 0000000..a40716c
+--- /dev/null
++++ b/backend/app/auth/jwt.py
+@@ -0,0 +1,185 @@
++# backend/app/auth/jwt.py
++"""
++JWT Token Management
++Handles creation and validation of access and refresh tokens
++"""
++from datetime import datetime, timedelta
++from typing import Optional, Dict
++from jose import JWTError, jwt
++import logging
++
++from ..config import get_settings
++
++logger = logging.getLogger(__name__)
++settings = get_settings()
++
++# Token configuration
++SECRET_KEY = settings.JWT_SECRET
++ALGORITHM = settings.JWT_ALGORITHM
++ACCESS_TOKEN_EXPIRE_MINUTES = settings.ACCESS_TOKEN_EXPIRE_MINUTES
++REFRESH_TOKEN_EXPIRE_DAYS = settings.REFRESH_TOKEN_EXPIRE_DAYS
++
++
++def create_access_token(data: Dict, expires_delta: Optional[timedelta] = None) -> str:
++    """
++    Create JWT access token
++    
++    Args:
++        data: Payload data (should include 'sub' for user ID)
++        expires_delta: Optional custom expiration time
++        
++    Returns:
++        Encoded JWT token
++    """
++    to_encode = data.copy()
++    
++    if expires_delta:
++        expire = datetime.utcnow() + expires_delta
++    else:
++        expire = datetime.utcnow() + timedelta(minutes=ACCESS_TOKEN_EXPIRE_MINUTES)
++    
++    to_encode.update({
++        "exp": expire,
++        "iat": datetime.utcnow(),
++        "type": "access"
++    })
++    
++    encoded_jwt = jwt.encode(to_encode, SECRET_KEY, algorithm=ALGORITHM)
++    logger.debug(f"Created access token, expires: {expire}")
++    
++    return encoded_jwt
++
++
++def create_refresh_token(data: Dict) -> str:
++    """
++    Create JWT refresh token with longer expiration
++    
++    Args:
++        data: Payload data (should include 'sub' for user ID)
++        
++    Returns:
++        Encoded JWT token
++    """
++    to_encode = data.copy()
++    expire = datetime.utcnow() + timedelta(days=REFRESH_TOKEN_EXPIRE_DAYS)
++    
++    to_encode.update({
++        "exp": expire,
++        "iat": datetime.utcnow(),
++        "type": "refresh"
++    })
++    
++    encoded_jwt = jwt.encode(to_encode, SECRET_KEY, algorithm=ALGORITHM)
++    logger.debug(f"Created refresh token, expires: {expire}")
++    
++    return encoded_jwt
++
++
++def verify_token(token: str, token_type: str = "access") -> Optional[Dict]:
++    """
++    Verify and decode JWT token
++    
++    Args:
++        token: JWT token string
++        token_type: Expected token type ('access' or 'refresh')
++        
++    Returns:
++        Decoded payload or None if invalid
++    """
++    try:
++        payload = jwt.decode(token, SECRET_KEY, algorithms=[ALGORITHM])
++        
++        # Verify token type
++        if payload.get("type") != token_type:
++            logger.warning(f"Invalid token type. Expected: {token_type}, Got: {payload.get('type')}")
++            return None
++        
++        # Check expiration (jwt.decode already checks this, but being explicit)
++        exp = payload.get("exp")
++        if exp and datetime.fromtimestamp(exp) < datetime.utcnow():
++            logger.warning("Token has expired")
++            return None
++        
++        return payload
++        
++    except JWTError as e:
++        logger.warning(f"Token verification failed: {str(e)}")
++        return None
++    except Exception as e:
++        logger.error(f"Unexpected error verifying token: {str(e)}")
++        return None
++
++
++def verify_access_token(token: str) -> Optional[Dict]:
++    """
++    Verify access token specifically
++    
++    Args:
++        token: JWT access token
++        
++    Returns:
++        Decoded payload or None if invalid
++    """
++    return verify_token(token, token_type="access")
++
++
++def verify_refresh_token(token: str) -> Optional[Dict]:
++    """
++    Verify refresh token specifically
++    
++    Args:
++        token: JWT refresh token
++        
++    Returns:
++        Decoded payload or None if invalid
++    """
++    return verify_token(token, token_type="refresh")
++
++
++def decode_token_without_verification(token: str) -> Optional[Dict]:
++    """
++    Decode token without verification (for debugging only)
++    DO NOT use in production authentication flow
++    
++    Args:
++        token: JWT token
++        
++    Returns:
++        Decoded payload
++    """
++    try:
++        payload = jwt.decode(
++            token, 
++            SECRET_KEY, 
++            algorithms=[ALGORITHM],
++            options={"verify_signature": False, "verify_exp": False}
++        )
++        return payload
++    except Exception as e:
++        logger.error(f"Error decoding token: {str(e)}")
++        return None
++
++
++def get_token_expiration(token: str) -> Optional[datetime]:
++    """
++    Get expiration time from token
++    
++    Args:
++        token: JWT token
++        
++    Returns:
++        Expiration datetime or None
++    """
++    try:
++        payload = jwt.decode(
++            token, 
++            SECRET_KEY, 
++            algorithms=[ALGORITHM],
++            options={"verify_exp": False}
++        )
++        exp = payload.get("exp")
++        if exp:
++            return datetime.fromtimestamp(exp)
++        return None
++    except Exception:
++        return None
+\ No newline at end of file
+diff --git a/backend/app/auth/password_utils.py b/backend/app/auth/password_utils.py
+new file mode 100644
+index 0000000..f24d963
+--- /dev/null
++++ b/backend/app/auth/password_utils.py
+@@ -0,0 +1,70 @@
++# backend/app/auth/password_utils.py
++"""
++Password Utilities
++Handles password hashing and verification using bcrypt
++"""
++from passlib.context import CryptContext
++import logging
++
++logger = logging.getLogger(__name__)
++
++# Create password context with bcrypt
++pwd_context = CryptContext(
++    schemes=["bcrypt"],
++    deprecated="auto",
++    bcrypt__rounds=12  # Cost factor of 12 (good balance of security and performance)
++)
++
++
++def hash_password(password: str) -> str:
++    """
++    Hash a password using bcrypt
++    
++    Args:
++        password: Plain text password
++        
++    Returns:
++        Hashed password string
++    """
++    hashed = pwd_context.hash(password)
++    logger.debug("Password hashed successfully")
++    return hashed
++
++
++def verify_password(plain_password: str, hashed_password: str) -> bool:
++    """
++    Verify a password against its hash
++    
++    Args:
++        plain_password: Plain text password from user
++        hashed_password: Stored password hash
++        
++    Returns:
++        True if password matches, False otherwise
++    """
++    try:
++        is_valid = pwd_context.verify(plain_password, hashed_password)
++        
++        if is_valid:
++            logger.debug("Password verification successful")
++        else:
++            logger.debug("Password verification failed")
++            
++        return is_valid
++        
++    except Exception as e:
++        logger.error(f"Password verification error: {str(e)}")
++        return False
++
++
++def get_password_hash(password: str) -> str:
++    """
++    Alias for hash_password (for compatibility)
++    
++    Args:
++        password: Plain text password
++        
++    Returns:
++        Hashed password string
++    """
++    return hash_password(password)
+\ No newline at end of file
+diff --git a/backend/app/config.py b/backend/app/config.py
+index e8a081e..32a68ea 100644
+--- a/backend/app/config.py
++++ b/backend/app/config.py
+@@ -20,7 +20,7 @@ class Settings(BaseSettings):
+     
+     # Database
+     MONGODB_URI: str = "mongodb+srv://python:cwNFqHAjsMx6mCas@cluster0.abl026o.mongodb.net/?retryWrites=true&w=majority&appName=Cluster0"
+-    DATABASE_NAME: str = "warpinsight_a"
++    DATABASE_NAME: str = "warpinsight_ai"
+ 
+     # JWT Authentication
+     JWT_SECRET: str = "f8b7e0c1d2a3b4c5d6e7f8a9b0c1d2e3f4a5b6c7d8e9f0a1"
+diff --git a/backend/app/db/mongo.py b/backend/app/db/mongo.py
+new file mode 100644
+index 0000000..4ec375d
+--- /dev/null
++++ b/backend/app/db/mongo.py
+@@ -0,0 +1,162 @@
++# backend/app/db/mongo.py
++"""
++MongoDB Connection and Database Management
++"""
++from motor.motor_asyncio import AsyncIOMotorClient, AsyncIOMotorDatabase
++from typing import Optional
++import logging
++
++from ..config import get_settings
++
++logger = logging.getLogger(__name__)
++settings = get_settings()
++
++# Global database client
++_client: Optional[AsyncIOMotorClient] = None
++_database: Optional[AsyncIOMotorDatabase] = None
++
++
++async def connect_to_mongo():
++    """
++    Connect to MongoDB
++    Should be called on application startup
++    """
++    global _client, _database
++    
++    try:
++        logger.info(f"Connecting to MongoDB: {settings.MONGODB_URI}")
++        
++        _client = AsyncIOMotorClient(
++            settings.MONGODB_URI,
++            maxPoolSize=50,
++            minPoolSize=10,
++            serverSelectionTimeoutMS=5000
++        )
++        
++        _database = _client[settings.MONGODB_DB_NAME]
++        
++        # Test connection
++        await _client.server_info()
++        
++        logger.info(f"Successfully connected to MongoDB database: {settings.MONGODB_DB_NAME}")
++        
++        # Create indexes
++        await create_indexes()
++        
++    except Exception as e:
++        logger.error(f"Failed to connect to MongoDB: {str(e)}")
++        raise
++
++
++async def close_mongo_connection():
++    """
++    Close MongoDB connection
++    Should be called on application shutdown
++    """
++    global _client
++    
++    if _client:
++        _client.close()
++        logger.info("MongoDB connection closed")
++
++
++def get_database() -> AsyncIOMotorDatabase:
++    """
++    Get database instance
++    
++    Returns:
++        AsyncIOMotorDatabase instance
++        
++    Raises:
++        RuntimeError: If database is not connected
++    """
++    if _database is None:
++        raise RuntimeError("Database is not connected. Call connect_to_mongo() first.")
++    
++    return _database
++
++
++async def create_indexes():
++    """
++    Create database indexes for optimal performance
++    """
++    db = get_database()
++    
++    try:
++        # Users collection indexes
++        await db.users.create_index("email", unique=True)
++        await db.users.create_index("failedLoginAttempts")
++        logger.info("Created indexes on 'users' collection")
++        
++        # OTP codes - TTL index for automatic cleanup
++        await db.otp_codes.create_index(
++            "expiresAt",
++            expireAfterSeconds=0  # Delete when expiresAt is reached
++        )
++        await db.otp_codes.create_index([("userId", 1), ("method", 1)])
++        logger.info("Created indexes on 'otp_codes' collection")
++        
++        # 2FA sessions - TTL index
++        await db.two_factor_sessions.create_index(
++            "expiresAt",
++            expireAfterSeconds=0
++        )
++        await db.two_factor_sessions.create_index("sessionToken", unique=True)
++        logger.info("Created indexes on 'two_factor_sessions' collection")
++        
++        # Password reset tokens - TTL index
++        await db.password_reset_tokens.create_index(
++            "expiresAt",
++            expireAfterSeconds=0
++        )
++        await db.password_reset_tokens.create_index("token", unique=True)
++        await db.password_reset_tokens.create_index("userId")
++        logger.info("Created indexes on 'password_reset_tokens' collection")
++        
++        # Analysis results - user isolation and queries
++        await db.analysis_results.create_index("userId")
++        await db.analysis_results.create_index([("userId", 1), ("timestamp", -1)])
++        await db.analysis_results.create_index("url")
++        await db.analysis_results.create_index("jobId")
++        logger.info("Created indexes on 'analysis_results' collection")
++        
++        # Analysis jobs
++        await db.analysis_jobs.create_index("userId")
++        await db.analysis_jobs.create_index("jobId", unique=True)
++        await db.analysis_jobs.create_index([("userId", 1), ("status", 1)])
++        logger.info("Created indexes on 'analysis_jobs' collection")
++        
++        # Subscriptions
++        await db.subscriptions.create_index("userId", unique=True)
++        await db.subscriptions.create_index("stripeCustomerId")
++        logger.info("Created indexes on 'subscriptions' collection")
++        
++        # Auth events - for security monitoring
++        await db.auth_events.create_index([("userId", 1), ("timestamp", -1)])
++        await db.auth_events.create_index("eventType")
++        logger.info("Created indexes on 'auth_events' collection")
++        
++        logger.info("All database indexes created successfully")
++        
++    except Exception as e:
++        logger.error(f"Error creating indexes: {str(e)}")
++        # Don't raise - indexes are not critical for basic functionality
++
++
++async def check_database_health() -> bool:
++    """
++    Check database connection health
++    
++    Returns:
++        True if database is healthy
++    """
++    try:
++        if _client is None:
++            return False
++        
++        await _client.server_info()
++        return True
++        
++    except Exception as e:
++        logger.error(f"Database health check failed: {str(e)}")
++        return False
+\ No newline at end of file
+diff --git a/backend/app/main.py b/backend/app/main.py
+index 01e111a..d64b709 100644
+--- a/backend/app/main.py
++++ b/backend/app/main.py
+@@ -1,173 +1,96 @@
+-# main.py - WarpInsight FastAPI Application
+-# Path: backend/app/main.py
+-
++# backend/app/main.py
++"""
++WarpInsight API - Main Application
++FastAPI application with authentication, analysis, and subscription management
++"""
+ from fastapi import FastAPI
+ from fastapi.middleware.cors import CORSMiddleware
+ from contextlib import asynccontextmanager
+ import logging
+ 
+-# Import configuration
+-from .config import settings
+-
+-# Import database
+-from .db.mongodb import (
+-    connect_to_mongo,
+-    close_mongo_connection,
+-    create_indexes,
+-    get_database
+-)
+-
+-# Import models for initialization
+-from .models.role import ensure_default_roles
+-
+-# Import routes (uncomment as you create them)
+-# from .api.auth import router as auth_router
+-# from .api.users import router as users_router
++from .config import get_settings
++from .db.mongo import connect_to_mongo, close_mongo_connection
++from .routes import auth
+ 
+ # Configure logging
+ logging.basicConfig(
+-    level=logging.DEBUG if settings.DEBUG else logging.INFO,
++    level=logging.INFO,
+     format='%(asctime)s - %(name)s - %(levelname)s - %(message)s'
+ )
+ logger = logging.getLogger(__name__)
+ 
++settings = get_settings()
++
+ 
+-# Lifespan context manager for startup/shutdown events
+ @asynccontextmanager
+ async def lifespan(app: FastAPI):
+     """
+-    Handle application startup and shutdown.
+-    Replaces Flask's before_first_request and teardown_appcontext.
++    Application lifespan events
++    Handles startup and shutdown
+     """
+-    # ========== STARTUP ==========
+-    logger.info("🚀 Starting WarpInsight API...")
+-    logger.info(f"Environment: {settings.ENVIRONMENT}")
+-    logger.info(f"Debug mode: {settings.DEBUG}")
+-    
+-    # 1. Connect to MongoDB
++    # Startup
++    logger.info("Starting WarpInsight API...")
+     await connect_to_mongo()
+-    
+-    # 2. Create database indexes
+-    await create_indexes()
+-    
+-    # 3. Initialize default roles
+-    db = await get_database()
+-    await ensure_default_roles(db)
+-    
+-    logger.info("✅ Application startup complete")
++    logger.info("WarpInsight API started successfully")
+     
+     yield
+     
+-    # ========== SHUTDOWN ==========
+-    logger.info("🛑 Shutting down WarpInsight API...")
++    # Shutdown
++    logger.info("Shutting down WarpInsight API...")
+     await close_mongo_connection()
+-    logger.info("✅ Application shutdown complete")
++    logger.info("WarpInsight API shut down successfully")
+ 
+ 
+-# Create FastAPI app (replaces Flask's create_app)
++# Create FastAPI application
+ app = FastAPI(
+     title=settings.APP_NAME,
+-    description="PageSpeed Analysis Platform API",
+     version=settings.APP_VERSION,
+-    lifespan=lifespan,
+-    docs_url=f"{settings.API_V1_PREFIX}/docs",
+-    redoc_url=f"{settings.API_V1_PREFIX}/redoc",
+-    openapi_url=f"{settings.API_V1_PREFIX}/openapi.json",
+-    debug=settings.DEBUG
++    description="WarpInsight - Page Analysis and Insights Platform",
++    lifespan=lifespan
+ )
+ 
+-# Configure CORS (replaces Flask-CORS)
++# Configure CORS
+ app.add_middleware(
+     CORSMiddleware,
+-    allow_origins=settings.BACKEND_CORS_ORIGINS,
++    allow_origins=settings.CORS_ORIGINS,
+     allow_credentials=True,
+     allow_methods=["*"],
+     allow_headers=["*"],
+ )
+ 
++# Include routers
++app.include_router(auth.router)
+ 
+-# ========== ROOT ROUTES ==========
+-
++# Root endpoint
+ @app.get("/")
+ async def root():
+-    """Root endpoint"""
++    """Root endpoint - API information"""
+     return {
+-        "message": f"{settings.APP_NAME} API",
++        "name": settings.APP_NAME,
+         "version": settings.APP_VERSION,
+-        "status": "running",
+-        "environment": settings.ENVIRONMENT
++        "status": "operational",
++        "docs": "/docs"
+     }
+ 
+ 
+-@app.get("/ping")
+-async def ping():
+-    """Health check endpoint (Flask equivalent)"""
+-    return {"ok": True}
+-
+-
+-@app.get("/api/health")
++# Health check endpoint
++@app.get("/health")
+ async def health_check():
+-    """Detailed health check"""
++    """Health check endpoint"""
++    from .db.mongo import check_database_health
++    
++    db_healthy = await check_database_health()
++    
+     return {
+-        "status": "healthy",
+-        "service": "warpinsight-api",
+-        "version": settings.APP_VERSION,
+-        "environment": settings.ENVIRONMENT
++        "status": "healthy" if db_healthy else "degraded",
++        "database": "connected" if db_healthy else "disconnected"
+     }
+ 
+ 
+-# ========== REGISTER ROUTERS (equivalent to Flask blueprints) ==========
+-
+-# Uncomment as you create the route files
+-# app.include_router(
+-#     auth_router,
+-#     prefix=f"{settings.API_V1_PREFIX}/auth",
+-#     tags=["Authentication"]
+-# )
+-# 
+-# app.include_router(
+-#     users_router,
+-#     prefix=f"{settings.API_V1_PREFIX}/users",
+-#     tags=["Users"]
+-# )
+-
+-
+-# ========== ERROR HANDLERS ==========
+-
+-from fastapi import Request, status
+-from fastapi.responses import JSONResponse
+-from fastapi.exceptions import RequestValidationError
+-
+-
+-@app.exception_handler(RequestValidationError)
+-async def validation_exception_handler(request: Request, exc: RequestValidationError):
+-    """Handle validation errors"""
+-    return JSONResponse(
+-        status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+-        content={
+-            "detail": exc.errors(),
+-            "message": "Validation error"
+-        }
+-    )
+-
+-
+-@app.exception_handler(Exception)
+-async def general_exception_handler(request: Request, exc: Exception):
+-    """Handle general exceptions"""
+-    logger.error(f"Unhandled exception: {exc}", exc_info=True)
+-    return JSONResponse(
+-        status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+-        content={
+-            "message": "Internal server error",
+-            "detail": str(exc) if settings.DEBUG else "An error occurred"
+-        }
+-    )
+-
+-
+ if __name__ == "__main__":
+     import uvicorn
+     uvicorn.run(
+-        app,
++        "app.main:app",
+         host="0.0.0.0",
+         port=8000,
+         reload=settings.DEBUG
+diff --git a/backend/app/routes/auth.py b/backend/app/routes/auth.py
+new file mode 100644
+index 0000000..76f97ed
+--- /dev/null
++++ b/backend/app/routes/auth.py
+@@ -0,0 +1,500 @@
++# backend/app/routes/auth.py
++"""
++Authentication Routes
++Handles login, 2FA, password reset, and session management
++"""
++from fastapi import APIRouter, HTTPException, Depends, status
++from fastapi.responses import JSONResponse
++from pydantic import BaseModel, EmailStr, Field
++from typing import Optional, List
++from datetime import datetime, timedelta
++import logging
++
++from ..services.auth_service import AuthService
++from ..services.totp_service import TOTPService
++from ..services.otp_service import OTPService
++from ..services.email_service import EmailService
++from ..auth.jwt import create_access_token, create_refresh_token
++from ..auth.password_utils import verify_password
++from ..utils.rate_limiter import rate_limit
++from ..db.mongo import get_database
++
++logger = logging.getLogger(__name__)
++router = APIRouter(prefix="/api/v1/auth", tags=["authentication"])
++
++# Initialize services
++auth_service = AuthService()
++totp_service = TOTPService()
++otp_service = OTPService()
++email_service = EmailService()
++
++
++# ============================================================================
++# REQUEST/RESPONSE MODELS
++# ============================================================================
++
++class LoginRequest(BaseModel):
++    email: EmailStr
++    password: str = Field(..., min_length=8)
++    rememberDevice: bool = False
++
++
++class LoginResponse(BaseModel):
++    requires2FA: bool
++    sessionToken: Optional[str] = None
++    methods: Optional[List[str]] = None
++    contactInfo: Optional[str] = None
++    token: Optional[str] = None
++    refreshToken: Optional[str] = None
++    user: Optional[dict] = None
++
++
++class TwoFactorChallengeRequest(BaseModel):
++    sessionToken: str
++    method: str = Field(..., pattern="^(email|sms|totp)$")
++
++
++class TwoFactorChallengeResponse(BaseModel):
++    success: bool
++    contactInfo: str
++    expiresIn: int  # seconds
++
++
++class TwoFactorVerifyRequest(BaseModel):
++    sessionToken: str
++    code: str = Field(..., min_length=6, max_length=6)
++    method: str
++    rememberDevice: bool = False
++
++
++class TwoFactorVerifyResponse(BaseModel):
++    success: bool
++    token: str
++    refreshToken: str
++    user: dict
++
++
++class ForgotPasswordRequest(BaseModel):
++    email: EmailStr
++
++
++class ResetPasswordRequest(BaseModel):
++    token: str
++    newPassword: str = Field(..., min_length=8)
++
++
++class RefreshTokenRequest(BaseModel):
++    refreshToken: str
++
++
++# ============================================================================
++# ENDPOINTS
++# ============================================================================
++
++@router.post("/login", response_model=LoginResponse)
++@rate_limit(max_attempts=5, window_seconds=900)  # 5 attempts per 15 minutes
++async def login(request: LoginRequest):
++    """
++    Authenticate user with email and password
++    Returns session token if 2FA enabled, or access token if not
++    """
++    try:
++        db = get_database()
++        users_collection = db.users
++        
++        # Find user by email
++        user = await users_collection.find_one({"email": request.email.lower()})
++        
++        if not user:
++            # Generic error to prevent email enumeration
++            logger.warning(f"Login attempt for non-existent email: {request.email}")
++            raise HTTPException(
++                status_code=status.HTTP_401_UNAUTHORIZED,
++                detail="Invalid email or password. Please try again."
++            )
++        
++        # Verify password
++        if not verify_password(request.password, user.get("passwordHash")):
++            logger.warning(f"Failed login attempt for user: {user['_id']}")
++            
++            # Increment failed attempts
++            await auth_service.increment_failed_attempts(user['_id'])
++            
++            raise HTTPException(
++                status_code=status.HTTP_401_UNAUTHORIZED,
++                detail="Invalid email or password. Please try again."
++            )
++        
++        # Check if account is locked
++        if await auth_service.is_account_locked(user['_id']):
++            logger.warning(f"Login attempt on locked account: {user['_id']}")
++            raise HTTPException(
++                status_code=status.HTTP_403_FORBIDDEN,
++                detail="Account locked due to too many failed attempts. Please try again in 15 minutes or reset your password."
++            )
++        
++        # Reset failed attempts on successful password verification
++        await auth_service.reset_failed_attempts(user['_id'])
++        
++        # Check if 2FA is enabled
++        mfa_methods = user.get("mfaMethods", [])
++        
++        if mfa_methods:
++            # 2FA is enabled - create temporary session token
++            session_token = await auth_service.create_2fa_session(
++                user_id=str(user['_id']),
++                remember_device=request.rememberDevice
++            )
++            
++            # Get contact info for default method
++            default_method = mfa_methods[0]
++            contact_info = await auth_service.get_masked_contact_info(user, default_method)
++            
++            # If default method is email/sms, send OTP immediately
++            if default_method in ['email', 'sms']:
++                await auth_service.send_otp_code(user, default_method)
++            
++            logger.info(f"2FA required for user: {user['_id']}, methods: {mfa_methods}")
++            
++            return LoginResponse(
++                requires2FA=True,
++                sessionToken=session_token,
++                methods=mfa_methods,
++                contactInfo=contact_info
++            )
++        else:
++            # No 2FA - issue access token directly
++            access_token = create_access_token(
++                data={"sub": str(user['_id']), "email": user['email']}
++            )
++            refresh_token = create_refresh_token(
++                data={"sub": str(user['_id'])}
++            )
++            
++            # Handle remember device
++            if request.rememberDevice:
++                await auth_service.create_device_token(user['_id'])
++            
++            # Log successful login
++            await auth_service.log_auth_event(
++                user_id=user['_id'],
++                event_type="login_success",
++                method="password"
++            )
++            
++            logger.info(f"Successful login for user: {user['_id']}")
++            
++            return LoginResponse(
++                requires2FA=False,
++                token=access_token,
++                refreshToken=refresh_token,
++                user={
++                    "id": str(user['_id']),
++                    "email": user['email'],
++                    "name": user.get('name', '')
++                }
++            )
++            
++    except HTTPException:
++        raise
++    except Exception as e:
++        logger.error(f"Login error: {str(e)}", exc_info=True)
++        raise HTTPException(
++            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
++            detail="An error occurred during login. Please try again."
++        )
++
++
++@router.post("/2fa/challenge", response_model=TwoFactorChallengeResponse)
++@rate_limit(max_attempts=10, window_seconds=3600)  # 10 attempts per hour
++async def request_2fa_challenge(request: TwoFactorChallengeRequest):
++    """
++    Request a new 2FA challenge (for email/SMS OTP)
++    TOTP doesn't need this endpoint as codes are generated on device
++    """
++    try:
++        # Validate session token
++        session_data = await auth_service.validate_2fa_session(request.sessionToken)
++        
++        if not session_data:
++            raise HTTPException(
++                status_code=status.HTTP_401_UNAUTHORIZED,
++                detail="Invalid or expired session token."
++            )
++        
++        user_id = session_data['user_id']
++        db = get_database()
++        user = await db.users.find_one({"_id": user_id})
++        
++        if not user:
++            raise HTTPException(
++                status_code=status.HTTP_404_NOT_FOUND,
++                detail="User not found."
++            )
++        
++        # Verify method is enabled for user
++        if request.method not in user.get('mfaMethods', []):
++            raise HTTPException(
++                status_code=status.HTTP_400_BAD_REQUEST,
++                detail="This 2FA method is not enabled for your account."
++            )
++        
++        # Send OTP code
++        if request.method in ['email', 'sms']:
++            await auth_service.send_otp_code(user, request.method)
++            contact_info = await auth_service.get_masked_contact_info(user, request.method)
++            
++            logger.info(f"2FA challenge sent to user: {user_id}, method: {request.method}")
++            
++            return TwoFactorChallengeResponse(
++                success=True,
++                contactInfo=contact_info,
++                expiresIn=300  # 5 minutes
++            )
++        else:
++            raise HTTPException(
++                status_code=status.HTTP_400_BAD_REQUEST,
++                detail="Challenge not needed for TOTP method."
++            )
++            
++    except HTTPException:
++        raise
++    except Exception as e:
++        logger.error(f"2FA challenge error: {str(e)}", exc_info=True)
++        raise HTTPException(
++            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
++            detail="An error occurred. Please try again."
++        )
++
++
++@router.post("/2fa/verify", response_model=TwoFactorVerifyResponse)
++@rate_limit(max_attempts=5, window_seconds=900)  # 5 attempts per 15 minutes
++async def verify_2fa(request: TwoFactorVerifyRequest):
++    """
++    Verify 2FA code and issue access token
++    """
++    try:
++        # Validate session token
++        session_data = await auth_service.validate_2fa_session(request.sessionToken)
++        
++        if not session_data:
++            raise HTTPException(
++                status_code=status.HTTP_401_UNAUTHORIZED,
++                detail="Invalid or expired session token."
++            )
++        
++        user_id = session_data['user_id']
++        db = get_database()
++        user = await db.users.find_one({"_id": user_id})
++        
++        if not user:
++            raise HTTPException(
++                status_code=status.HTTP_404_NOT_FOUND,
++                detail="User not found."
++            )
++        
++        # Verify code based on method
++        is_valid = False
++        
++        if request.method == 'totp':
++            is_valid = await totp_service.verify_totp(
++                user.get('totpSecret'),
++                request.code
++            )
++        elif request.method in ['email', 'sms']:
++            is_valid = await otp_service.verify_otp(
++                user_id=user_id,
++                code=request.code,
++                method=request.method
++            )
++        elif request.method == 'backup':
++            is_valid = await auth_service.verify_backup_code(
++                user_id=user_id,
++                code=request.code
++            )
++        else:
++            raise HTTPException(
++                status_code=status.HTTP_400_BAD_REQUEST,
++                detail="Invalid 2FA method."
++            )
++        
++        if not is_valid:
++            logger.warning(f"Failed 2FA verification for user: {user_id}")
++            raise HTTPException(
++                status_code=status.HTTP_401_UNAUTHORIZED,
++                detail="Verification code incorrect. Please try again."
++            )
++        
++        # Code is valid - issue tokens
++        access_token = create_access_token(
++            data={"sub": str(user['_id']), "email": user['email']}
++        )
++        refresh_token = create_refresh_token(
++            data={"sub": str(user['_id'])}
++        )
++        
++        # Handle remember device
++        if request.rememberDevice:
++            await auth_service.create_device_token(user['_id'])
++        
++        # Invalidate 2FA session
++        await auth_service.invalidate_2fa_session(request.sessionToken)
++        
++        # Log successful 2FA
++        await auth_service.log_auth_event(
++            user_id=user['_id'],
++            event_type="2fa_success",
++            method=request.method
++        )
++        
++        logger.info(f"Successful 2FA verification for user: {user_id}")
++        
++        return TwoFactorVerifyResponse(
++            success=True,
++            token=access_token,
++            refreshToken=refresh_token,
++            user={
++                "id": str(user['_id']),
++                "email": user['email'],
++                "name": user.get('name', '')
++            }
++        )
++        
++    except HTTPException:
++        raise
++    except Exception as e:
++        logger.error(f"2FA verification error: {str(e)}", exc_info=True)
++        raise HTTPException(
++            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
++            detail="An error occurred. Please try again."
++        )
++
++
++@router.post("/forgot-password")
++@rate_limit(max_attempts=3, window_seconds=3600)  # 3 attempts per hour
++async def forgot_password(request: ForgotPasswordRequest):
++    """
++    Request password reset link
++    """
++    try:
++        db = get_database()
++        user = await db.users.find_one({"email": request.email.lower()})
++        
++        # Always return success to prevent email enumeration
++        if user:
++            # Generate reset token
++            reset_token = await auth_service.create_password_reset_token(user['_id'])
++            
++            # Send reset email
++            await email_service.send_password_reset_email(
++                email=user['email'],
++                name=user.get('name', ''),
++                reset_token=reset_token
++            )
++            
++            logger.info(f"Password reset requested for user: {user['_id']}")
++        else:
++            logger.info(f"Password reset requested for non-existent email: {request.email}")
++        
++        return {
++            "success": True,
++            "message": "If an account exists with this email, you will receive password reset instructions."
++        }
++        
++    except Exception as e:
++        logger.error(f"Forgot password error: {str(e)}", exc_info=True)
++        # Still return success to prevent enumeration
++        return {
++            "success": True,
++            "message": "If an account exists with this email, you will receive password reset instructions."
++        }
++
++
++@router.post("/reset-password")
++async def reset_password(request: ResetPasswordRequest):
++    """
++    Reset password with token
++    """
++    try:
++        # Validate reset token
++        user_id = await auth_service.validate_password_reset_token(request.token)
++        
++        if not user_id:
++            raise HTTPException(
++                status_code=status.HTTP_400_BAD_REQUEST,
++                detail="Invalid or expired reset token."
++            )
++        
++        # Update password
++        await auth_service.update_password(user_id, request.newPassword)
++        
++        # Invalidate reset token
++        await auth_service.invalidate_password_reset_token(request.token)
++        
++        # Log password change
++        await auth_service.log_auth_event(
++            user_id=user_id,
++            event_type="password_reset",
++            method="reset_link"
++        )
++        
++        logger.info(f"Password reset completed for user: {user_id}")
++        
++        return {
++            "success": True,
++            "message": "Password successfully reset. You can now log in with your new password."
++        }
++        
++    except HTTPException:
++        raise
++    except Exception as e:
++        logger.error(f"Reset password error: {str(e)}", exc_info=True)
++        raise HTTPException(
++            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
++            detail="An error occurred. Please try again."
++        )
++
++
++@router.post("/refresh")
++async def refresh_token(request: RefreshTokenRequest):
++    """
++    Refresh access token using refresh token
++    """
++    try:
++        # Validate and decode refresh token
++        new_tokens = await auth_service.refresh_access_token(request.refreshToken)
++        
++        if not new_tokens:
++            raise HTTPException(
++                status_code=status.HTTP_401_UNAUTHORIZED,
++                detail="Invalid or expired refresh token."
++            )
++        
++        return {
++            "success": True,
++            "token": new_tokens['access_token'],
++            "refreshToken": new_tokens['refresh_token']
++        }
++        
++    except HTTPException:
++        raise
++    except Exception as e:
++        logger.error(f"Token refresh error: {str(e)}", exc_info=True)
++        raise HTTPException(
++            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
++            detail="An error occurred. Please try again."
++        )
++
++
++@router.post("/logout")
++async def logout():
++    """
++    Logout user (client should clear tokens)
++    """
++    # In a stateless JWT setup, logout is primarily client-side
++    # But we can invalidate refresh tokens if stored server-side
++    
++    return {
++        "success": True,
++        "message": "Logged out successfully."
++    }
+\ No newline at end of file
+diff --git a/backend/app/services/auth_service.py b/backend/app/services/auth_service.py
+new file mode 100644
+index 0000000..f3e791a
+--- /dev/null
++++ b/backend/app/services/auth_service.py
+@@ -0,0 +1,334 @@
++# backend/app/services/auth_service.py
++"""
++Authentication Service
++Handles user authentication, 2FA sessions, device tokens, and security events
++"""
++from datetime import datetime, timedelta
++from typing import Optional, Dict, List
++import secrets
++import hashlib
++from bson import ObjectId
++
++from ..db.mongo import get_database
++from ..auth.password_utils import hash_password
++from .email_service import EmailService
++from .otp_service import OTPService
++import logging
++
++logger = logging.getLogger(__name__)
++
++
++class AuthService:
++    def __init__(self):
++        self.email_service = EmailService()
++        self.otp_service = OTPService()
++        self.db = get_database()
++
++    # ========================================================================
++    # Failed Login Attempts & Account Lockout
++    # ========================================================================
++
++    async def increment_failed_attempts(self, user_id: ObjectId) -> None:
++        """Increment failed login attempts counter"""
++        await self.db.users.update_one(
++            {"_id": user_id},
++            {
++                "$inc": {"failedLoginAttempts": 1},
++                "$set": {"lastFailedLogin": datetime.utcnow()}
++            }
++        )
++
++    async def reset_failed_attempts(self, user_id: ObjectId) -> None:
++        """Reset failed login attempts counter"""
++        await self.db.users.update_one(
++            {"_id": user_id},
++            {
++                "$set": {
++                    "failedLoginAttempts": 0,
++                    "lastFailedLogin": None
++                }
++            }
++        )
++
++    async def is_account_locked(self, user_id: ObjectId) -> bool:
++        """Check if account is locked due to failed attempts"""
++        user = await self.db.users.find_one({"_id": user_id})
++        
++        if not user:
++            return False
++
++        failed_attempts = user.get("failedLoginAttempts", 0)
++        last_failed = user.get("lastFailedLogin")
++
++        # Lock after 5 failed attempts
++        if failed_attempts >= 5:
++            if last_failed:
++                # Unlock after 15 minutes
++                lockout_time = timedelta(minutes=15)
++                if datetime.utcnow() - last_failed < lockout_time:
++                    return True
++                else:
++                    # Lockout period expired, reset counter
++                    await self.reset_failed_attempts(user_id)
++                    return False
++            return True
++
++        return False
++
++    # ========================================================================
++    # 2FA Session Management
++    # ========================================================================
++
++    async def create_2fa_session(
++        self, 
++        user_id: str, 
++        remember_device: bool = False
++    ) -> str:
++        """
++        Create temporary session token for 2FA flow
++        Returns session token that's valid for 10 minutes
++        """
++        session_token = secrets.token_urlsafe(32)
++        session_data = {
++            "sessionToken": session_token,
++            "userId": ObjectId(user_id),
++            "rememberDevice": remember_device,
++            "createdAt": datetime.utcnow(),
++            "expiresAt": datetime.utcnow() + timedelta(minutes=10)
++        }
++
++        await self.db.two_factor_sessions.insert_one(session_data)
++        logger.info(f"Created 2FA session for user: {user_id}")
++
++        return session_token
++
++    async def validate_2fa_session(self, session_token: str) -> Optional[Dict]:
++        """Validate 2FA session token"""
++        session = await self.db.two_factor_sessions.find_one({
++            "sessionToken": session_token,
++            "expiresAt": {"$gt": datetime.utcnow()}
++        })
++
++        if session:
++            return {
++                "user_id": session["userId"],
++                "remember_device": session.get("rememberDevice", False)
++            }
++
++        return None
++
++    async def invalidate_2fa_session(self, session_token: str) -> None:
++        """Invalidate 2FA session after successful verification"""
++        await self.db.two_factor_sessions.delete_one({
++            "sessionToken": session_token
++        })
++
++    # ========================================================================
++    # Contact Info Masking
++    # ========================================================================
++
++    async def get_masked_contact_info(self, user: Dict, method: str) -> str:
++        """Get masked contact information for display"""
++        if method == 'email':
++            email = user.get('email', '')
++            if '@' in email:
++                local, domain = email.split('@', 1)
++                if len(local) > 2:
++                    masked_local = local[0] + '•' * (len(local) - 2) + local[-1]
++                else:
++                    masked_local = '•' * len(local)
++                return f"{masked_local}@{domain}"
++            return email
++
++        elif method == 'sms':
++            phone = user.get('phone', '')
++            if len(phone) > 4:
++                # Format: +1 (•••) 555-1234
++                return f"+1 (•••) {phone[-7:-4]}-{phone[-4:]}"
++            return phone
++
++        return ''
++
++    # ========================================================================
++    # OTP Code Sending
++    # ========================================================================
++
++    async def send_otp_code(self, user: Dict, method: str) -> None:
++        """Send OTP code via email or SMS"""
++        user_id = str(user['_id'])
++
++        if method == 'email':
++            code = await self.otp_service.generate_otp(user_id, method)
++            await self.email_service.send_2fa_code_email(
++                email=user['email'],
++                name=user.get('name', ''),
++                code=code
++            )
++            logger.info(f"Sent email OTP to user: {user_id}")
++
++        elif method == 'sms':
++            code = await self.otp_service.generate_otp(user_id, method)
++            # SMS sending would be implemented here
++            # await self.sms_service.send_2fa_code(user['phone'], code)
++            logger.info(f"Sent SMS OTP to user: {user_id}")
++
++    # ========================================================================
++    # Backup Codes
++    # ========================================================================
++
++    async def verify_backup_code(self, user_id: ObjectId, code: str) -> bool:
++        """Verify and consume backup code"""
++        user = await self.db.users.find_one({"_id": user_id})
++        
++        if not user:
++            return False
++
++        backup_codes = user.get('backupCodes', [])
++        code_hash = hashlib.sha256(code.encode()).hexdigest()
++
++        if code_hash in backup_codes:
++            # Remove used backup code
++            await self.db.users.update_one(
++                {"_id": user_id},
++                {"$pull": {"backupCodes": code_hash}}
++            )
++            logger.info(f"Backup code used for user: {user_id}")
++            return True
++
++        return False
++
++    # ========================================================================
++    # Device Token Management (Remember Me)
++    # ========================================================================
++
++    async def create_device_token(self, user_id: ObjectId) -> str:
++        """Create a remember-device token"""
++        device_token = secrets.token_urlsafe(32)
++        device_data = {
++            "deviceId": secrets.token_urlsafe(16),
++            "deviceName": "Web Browser",  # Could be enhanced with user-agent parsing
++            "token": hashlib.sha256(device_token.encode()).hexdigest(),
++            "createdAt": datetime.utcnow(),
++            "lastUsed": datetime.utcnow()
++        }
++
++        await self.db.users.update_one(
++            {"_id": user_id},
++            {"$push": {"rememberDevices": device_data}}
++        )
++
++        logger.info(f"Created device token for user: {user_id}")
++        return device_token
++
++    # ========================================================================
++    # Password Reset
++    # ========================================================================
++
++    async def create_password_reset_token(self, user_id: ObjectId) -> str:
++        """Create password reset token"""
++        reset_token = secrets.token_urlsafe(32)
++        reset_data = {
++            "token": reset_token,
++            "userId": user_id,
++            "createdAt": datetime.utcnow(),
++            "expiresAt": datetime.utcnow() + timedelta(hours=1)
++        }
++
++        await self.db.password_reset_tokens.insert_one(reset_data)
++        logger.info(f"Created password reset token for user: {user_id}")
++
++        return reset_token
++
++    async def validate_password_reset_token(self, token: str) -> Optional[ObjectId]:
++        """Validate password reset token"""
++        reset_doc = await self.db.password_reset_tokens.find_one({
++            "token": token,
++            "expiresAt": {"$gt": datetime.utcnow()}
++        })
++
++        if reset_doc:
++            return reset_doc["userId"]
++
++        return None
++
++    async def invalidate_password_reset_token(self, token: str) -> None:
++        """Invalidate password reset token after use"""
++        await self.db.password_reset_tokens.delete_one({"token": token})
++
++    async def update_password(self, user_id: ObjectId, new_password: str) -> None:
++        """Update user password"""
++        password_hash = hash_password(new_password)
++        
++        await self.db.users.update_one(
++            {"_id": user_id},
++            {
++                "$set": {
++                    "passwordHash": password_hash,
++                    "passwordUpdatedAt": datetime.utcnow()
++                }
++            }
++        )
++
++        logger.info(f"Password updated for user: {user_id}")
++
++    # ========================================================================
++    # Token Refresh
++    # ========================================================================
++
++    async def refresh_access_token(self, refresh_token: str) -> Optional[Dict[str, str]]:
++        """
++        Refresh access token using refresh token
++        This is a placeholder - actual implementation would verify JWT
++        """
++        from ..auth.jwt import (
++            verify_refresh_token, 
++            create_access_token, 
++            create_refresh_token
++        )
++
++        try:
++            payload = verify_refresh_token(refresh_token)
++            user_id = payload.get('sub')
++
++            if not user_id:
++                return None
++
++            # Create new tokens
++            new_access_token = create_access_token(
++                data={"sub": user_id}
++            )
++            new_refresh_token = create_refresh_token(
++                data={"sub": user_id}
++            )
++
++            return {
++                "access_token": new_access_token,
++                "refresh_token": new_refresh_token
++            }
++
++        except Exception as e:
++            logger.error(f"Token refresh error: {str(e)}")
++            return None
++
++    # ========================================================================
++    # Audit Logging
++    # ========================================================================
++
++    async def log_auth_event(
++        self, 
++        user_id: ObjectId, 
++        event_type: str, 
++        method: str,
++        metadata: Dict = None
++    ) -> None:
++        """Log authentication events for security monitoring"""
++        event = {
++            "userId": user_id,
++            "eventType": event_type,
++            "method": method,
++            "timestamp": datetime.utcnow(),
++            "metadata": metadata or {}
++        }
++
++        await self.db.auth_events.insert_one(event)
++        logger.info(f"Auth event logged: {event_type} for user: {user_id}")
+\ No newline at end of file
+diff --git a/backend/app/services/email_service.py b/backend/app/services/email_service.py
+new file mode 100644
+index 0000000..a2d362c
+--- /dev/null
++++ b/backend/app/services/email_service.py
+@@ -0,0 +1,344 @@
++# backend/app/services/email_service.py
++"""
++Email Service
++Handles sending emails via SMTP
++"""
++import smtplib
++from email.mime.text import MIMEText
++from email.mime.multipart import MIMEMultipart
++from typing import Optional
++import logging
++
++from ..config import get_settings
++
++logger = logging.getLogger(__name__)
++settings = get_settings()
++
++
++class EmailService:
++    def __init__(self):
++        self.smtp_host = settings.SMTP_HOST
++        self.smtp_port = settings.SMTP_PORT
++        self.smtp_user = settings.SMTP_USER
++        self.smtp_password = settings.SMTP_PASSWORD
++        self.from_email = settings.SMTP_FROM_EMAIL or settings.SMTP_USER
++        self.from_name = settings.SMTP_FROM_NAME
++
++    async def send_email(
++        self,
++        to_email: str,
++        subject: str,
++        html_content: str,
++        text_content: Optional[str] = None
++    ) -> bool:
++        """
++        Send email via SMTP
++        
++        Args:
++            to_email: Recipient email address
++            subject: Email subject
++            html_content: HTML email body
++            text_content: Plain text email body (optional)
++            
++        Returns:
++            True if email sent successfully
++        """
++        try:
++            # Create message
++            message = MIMEMultipart('alternative')
++            message['Subject'] = subject
++            message['From'] = f"{self.from_name} <{self.from_email}>"
++            message['To'] = to_email
++
++            # Add plain text version if provided
++            if text_content:
++                part1 = MIMEText(text_content, 'plain')
++                message.attach(part1)
++
++            # Add HTML version
++            part2 = MIMEText(html_content, 'html')
++            message.attach(part2)
++
++            # Send email
++            with smtplib.SMTP(self.smtp_host, self.smtp_port) as server:
++                server.starttls()
++                
++                if self.smtp_user and self.smtp_password:
++                    server.login(self.smtp_user, self.smtp_password)
++                
++                server.send_message(message)
++
++            logger.info(f"Email sent successfully to {to_email}")
++            return True
++
++        except Exception as e:
++            logger.error(f"Failed to send email to {to_email}: {str(e)}")
++            return False
++
++    async def send_2fa_code_email(
++        self,
++        email: str,
++        name: str,
++        code: str
++    ) -> bool:
++        """
++        Send 2FA verification code email
++        
++        Args:
++            email: User email
++            name: User name
++            code: 6-digit verification code
++            
++        Returns:
++            True if sent successfully
++        """
++        subject = "Your WarpInsight Verification Code"
++        
++        html_content = f"""
++        <!DOCTYPE html>
++        <html>
++        <head>
++            <meta charset="UTF-8">
++            <meta name="viewport" content="width=device-width, initial-scale=1.0">
++        </head>
++        <body style="font-family: Arial, sans-serif; line-height: 1.6; color: #333; max-width: 600px; margin: 0 auto; padding: 20px;">
++            <div style="background: linear-gradient(135deg, #00E5FF 0%, #00B4D8 100%); padding: 30px; text-align: center; border-radius: 8px 8px 0 0;">
++                <h1 style="color: #071122; margin: 0; font-size: 28px;">WarpInsight</h1>
++            </div>
++            
++            <div style="background: #f9f9f9; padding: 30px; border-radius: 0 0 8px 8px;">
++                <p style="font-size: 16px;">Hello {name},</p>
++                
++                <p style="font-size: 16px;">Your verification code is:</p>
++                
++                <div style="background: white; border: 2px solid #00E5FF; border-radius: 8px; padding: 20px; text-align: center; margin: 20px 0;">
++                    <p style="font-size: 32px; font-weight: bold; letter-spacing: 8px; margin: 0; color: #071122;">{code}</p>
++                </div>
++                
++                <p style="font-size: 14px; color: #666;">This code will expire in 5 minutes.</p>
++                
++                <p style="font-size: 14px; color: #666;">
++                    If you didn't request this code, please ignore this email or contact our support team.
++                </p>
++                
++                <hr style="border: none; border-top: 1px solid #ddd; margin: 30px 0;">
++                
++                <p style="font-size: 12px; color: #999; text-align: center;">
++                    This is an automated message from WarpInsight. Please do not reply to this email.
++                </p>
++            </div>
++        </body>
++        </html>
++        """
++        
++        text_content = f"""
++        Hello {name},
++
++        Your WarpInsight verification code is: {code}
++
++        This code will expire in 5 minutes.
++
++        If you didn't request this code, please ignore this email or contact our support team.
++
++        ---
++        This is an automated message from WarpInsight. Please do not reply to this email.
++        """
++        
++        return await self.send_email(email, subject, html_content, text_content)
++
++    async def send_password_reset_email(
++        self,
++        email: str,
++        name: str,
++        reset_token: str
++    ) -> bool:
++        """
++        Send password reset email
++        
++        Args:
++            email: User email
++            name: User name
++            reset_token: Password reset token
++            
++        Returns:
++            True if sent successfully
++        """
++        # In production, this should be your actual frontend URL
++        reset_url = f"http://localhost:3000/reset-password?token={reset_token}"
++        
++        subject = "Reset Your WarpInsight Password"
++        
++        html_content = f"""
++        <!DOCTYPE html>
++        <html>
++        <head>
++            <meta charset="UTF-8">
++            <meta name="viewport" content="width=device-width, initial-scale=1.0">
++        </head>
++        <body style="font-family: Arial, sans-serif; line-height: 1.6; color: #333; max-width: 600px; margin: 0 auto; padding: 20px;">
++            <div style="background: linear-gradient(135deg, #00E5FF 0%, #00B4D8 100%); padding: 30px; text-align: center; border-radius: 8px 8px 0 0;">
++                <h1 style="color: #071122; margin: 0; font-size: 28px;">WarpInsight</h1>
++            </div>
++            
++            <div style="background: #f9f9f9; padding: 30px; border-radius: 0 0 8px 8px;">
++                <p style="font-size: 16px;">Hello {name},</p>
++                
++                <p style="font-size: 16px;">
++                    We received a request to reset your password. Click the button below to choose a new password:
++                </p>
++                
++                <div style="text-align: center; margin: 30px 0;">
++                    <a href="{reset_url}" 
++                       style="background: linear-gradient(135deg, #00E5FF 0%, #00B4D8 100%); 
++                              color: #071122; 
++                              padding: 15px 40px; 
++                              text-decoration: none; 
++                              border-radius: 8px; 
++                              font-weight: bold; 
++                              display: inline-block;">
++                        Reset Password
++                    </a>
++                </div>
++                
++                <p style="font-size: 14px; color: #666;">
++                    Or copy and paste this link into your browser:
++                </p>
++                <p style="font-size: 12px; color: #00B4D8; word-break: break-all;">
++                    {reset_url}
++                </p>
++                
++                <p style="font-size: 14px; color: #666;">
++                    This link will expire in 1 hour.
++                </p>
++                
++                <p style="font-size: 14px; color: #666;">
++                    If you didn't request a password reset, please ignore this email or contact our support team if you have concerns.
++                </p>
++                
++                <hr style="border: none; border-top: 1px solid #ddd; margin: 30px 0;">
++                
++                <p style="font-size: 12px; color: #999; text-align: center;">
++                    This is an automated message from WarpInsight. Please do not reply to this email.
++                </p>
++            </div>
++        </body>
++        </html>
++        """
++        
++        text_content = f"""
++        Hello {name},
++
++        We received a request to reset your password. Click the link below to choose a new password:
++
++        {reset_url}
++
++        This link will expire in 1 hour.
++
++        If you didn't request a password reset, please ignore this email or contact our support team if you have concerns.
++
++        ---
++        This is an automated message from WarpInsight. Please do not reply to this email.
++        """
++        
++        return await self.send_email(email, subject, html_content, text_content)
++
++    async def send_welcome_email(
++        self,
++        email: str,
++        name: str
++    ) -> bool:
++        """
++        Send welcome email to new users
++        
++        Args:
++            email: User email
++            name: User name
++            
++        Returns:
++            True if sent successfully
++        """
++        subject = "Welcome to WarpInsight!"
++        
++        html_content = f"""
++        <!DOCTYPE html>
++        <html>
++        <head>
++            <meta charset="UTF-8">
++            <meta name="viewport" content="width=device-width, initial-scale=1.0">
++        </head>
++        <body style="font-family: Arial, sans-serif; line-height: 1.6; color: #333; max-width: 600px; margin: 0 auto; padding: 20px;">
++            <div style="background: linear-gradient(135deg, #00E5FF 0%, #00B4D8 100%); padding: 30px; text-align: center; border-radius: 8px 8px 0 0;">
++                <h1 style="color: #071122; margin: 0; font-size: 28px;">WarpInsight</h1>
++                <p style="color: #071122; margin: 10px 0 0 0;">Your data: the final frontier</p>
++            </div>
++            
++            <div style="background: #f9f9f9; padding: 30px; border-radius: 0 0 8px 8px;">
++                <p style="font-size: 16px;">Hello {name},</p>
++                
++                <p style="font-size: 16px;">
++                    Welcome aboard! We're excited to have you join WarpInsight.
++                </p>
++                
++                <p style="font-size: 16px;">
++                    You're now ready to embark on a mission to discover, understand, and optimize your site content.
++                </p>
++                
++                <div style="background: white; border-left: 4px solid #00E5FF; padding: 20px; margin: 20px 0;">
++                    <h3 style="margin-top: 0; color: #071122;">Getting Started</h3>
++                    <ul style="padding-left: 20px;">
++                        <li>Analyze your first page</li>
++                        <li>Upload a CSV of URLs</li>
++                        <li>Chat with your data using AI</li>
++                        <li>Set up two-factor authentication</li>
++                    </ul>
++                </div>
++                
++                <div style="text-align: center; margin: 30px 0;">
++                    <a href="http://localhost:3000/dashboard" 
++                       style="background: linear-gradient(135deg, #00E5FF 0%, #00B4D8 100%); 
++                              color: #071122; 
++                              padding: 15px 40px; 
++                              text-decoration: none; 
++                              border-radius: 8px; 
++                              font-weight: bold; 
++                              display: inline-block;">
++                        Go to Dashboard
++                    </a>
++                </div>
++                
++                <p style="font-size: 14px; color: #666;">
++                    If you have any questions, feel free to reach out to our support team.
++                </p>
++                
++                <hr style="border: none; border-top: 1px solid #ddd; margin: 30px 0;">
++                
++                <p style="font-size: 12px; color: #999; text-align: center;">
++                    This is an automated message from WarpInsight. Please do not reply to this email.
++                </p>
++            </div>
++        </body>
++        </html>
++        """
++        
++        text_content = f"""
++        Hello {name},
++
++        Welcome to WarpInsight! We're excited to have you join us.
++
++        You're now ready to embark on a mission to discover, understand, and optimize your site content.
++
++        Getting Started:
++        - Analyze your first page
++        - Upload a CSV of URLs
++        - Chat with your data using AI
++        - Set up two-factor authentication
++
++        Visit your dashboard: http://localhost:3000/dashboard
++
++        If you have any questions, feel free to reach out to our support team.
++
++        ---
++        This is an automated message from WarpInsight. Please do not reply to this email.
++        """
++        
++        return await self.send_email(email, subject, html_content, text_content)
+\ No newline at end of file
+diff --git a/backend/app/services/otp_service.py b/backend/app/services/otp_service.py
+new file mode 100644
+index 0000000..9cfa2c7
+--- /dev/null
++++ b/backend/app/services/otp_service.py
+@@ -0,0 +1,140 @@
++# backend/app/services/otp_service.py
++"""
++OTP Service
++Handles Email and SMS One-Time Password generation and verification
++"""
++import secrets
++import hashlib
++from datetime import datetime, timedelta
++from typing import Optional
++from bson import ObjectId
++import logging
++
++from ..db.mongo import get_database
++
++logger = logging.getLogger(__name__)
++
++
++class OTPService:
++    def __init__(self):
++        self.db = get_database()
++        self.code_length = 6
++        self.expiry_minutes = 5
++        self.max_attempts = 5
++
++    def _generate_numeric_code(self) -> str:
++        """Generate a random 6-digit numeric code"""
++        return ''.join([str(secrets.randbelow(10)) for _ in range(self.code_length)])
++
++    def _hash_code(self, code: str) -> str:
++        """Hash OTP code for secure storage"""
++        return hashlib.sha256(code.encode()).hexdigest()
++
++    async def generate_otp(
++        self, 
++        user_id: str, 
++        method: str  # 'email' or 'sms'
++    ) -> str:
++        """
++        Generate and store OTP code
++        
++        Args:
++            user_id: User ID
++            method: Delivery method ('email' or 'sms')
++            
++        Returns:
++            Plain text OTP code (to be sent to user)
++        """
++        code = self._generate_numeric_code()
++        code_hash = self._hash_code(code)
++
++        otp_data = {
++            "userId": ObjectId(user_id),
++            "codeHash": code_hash,
++            "method": method,
++            "attempts": 0,
++            "createdAt": datetime.utcnow(),
++            "expiresAt": datetime.utcnow() + timedelta(minutes=self.expiry_minutes)
++        }
++
++        # Invalidate any existing OTP codes for this user and method
++        await self.db.otp_codes.delete_many({
++            "userId": ObjectId(user_id),
++            "method": method
++        })
++
++        # Store new OTP
++        await self.db.otp_codes.insert_one(otp_data)
++        
++        logger.info(f"Generated OTP for user: {user_id}, method: {method}")
++        
++        return code
++
++    async def verify_otp(
++        self, 
++        user_id: ObjectId, 
++        code: str, 
++        method: str
++    ) -> bool:
++        """
++        Verify OTP code
++        
++        Args:
++            user_id: User ID
++            code: OTP code from user
++            method: Delivery method
++            
++        Returns:
++            True if code is valid
++        """
++        code_hash = self._hash_code(code)
++
++        # Find OTP record
++        otp_doc = await self.db.otp_codes.find_one({
++            "userId": user_id,
++            "method": method,
++            "expiresAt": {"$gt": datetime.utcnow()}
++        })
++
++        if not otp_doc:
++            logger.warning(f"No valid OTP found for user: {user_id}")
++            return False
++
++        # Check attempt limit
++        if otp_doc['attempts'] >= self.max_attempts:
++            logger.warning(f"OTP max attempts exceeded for user: {user_id}")
++            await self.db.otp_codes.delete_one({"_id": otp_doc['_id']})
++            return False
++
++        # Increment attempts
++        await self.db.otp_codes.update_one(
++            {"_id": otp_doc['_id']},
++            {"$inc": {"attempts": 1}}
++        )
++
++        # Verify code
++        if otp_doc['codeHash'] == code_hash:
++            # Code is valid - delete it (one-time use)
++            await self.db.otp_codes.delete_one({"_id": otp_doc['_id']})
++            logger.info(f"OTP verified successfully for user: {user_id}")
++            return True
++        else:
++            logger.warning(f"Invalid OTP attempt for user: {user_id}")
++            return False
++
++    async def cleanup_expired_codes(self) -> int:
++        """
++        Clean up expired OTP codes (should be run periodically)
++        
++        Returns:
++            Number of codes deleted
++        """
++        result = await self.db.otp_codes.delete_many({
++            "expiresAt": {"$lt": datetime.utcnow()}
++        })
++        
++        deleted_count = result.deleted_count
++        if deleted_count > 0:
++            logger.info(f"Cleaned up {deleted_count} expired OTP codes")
++            
++        return deleted_count
+\ No newline at end of file
+diff --git a/backend/app/services/totp_service.py b/backend/app/services/totp_service.py
+new file mode 100644
+index 0000000..bff555c
+--- /dev/null
++++ b/backend/app/services/totp_service.py
+@@ -0,0 +1,125 @@
++# backend/app/services/totp_service.py
++"""
++TOTP Service
++Handles Time-based One-Time Password (Authenticator app) functionality
++"""
++import pyotp
++import qrcode
++import io
++import base64
++from typing import Tuple
++import logging
++
++logger = logging.getLogger(__name__)
++
++
++class TOTPService:
++    def __init__(self):
++        self.issuer_name = "WarpInsight"
++
++    def generate_totp_secret(self) -> str:
++        """
++        Generate a new TOTP secret for user enrollment
++        Returns base32-encoded secret
++        """
++        secret = pyotp.random_base32()
++        logger.info("Generated new TOTP secret")
++        return secret
++
++    def get_provisioning_uri(self, secret: str, email: str) -> str:
++        """
++        Get provisioning URI for QR code generation
++        
++        Args:
++            secret: TOTP secret
++            email: User email for labeling
++            
++        Returns:
++            otpauth:// URI string
++        """
++        totp = pyotp.TOTP(secret)
++        uri = totp.provisioning_uri(
++            name=email,
++            issuer_name=self.issuer_name
++        )
++        return uri
++
++    def generate_qr_code(self, secret: str, email: str) -> str:
++        """
++        Generate QR code image as base64 string
++        
++        Args:
++            secret: TOTP secret
++            email: User email
++            
++        Returns:
++            Base64-encoded PNG image
++        """
++        uri = self.get_provisioning_uri(secret, email)
++        
++        # Generate QR code
++        qr = qrcode.QRCode(
++            version=1,
++            error_correction=qrcode.constants.ERROR_CORRECT_L,
++            box_size=10,
++            border=4,
++        )
++        qr.add_data(uri)
++        qr.make(fit=True)
++        
++        # Create image
++        img = qr.make_image(fill_color="black", back_color="white")
++        
++        # Convert to base64
++        buffer = io.BytesIO()
++        img.save(buffer, format='PNG')
++        img_str = base64.b64encode(buffer.getvalue()).decode()
++        
++        return f"data:image/png;base64,{img_str}"
++
++    async def verify_totp(
++        self, 
++        secret: str, 
++        code: str,
++        window: int = 1
++    ) -> bool:
++        """
++        Verify TOTP code
++        
++        Args:
++            secret: Encrypted TOTP secret (needs decryption first)
++            code: 6-digit code from user
++            window: Time window for verification (default 1 = ±30 seconds)
++            
++        Returns:
++            True if code is valid
++        """
++        if not secret or not code:
++            return False
++
++        try:
++            # In production, decrypt the secret first
++            # For now, assuming secret is already decrypted
++            totp = pyotp.TOTP(secret)
++            
++            # Verify with time window (allows for slight time drift)
++            is_valid = totp.verify(code, valid_window=window)
++            
++            if is_valid:
++                logger.info("TOTP verification successful")
++            else:
++                logger.warning("TOTP verification failed")
++                
++            return is_valid
++            
++        except Exception as e:
++            logger.error(f"TOTP verification error: {str(e)}")
++            return False
++
++    def get_current_code(self, secret: str) -> str:
++        """
++        Get current TOTP code (for testing purposes only)
++        Should NOT be used in production
++        """
++        totp = pyotp.TOTP(secret)
++        return totp.now()
+\ No newline at end of file
+diff --git a/backend/app/utils/rate_limiter.py b/backend/app/utils/rate_limiter.py
+new file mode 100644
+index 0000000..cf494d2
+--- /dev/null
++++ b/backend/app/utils/rate_limiter.py
+@@ -0,0 +1,171 @@
++# backend/app/utils/rate_limiter.py
++"""
++Rate Limiter
++Implements rate limiting for API endpoints to prevent abuse
++"""
++from functools import wraps
++from typing import Callable
++from datetime import datetime, timedelta
++from collections import defaultdict
++from fastapi import HTTPException, Request, status
++import logging
++
++logger = logging.getLogger(__name__)
++
++# In-memory storage for rate limiting (use Redis in production)
++_rate_limit_store = defaultdict(list)
++
++
++def rate_limit(max_attempts: int, window_seconds: int):
++    """
++    Rate limiting decorator for FastAPI endpoints
++    
++    Args:
++        max_attempts: Maximum number of attempts allowed
++        window_seconds: Time window in seconds
++        
++    Example:
++        @rate_limit(max_attempts=5, window_seconds=900)  # 5 attempts per 15 minutes
++        async def login(request: LoginRequest):
++            ...
++    """
++    def decorator(func: Callable):
++        @wraps(func)
++        async def wrapper(*args, **kwargs):
++            # Get request object from kwargs
++            request = None
++            for arg in args:
++                if isinstance(arg, Request):
++                    request = arg
++                    break
++            
++            if request is None:
++                # If no request object, try to get from kwargs
++                request = kwargs.get('request')
++            
++            if request is None:
++                # No request object found, skip rate limiting
++                logger.warning(f"No request object found for rate limiting in {func.__name__}")
++                return await func(*args, **kwargs)
++            
++            # Get client identifier (IP address)
++            client_ip = request.client.host if request.client else "unknown"
++            
++            # Create unique key for this endpoint and client
++            key = f"{func.__name__}:{client_ip}"
++            
++            # Get current time
++            now = datetime.utcnow()
++            
++            # Clean up old attempts
++            cutoff_time = now - timedelta(seconds=window_seconds)
++            _rate_limit_store[key] = [
++                attempt_time 
++                for attempt_time in _rate_limit_store[key]
++                if attempt_time > cutoff_time
++            ]
++            
++            # Check if rate limit exceeded
++            if len(_rate_limit_store[key]) >= max_attempts:
++                oldest_attempt = _rate_limit_store[key][0]
++                retry_after = int((oldest_attempt + timedelta(seconds=window_seconds) - now).total_seconds())
++                
++                logger.warning(
++                    f"Rate limit exceeded for {func.__name__} from {client_ip}. "
++                    f"Attempts: {len(_rate_limit_store[key])}/{max_attempts}"
++                )
++                
++                raise HTTPException(
++                    status_code=status.HTTP_429_TOO_MANY_REQUESTS,
++                    detail=f"Too many requests. Please try again in {retry_after} seconds.",
++                    headers={"Retry-After": str(retry_after)}
++                )
++            
++            # Record this attempt
++            _rate_limit_store[key].append(now)
++            
++            # Execute the endpoint function
++            return await func(*args, **kwargs)
++        
++        return wrapper
++    return decorator
++
++
++def clear_rate_limit(endpoint_name: str, client_ip: str):
++    """
++    Clear rate limit for specific endpoint and client
++    Useful for testing or manual intervention
++    
++    Args:
++        endpoint_name: Name of the endpoint function
++        client_ip: Client IP address
++    """
++    key = f"{endpoint_name}:{client_ip}"
++    if key in _rate_limit_store:
++        del _rate_limit_store[key]
++        logger.info(f"Cleared rate limit for {key}")
++
++
++def get_rate_limit_status(endpoint_name: str, client_ip: str, window_seconds: int) -> dict:
++    """
++    Get current rate limit status for a client
++    
++    Args:
++        endpoint_name: Name of the endpoint function
++        client_ip: Client IP address
++        window_seconds: Time window in seconds
++        
++    Returns:
++        Dictionary with attempt count and time until reset
++    """
++    key = f"{endpoint_name}:{client_ip}"
++    now = datetime.utcnow()
++    cutoff_time = now - timedelta(seconds=window_seconds)
++    
++    # Clean up old attempts
++    _rate_limit_store[key] = [
++        attempt_time 
++        for attempt_time in _rate_limit_store[key]
++        if attempt_time > cutoff_time
++    ]
++    
++    attempts = len(_rate_limit_store[key])
++    
++    if attempts > 0:
++        oldest_attempt = _rate_limit_store[key][0]
++        reset_in = int((oldest_attempt + timedelta(seconds=window_seconds) - now).total_seconds())
++    else:
++        reset_in = 0
++    
++    return {
++        "attempts": attempts,
++        "reset_in_seconds": max(0, reset_in)
++    }
++
++
++def cleanup_old_entries():
++    """
++    Cleanup old rate limit entries
++    Should be called periodically (e.g., every hour)
++    """
++    now = datetime.utcnow()
++    keys_to_remove = []
++    
++    for key, attempts in _rate_limit_store.items():
++        # Remove entries older than 1 hour
++        cutoff_time = now - timedelta(hours=1)
++        _rate_limit_store[key] = [
++            attempt_time 
++            for attempt_time in attempts
++            if attempt_time > cutoff_time
++        ]
++        
++        # Mark empty entries for removal
++        if not _rate_limit_store[key]:
++            keys_to_remove.append(key)
++    
++    # Remove empty entries
++    for key in keys_to_remove:
++        del _rate_limit_store[key]
++    
++    logger.info(f"Cleaned up {len(keys_to_remove)} old rate limit entries")
+\ No newline at end of file
+diff --git a/backend/models/role.py b/backend/models/role.py
+index dcf8947..636cb9e 100644
+--- a/backend/models/role.py
++++ b/backend/models/role.py
+@@ -2,13 +2,7 @@
+ # Path: backend/models/role.py
+ 
+ from typing import Optional, Dict, Any, List
+-from datetime import datetime
+-
+-
+-def utc_now():
+-    """Get current UTC datetime"""
+-    return datetime.utcnow()
+-
++from utils.datetime_utils import utc_now
+ 
+ class RoleModel:
+     """Role database operations"""
+diff --git a/backend/services/auth_service.py b/backend/services/auth_service.py
+deleted file mode 100644
+index c66b593..0000000
+--- a/backend/services/auth_service.py
++++ /dev/null
+@@ -1,45 +0,0 @@
+-# backend/services/auth_service.py
+-from argon2 import PasswordHasher
+-from pymongo.errors import DuplicateKeyError
+-from bson import ObjectId
+-    
+-ph = PasswordHasher()
+-
+-def register(db, name, email, password, roles=None, is_active=True, is_verified=False):
+-    """
+-    Create a new user, hashing the password with Argon2.
+-    Returns the created user document (with ObjectId _id).
+-    Raises DuplicateKeyError if email already exists.
+-    Raises ValueError for validation errors.
+-    """
+-    if not name or not email or not password:
+-        raise ValueError("Name, email, and password are required")
+-    if len(password) < 8:
+-        raise ValueError("Password too short")
+-    roles = roles or ["user"]
+-    now = utc_now()
+-
+-    hashed = ph.hash(password)
+-    user_doc = {
+-        "name": name,
+-        "email": email.lower(),
+-        "password": hashed,
+-        "roles": roles,
+-        "is_active": bool(is_active),
+-        "is_verified": bool(is_verified),
+-        "created_at": now,
+-        "updated_at": now,
+-    }
+-    try:
+-        result = db.users.insert_one(user_doc)
+-        user_doc["_id"] = result.inserted_id
+-        return user_doc
+-    except DuplicateKeyError:
+-        # propagate with friendly message
+-        raise DuplicateKeyError("Email already registered")
+-
+-def verify_password(stored_hash, candidate):
+-    try:
+-        return ph.verify(stored_hash, candidate)
+-    except Exception:
+-        return False
+\ No newline at end of file
+diff --git a/branch-summary.md b/branch-summary.md
+index 020103f..6037331 100644
+--- a/branch-summary.md
++++ b/branch-summary.md
+@@ -12992,3 +12992,13187 @@ ### Code Changes:
+ \ No newline at end of file
+ ```
+ 
++
++---
++## Branch: dev-4
++**Created:** 2025-10-06 12:38:07  
++**Commit Message:** Migrating Back end From Flask to Fast API
++
++### Files Changed:
++```
++ backend/__init__.py                    |    29 +
++ backend/api/__init__.py                |     1 +
++ backend/api/auth.py                    |    40 +
++ backend/app.py                         |    13 +
++ backend/auth.py                        |    75 +
++ backend/backend.py                     |    88 +
++ backend/config.py                      |    19 +
++ backend/dashboard.py                   |    10 +
++ backend/extensions.py                  |    68 +
++ backend/models/role.py                 |    52 +
++ backend/models/user.py                 |   136 +
++ backend/requirements-dev.txt           |     8 +-
++ backend/requirements.txt               |     8 +-
++ backend/services/auth_service.py       |    46 +
++ backend/tasks.py                       |    10 +
++ backend/templates/dashboard/index.html |   134 +
++ backend/tests/conftest.py              |    41 +
++ backend/tests/readme.md                |     3 +
++ backend/tests/test_auth.py             |    48 +
++ backend/utils.py                       |     6 +
++ branch-summary.md                      | 12148 +++++++++++++++++++++++++++++++
++ frontend/index.jsx                     |     2 +
++ 22 files changed, 12983 insertions(+), 2 deletions(-)
++```
++
++### Code Changes:
++```diff
++diff --git a/backend/__init__.py b/backend/__init__.py
++new file mode 100644
++index 0000000..1d5e4b2
++--- /dev/null
+++++ b/backend/__init__.py
++@@ -0,0 +1,29 @@
+++# backend/init.py
+++
+++from flask import Flask
+++from .config import load_config
+++from .extensions import init_extensions
+++from .tasks import create_indexes
+++
+++def create_app(test_config=None):
+++    app = Flask(__name__, instance_relative_config=True)
+++
+++    # 1) config
+++    load_config(app, test_config)
+++
+++    # 2) extensions (attach app.db, etc.)
+++    init_extensions(app)
+++
+++    # 3) register blueprints
+++    from .api.auth import bp as auth_bp
+++    app.register_blueprint(auth_bp, url_prefix="/api/auth")
+++
+++    # 4) startup tasks (indexes)
+++    create_indexes(app)
+++
+++    # 5) health check
+++    @app.route("/ping")
+++    def ping():
+++        return {"ok": True}
+++
+++    return app
++\ No newline at end of file
++diff --git a/backend/api/__init__.py b/backend/api/__init__.py
++new file mode 100644
++index 0000000..89a3455
++--- /dev/null
+++++ b/backend/api/__init__.py
++@@ -0,0 +1 @@
+++# backend/api/__init__.py
++\ No newline at end of file
++diff --git a/backend/api/auth.py b/backend/api/auth.py
++new file mode 100644
++index 0000000..4eb0c3e
++--- /dev/null
+++++ b/backend/api/auth.py
++@@ -0,0 +1,40 @@
+++from flask import Blueprint, request, jsonify, current_app
+++from pymongo.errors import DuplicateKeyError
+++from ..services.auth_service import register, verify_password
+++from ..models.user import find_by_email, to_public
+++
+++bp = Blueprint("auth", __name__)
+++
+++@bp.route("/register", methods=["POST"])
+++def register_route():
+++    data = request.get_json() or {}
+++    name = data.get("name","").strip()
+++    email = data.get("email","").strip().lower()
+++    password = data.get("password","")
+++
+++    try:
+++        user_id = register(current_app.db, name, email, password)
+++        return jsonify({"message":"Account created", "user_id": user_id}), 201
+++    except DuplicateKeyError:
+++        return jsonify({"message":"Email already registered"}), 409
+++    except ValueError as ve:
+++        return jsonify({"message": str(ve)}), 400
+++    except Exception as e:
+++        current_app.logger.exception("Register error: %s", e)
+++        return jsonify({"message":"Internal error"}), 500
+++
+++@bp.route("/login", methods=["POST"])
+++def login_route():
+++    data = request.get_json() or {}
+++    email = data.get("email","").strip().lower()
+++    password = data.get("password","")
+++
+++    user = find_by_email(current_app.db, email)
+++    if not user:
+++        return jsonify({"message":"Invalid credentials"}), 401
+++
+++    if not verify_password(user["password"], password):
+++        return jsonify({"message":"Invalid credentials"}), 401
+++
+++    # TODO: issue JWT or session cookie here
+++    return jsonify({"message":"Login successful", "user": to_public(user)}), 200
++\ No newline at end of file
++diff --git a/backend/app.py b/backend/app.py
++new file mode 100644
++index 0000000..0181cac
++--- /dev/null
+++++ b/backend/app.py
++@@ -0,0 +1,13 @@
+++# backend/app.py
+++# How to run: flask --app backend --debug run --port=5001uv
+++
+++from . import create_app
+++import os
+++
+++app = create_app()
+++
+++if __name__ == "__main__":
+++    port = int(os.getenv("PORT", 5001))
+++    debug = os.getenv("FLASK_ENV") == "development"
+++    # Note: Flask's built-in server is for development only
+++    app.run(host="0.0.0.0", port=port, debug=debug) 
++\ No newline at end of file
++diff --git a/backend/auth.py b/backend/auth.py
++new file mode 100644
++index 0000000..5b1a53e
++--- /dev/null
+++++ b/backend/auth.py
++@@ -0,0 +1,75 @@
+++# backend/auth.py
+++from flask import Blueprint, request, jsonify, redirect, url_for, render_template, current_app
+++from flask_login import login_user, logout_user, login_required, current_user
+++from backend.services import auth_service    # adjust import based on your package layout
+++from backend.models.user import User, UserModel
+++from backend.models.role import RoleModel
+++import re
+++from pymongo.errors import DuplicateKeyError
+++
+++bp = Blueprint("auth", __name__, url_prefix="/api/auth")
+++
+++EMAIL_RE = re.compile(r"^[^@]+@[^@]+\.[^@]+$")
+++
+++
+++@bp.route("/register", methods=["POST"])
+++def register():
+++    data = request.get_json(silent=True) or {}
+++    name = data.get("name")
+++    email = data.get("email")
+++    password = data.get("password")
+++    roles = data.get("roles", ["user"])
+++
+++    errors = {}
+++    if not name:
+++        errors["name"] = "Name is required."
+++    if not email or not EMAIL_RE.match(email):
+++        errors["email"] = "Enter a valid email address."
+++    if not password or len(password) < 8:
+++        errors["password"] = "Password must be at least 8 characters."
+++    invalid = [r for r in roles if not RoleModel.validate_role(current_app.db, r)]
+++    if invalid:
+++        errors["roles"] = f"Invalid roles: {invalid}"
+++
+++    if errors:
+++        return jsonify({"errors": errors}), 400
+++
+++    try:
+++        user_doc = auth_service.register(current_app.db, name, email, password, roles=roles)
+++    except DuplicateKeyError:
+++        return jsonify({"errors": {"email": "Email already registered."}}), 400
+++    except ValueError as exc:
+++        return jsonify({"errors": {"message": str(exc)}}), 400
+++
+++    # login user via Flask-Login
+++    login_user(User(user_doc))
+++
+++    # respond JSON for API clients, or redirect for browser flows
+++    if request.is_json or "application/json" in request.headers.get("Accept", ""):
+++        return jsonify({"message": "created", "redirect": "/dashboard"}), 201
+++    return redirect(url_for("dashboard.index"))
+++
+++
+++@bp.route("/login", methods=["POST"])
+++def login():
+++    data = request.get_json(silent=True) or {}
+++    email = data.get("email")
+++    password = data.get("password")
+++    if not email or not password:
+++        return jsonify({"error": "Missing email or password"}), 400
+++
+++    user_doc = UserModel.find_by_email(current_app.db, email)
+++    if not user_doc or not auth_service.verify_password(user_doc.get("password", ""), password):
+++        return jsonify({"error": "Invalid credentials"}), 401
+++
+++    login_user(User(user_doc))
+++    return jsonify({"message": "ok", "redirect": "/dashboard"}), 200
+++
+++
+++@bp.route("/logout", methods=["GET", "POST"])
+++@login_required
+++def logout():
+++    logout_user()
+++    if request.is_json or "application/json" in request.headers.get("Accept", ""):
+++        return jsonify({"message": "logged out", "redirect": "/auth/login"}), 200
+++    return redirect(url_for("auth_ui.login_page"))  # if you use a UI login page
++\ No newline at end of file
++diff --git a/backend/backend.py b/backend/backend.py
++new file mode 100644
++index 0000000..e7ec0e3
++--- /dev/null
+++++ b/backend/backend.py
++@@ -0,0 +1,88 @@
+++import os
+++from flask import Flask
+++from flask_cors import CORS
+++from pymongo import MongoClient
+++from pymongo.errors import ServerSelectionTimeoutError, ConfigurationError
+++from dotenv import load_dotenv
+++
+++# Load .env from backend/.env for local development
+++load_dotenv()
+++
+++
+++def create_app(test_config=None):
+++    """Application factory for WarpInsight backend."""
+++    app = Flask(__name__, instance_relative_config=True)
+++
+++    # Basic config from environment
+++    app.config.from_mapping(
+++        SECRET_KEY=os.getenv("SECRET_KEY", "dev"),
+++        MONGO_URI=os.getenv("MONGO_URI"),
+++        MONGO_DB_NAME=os.getenv("MONGO_DB_NAME"),
+++        FRONTEND_ORIGIN=os.getenv("FRONTEND_ORIGIN", "http://localhost:5173")
+++    )
+++
+++    if test_config:
+++        app.config.update(test_config)
+++
+++    # CORS - restrict in production by setting FRONTEND_ORIGIN
+++    CORS(app, origins=[app.config["FRONTEND_ORIGIN"]])
+++
+++    # Validate Mongo configuration
+++    if not app.config["MONGO_URI"]:
+++        raise RuntimeError("MONGO_URI environment variable is required")
+++
+++    # Create Mongo client
+++    client = MongoClient(
+++        app.config["MONGO_URI"],
+++        serverSelectionTimeoutMS=5000,
+++        maxPoolSize=int(os.getenv("MONGO_MAX_POOL", 50)),
+++        tls=True,
+++    )
+++
+++    # Test connection
+++    try:
+++        client.admin.command("ping")
+++        app.logger.info("Connected to MongoDB")
+++    except ServerSelectionTimeoutError as exc:
+++        app.logger.error("Could not connect to MongoDB: %s", exc)
+++        raise
+++
+++    # Choose database: prefer explicit MONGO_DB_NAME from env
+++    db_name = app.config.get("MONGO_DB_NAME")
+++    if db_name:
+++        db = client[db_name]
+++    else:
+++        try:
+++            db = client.get_database()
+++        except ConfigurationError:
+++            raise RuntimeError(
+++                "No database specified. Set MONGO_DB_NAME in env or include DB name in MONGO_URI."
+++            )
+++
+++    app.db = db
+++
+++    # Ensure indexes
+++    try:
+++        app.db.users.create_index("email", unique=True, background=True)
+++    except Exception:
+++        # Index creation failure should not crash the app startup in all cases; log and continue
+++        app.logger.exception("Failed to ensure indexes on users collection")
+++
+++    # Register blueprints
+++    from backend.api.auth import bp as auth_bp
+++    app.register_blueprint(auth_bp)
+++
+++    # Health check
+++    @app.route("/ping")
+++    def ping():
+++        return {"ok": True, "message": "Backend is running"}
+++
+++    return app
+++
+++
+++if __name__ == "__main__":
+++    # Run direct for development
+++    app = create_app()
+++    port = int(os.getenv("PORT", 5001))
+++    debug = os.getenv("FLASK_ENV") == "development"
+++    app.run(host="0.0.0.0", port=port, debug=debug)
++\ No newline at end of file
++diff --git a/backend/config.py b/backend/config.py
++new file mode 100644
++index 0000000..d694628
++--- /dev/null
+++++ b/backend/config.py
++@@ -0,0 +1,19 @@
+++# background/config.py
+++
+++import os
+++from dotenv import load_dotenv
+++
+++load_dotenv()  # loads .env in development
+++
+++class Config:
+++    SECRET_KEY = os.getenv("SECRET_KEY", "dev")
+++    MONGO_URI = os.getenv("MONGO_URI")
+++    MONGO_DB_NAME = os.getenv("MONGO_DB_NAME")
+++    FRONTEND_ORIGIN = os.getenv("FRONTEND_ORIGIN", "http://localhost:5173")
+++    MONGO_MAX_POOL = int(os.getenv("MONGO_MAX_POOL", 50))
+++    FLASK_ENV = os.getenv("FLASK_ENV", "production")
+++
+++def load_config(app, test_config=None):
+++    app.config.from_object(Config)
+++    if test_config:
+++        app.config.update(test_config)
++\ No newline at end of file
++diff --git a/backend/dashboard.py b/backend/dashboard.py
++new file mode 100644
++index 0000000..73d4659
++--- /dev/null
+++++ b/backend/dashboard.py
++@@ -0,0 +1,10 @@
+++# backend/dashboard.py
+++from flask import Blueprint, render_template
+++from flask_login import login_required, current_user
+++
+++bp = Blueprint("dashboard", __name__, template_folder="templates")
+++
+++@bp.route("/dashboard")
+++@login_required
+++def index():
+++    return render_template("dashboard/index.html", user=current_user._doc)
++\ No newline at end of file
++diff --git a/backend/extensions.py b/backend/extensions.py
++new file mode 100644
++index 0000000..5a8270d
++--- /dev/null
+++++ b/backend/extensions.py
++@@ -0,0 +1,68 @@
+++# backend/extensions.py
+++from pymongo import MongoClient
+++from pymongo.errors import ServerSelectionTimeoutError
+++from flask_cors import CORS
+++from flask_login import LoginManager
+++from flask_session import Session
+++from flask_wtf import CSRFProtect
+++from bson import ObjectId
+++
+++# extension instances (initialized in init_extensions)
+++login_manager = LoginManager()
+++sess = Session()
+++csrf = CSRFProtect()
+++
+++def init_extensions(app):
+++    # CORS
+++    CORS(app, origins=[app.config["FRONTEND_ORIGIN"]])
+++
+++    # MongoDB client
+++    uri = app.config["MONGO_URI"]
+++    if not uri:
+++        raise RuntimeError("MONGO_URI is required")
+++
+++    client = MongoClient(
+++        uri,
+++        serverSelectionTimeoutMS=5000,
+++        maxPoolSize=app.config.get("MONGO_MAX_POOL", 50),
+++        tls=True
+++    )
+++
+++    # quick ping
+++    try:
+++        client.admin.command("ping")
+++        app.logger.info("Connected to MongoDB")
+++    except ServerSelectionTimeoutError as exc:
+++        app.logger.error("MongoDB connection failed: %s", exc)
+++        raise
+++
+++    # select DB (prefer explicit env var)
+++    db_name = app.config.get("MONGO_DB_NAME")
+++    if db_name:
+++        db = client[db_name]
+++    else:
+++        db = client.get_database()  # OK only if URI includes DB
+++    app.db_client = client
+++    app.db = db
+++
+++    # Flask-Login, Flask-Session, CSRFProtect
+++    login_manager.init_app(app)
+++    sess.init_app(app)
+++    csrf.init_app(app)
+++
+++    # Optional: where to redirect if login required for non-API endpoints
+++    login_manager.login_view = "auth.login_page"  # adjust if you have a login page route
+++
+++    # User loader for flask-login (closure captures app)
+++    @login_manager.user_loader
+++    def load_user(user_id):
+++        try:
+++            oid = ObjectId(user_id)
+++        except Exception:
+++            return None
+++        user_doc = app.db.users.find_one({"_id": oid})
+++        if not user_doc:
+++            return None
+++        # Import here to avoid circular import at module import time
+++        from backend.models.user import User
+++        return User(user_doc)
++\ No newline at end of file
++diff --git a/backend/models/role.py b/backend/models/role.py
++new file mode 100644
++index 0000000..f130f05
++--- /dev/null
+++++ b/backend/models/role.py
++@@ -0,0 +1,52 @@
+++# backend/models/role.py
+++from utils import utc_now
+++
+++class RoleModel:
+++    collection_name = "roles"
+++
+++    DEFAULT_ROLES = [
+++        {"name": "admin", "description": "Administrator", "permissions": ["*"]},
+++        {"name": "user", "description": "Regular user", "permissions": ["read", "write"]},
+++        {"name": "guest", "description": "Read-only", "permissions": ["read"]},
+++    ]
+++
+++    @classmethod
+++    def create_or_update_role(cls, db, name, description="", permissions=None):
+++        permissions = permissions or []
+++        now = utc_now()
+++        doc = {
+++            "name": name,
+++            "description": description,
+++            "permissions": permissions,
+++            "modified_at": now,
+++        }
+++        db[cls.collection_name].update_one(
+++            {"name": name},
+++            {"$set": doc, "$setOnInsert": {"created_at": now}},
+++            upsert=True,
+++        )
+++        return db[cls.collection_name].find_one({"name": name})
+++
+++    @classmethod
+++    def get_role(cls, db, name):
+++        return db[cls.collection_name].find_one({"name": name})
+++
+++    @classmethod
+++    def delete_role(cls, db, name):
+++        return db[cls.collection_name].delete_one({"name": name})
+++
+++    @classmethod
+++    def list_roles(cls, db, filter=None):
+++        filter = filter or {}
+++        return list(db[cls.collection_name].find(filter))
+++
+++    @classmethod
+++    def ensure_default_roles(cls, db):
+++        for r in cls.DEFAULT_ROLES:
+++            cls.create_or_update_role(db, r["name"], r.get("description", ""), r.get("permissions", []))
+++
+++    @classmethod
+++    def validate_role(cls, db, role_name):
+++        if not role_name:
+++            return False
+++        return db[cls.collection_name].find_one({"name": role_name}) is not None
++\ No newline at end of file
++diff --git a/backend/models/user.py b/backend/models/user.py
++new file mode 100644
++index 0000000..4a767a7
++--- /dev/null
+++++ b/backend/models/user.py
++@@ -0,0 +1,136 @@
+++# backend/models/user.py
+++from utils import utc_now
+++from bson import ObjectId
+++from flask_login import UserMixin
+++from werkzeug.security import generate_password_hash, check_password_hash
+++
+++class User(UserMixin):
+++    def __init__(self, doc):
+++        self._doc = doc
+++        # Flask-Login expects .id as string
+++        self.id = str(doc.get("_id"))
+++
+++    @property
+++    def roles(self):
+++        return self._doc.get("roles", [])
+++
+++    @property
+++    def email(self):
+++        return self._doc.get("email")
+++
+++    @property
+++    def name(self):
+++        return self._doc.get("name")
+++
+++    def to_public(self):
+++        return UserModel.to_public(self._doc)
+++
+++
+++class UserModel:
+++    collection_name = "users"
+++
+++    @classmethod
+++    def create_or_update_user(cls, db, email, name="", password=None, roles=None, is_active=True, is_verified=False):
+++        """
+++        Upsert user by email. If password is provided it should be a plaintext password
+++        (will be hashed here). Sets modified_at always, created_at on insert.
+++        Returns the user document (with ObjectId _id).
+++        """
+++        if not email:
+++            return None
+++        email_norm = email.lower()
+++        now = utc_now()
+++        roles = roles if roles is not None else ["user"]
+++
+++        pwd_hash = None
+++        if password is not None:
+++            # password may already be a hash if caller hashed it; detect common werkzeug prefix "$pbkdf2" or "$pbkdf2:sha256"
+++            if password.startswith("$") and "$pbkdf2" in password:
+++                pwd_hash = password
+++            else:
+++                pwd_hash = generate_password_hash(password)
+++
+++        doc = {
+++            "email": email_norm,
+++            "name": name,
+++            "roles": roles,
+++            "is_active": bool(is_active),
+++            "is_verified": bool(is_verified),
+++            "modified_at": now,
+++        }
+++        if pwd_hash is not None:
+++            doc["password"] = pwd_hash
+++
+++        set_on_insert = {
+++            "email": email_norm,
+++            "created_at": now,
+++            "name": name if name is not None else "",
+++            "roles": roles,
+++            "is_active": bool(is_active),
+++            "is_verified": bool(is_verified),
+++        }
+++        if pwd_hash is not None:
+++            set_on_insert["password"] = pwd_hash
+++
+++        db[cls.collection_name].update_one(
+++            {"email": email_norm},
+++            {"$set": doc, "$setOnInsert": set_on_insert},
+++            upsert=True,
+++        )
+++
+++        return db[cls.collection_name].find_one({"email": email_norm})
+++
+++    @classmethod
+++    def find_by_email(cls, db, email):
+++        if not email:
+++            return None
+++        return db[cls.collection_name].find_one({"email": email.lower()})
+++
+++    @classmethod
+++    def get_user_by_id(cls, db, user_id):
+++        try:
+++            oid = ObjectId(user_id) if not isinstance(user_id, ObjectId) else user_id
+++        except Exception:
+++            return None
+++        return db[cls.collection_name].find_one({"_id": oid})
+++
+++    @classmethod
+++    def verify_password(cls, user_or_doc, plaintext_password):
+++        """
+++        Accepts either a user doc or a dict-like with 'password' key.
+++        Returns True if matches, False otherwise.
+++        """
+++        if not user_or_doc:
+++            return False
+++        pwd_hash = user_or_doc.get("password")
+++        if not pwd_hash:
+++            return False
+++        return check_password_hash(pwd_hash, plaintext_password)
+++
+++    @classmethod
+++    def delete_user(cls, db, user_id):
+++        try:
+++            oid = ObjectId(user_id) if not isinstance(user_id, ObjectId) else user_id
+++        except Exception:
+++            return None
+++        return db[cls.collection_name].delete_one({"_id": oid})
+++
+++    @classmethod
+++    def list_users(cls, db, filter=None):
+++        filter = filter or {}
+++        return list(db[cls.collection_name].find(filter))
+++
+++    @staticmethod
+++    def to_public(user):
+++        if not user:
+++            return None
+++        return {
+++            "id": str(user.get("_id")),
+++            "name": user.get("name"),
+++            "email": user.get("email"),
+++            "roles": user.get("roles", []),
+++            "is_active": bool(user.get("is_active", True)),
+++            "is_verified": bool(user.get("is_verified", False)),
+++            "created_at": user.get("created_at"),
+++            "modified_at": user.get("modified_at"),
+++        }
++\ No newline at end of file
++diff --git a/backend/requirements-dev.txt b/backend/requirements-dev.txt
++index af1e351..f54c857 100644
++--- a/backend/requirements-dev.txt
+++++ b/backend/requirements-dev.txt
++@@ -30,4 +30,10 @@ ipdb
++ mongomock
++ 
++ # Load testing
++-locustuv 
++\ No newline at end of file
+++locustuv 
+++
+++Flask
+++flask-cors
+++pymongo
+++argon2-cffi        # or bcrypt if you chose that
+++python-dotenv      # optional, for loading .env locally
++\ No newline at end of file
++diff --git a/backend/requirements.txt b/backend/requirements.txt
++index 853abcb..faaa586 100644
++--- a/backend/requirements.txt
+++++ b/backend/requirements.txt
++@@ -48,4 +48,10 @@ mypy
++ 
++ # Additional utilities
++ python-dateutil
++-pytz
++\ No newline at end of file
+++pytz
+++
+++Flask
+++flask-cors
+++pymongo
+++argon2-cffi        # or bcrypt if you chose that
+++python-dotenv      # optional, for loading .env locally
++diff --git a/backend/services/auth_service.py b/backend/services/auth_service.py
++new file mode 100644
++index 0000000..f334b7f
++--- /dev/null
+++++ b/backend/services/auth_service.py
++@@ -0,0 +1,46 @@
+++# backend/services/auth_service.py
+++from argon2 import PasswordHasher
+++from pymongo.errors import DuplicateKeyError
+++from ..utils import utc_now
+++from bson import ObjectId
+++
+++ph = PasswordHasher()
+++
+++def register(db, name, email, password, roles=None, is_active=True, is_verified=False):
+++    """
+++    Create a new user, hashing the password with Argon2.
+++    Returns the created user document (with ObjectId _id).
+++    Raises DuplicateKeyError if email already exists.
+++    Raises ValueError for validation errors.
+++    """
+++    if not name or not email or not password:
+++        raise ValueError("Name, email, and password are required")
+++    if len(password) < 8:
+++        raise ValueError("Password too short")
+++    roles = roles or ["user"]
+++    now = utc_now()
+++
+++    hashed = ph.hash(password)
+++    user_doc = {
+++        "name": name,
+++        "email": email.lower(),
+++        "password": hashed,
+++        "roles": roles,
+++        "is_active": bool(is_active),
+++        "is_verified": bool(is_verified),
+++        "created_at": now,
+++        "updated_at": now,
+++    }
+++    try:
+++        result = db.users.insert_one(user_doc)
+++        user_doc["_id"] = result.inserted_id
+++        return user_doc
+++    except DuplicateKeyError:
+++        # propagate with friendly message
+++        raise DuplicateKeyError("Email already registered")
+++
+++def verify_password(stored_hash, candidate):
+++    try:
+++        return ph.verify(stored_hash, candidate)
+++    except Exception:
+++        return False
++\ No newline at end of file
++diff --git a/backend/tasks.py b/backend/tasks.py
++new file mode 100644
++index 0000000..0f86774
++--- /dev/null
+++++ b/backend/tasks.py
++@@ -0,0 +1,10 @@
+++# backend/tasks.py
+++
+++from pymongo.errors import OperationFailure
+++
+++def create_indexes(app):
+++    try:
+++        app.db.users.create_index("email", unique=True, background=True)
+++        app.logger.info("Ensured unique index on users.email")
+++    except OperationFailure as e:
+++        app.logger.exception("Failed to create index: %s", e)
++\ No newline at end of file
++diff --git a/backend/templates/dashboard/index.html b/backend/templates/dashboard/index.html
++new file mode 100644
++index 0000000..b57b283
++--- /dev/null
+++++ b/backend/templates/dashboard/index.html
++@@ -0,0 +1,134 @@
+++<!doctype html>
+++<html lang="en">
+++<head>
+++  <meta charset="utf-8" />
+++  <meta name="viewport" content="width=device-width,initial-scale=1" />
+++  <title>Dashboard — {{ user.name or user.email }}</title>
+++
+++  {# Link to your existing layout CSS. Place layout.css at: static/css/layout.css #}
+++  <link rel="stylesheet" href="{{ url_for('static', filename='css/layout.css') }}" />
+++
+++  <style>
+++    /* Minimal fallback styling in case layout.css isn't loaded yet */
+++    :root { --accent: #0b66ff; --muted:#666; --card:#fff; --bg:#f6f8fb; }
+++    body { margin:0; font-family: Inter, system-ui, -apple-system, "Segoe UI", Roboto, Arial; background:var(--bg); color:#111; }
+++    .app-header { display:flex; justify-content:space-between; align-items:center; padding:14px 20px; background:var(--card); box-shadow: 0 6px 18px rgba(17,24,39,0.06); }
+++    .brand { font-weight:700; color:var(--accent); }
+++    .container { max-width:1100px; margin:28px auto; padding:0 20px; }
+++    .grid { display:grid; grid-template-columns: 1fr 320px; gap:20px; align-items:start; }
+++    .card { background:var(--card); border-radius:10px; padding:18px; box-shadow: 0 6px 18px rgba(17,24,39,0.06); }
+++    .muted { color:var(--muted); font-size:13px; }
+++    .roles { display:inline-block; padding:6px 10px; background:#eef3ff; color:var(--accent); border-radius:999px; font-weight:600; font-size:13px; }
+++    a.btn { color:var(--accent); text-decoration:none; font-weight:600; }
+++    @media (max-width:900px){ .grid{ grid-template-columns: 1fr; } .container{ margin:12px; } }
+++  </style>
+++</head>
+++<body>
+++  <header class="app-header">
+++    <div class="brand">WarpInsight</div>
+++    <nav class="nav">
+++      <a href="{{ url_for('dashboard.index') }}">Dashboard</a>
+++      <a href="{{ url_for('auth.logout') }}" class="btn">Logout</a>
+++    </nav>
+++  </header>
+++
+++  <main class="container">
+++    <div class="grid">
+++      <!-- Main column -->
+++      <div class="main">
+++        <div class="card">
+++          <h2>Welcome, {{ user.name or user.email }}</h2>
+++          <p class="muted">This is your backend dashboard. Use the widgets below to display metrics and quick actions.</p>
+++
+++          <div class="row" style="margin-top:16px;">
+++            <div class="stat card" style="margin-right:12px;">
+++              <strong>Account</strong>
+++              <div class="muted" style="margin-top:6px;">
+++                Email: {{ user.email }}<br/>
+++                Roles:
+++                {% if user.roles %}
+++                  {% for r in user.roles %}
+++                    <span class="roles">{{ r }}</span>{% if not loop.last %} {% endif %}
+++                  {% endfor %}
+++                {% else %}
+++                  <span class="muted">none</span>
+++                {% endif %}
+++              </div>
+++            </div>
+++
+++            <div class="stat card">
+++              <strong>Status</strong>
+++              <div class="muted" style="margin-top:6px;">
+++                Active: {{ user.is_active }}<br/>
+++                Verified: {{ user.is_verified }}
+++              </div>
+++            </div>
+++          </div>
+++
+++          <section style="margin-top:18px;">
+++            <h3>Account details</h3>
+++            <ul class="muted">
+++              <li>Created: {{ user.created_at }}</li>
+++              <li>Last updated: {{ user.modified_at or user.updated_at }}</li>
+++            </ul>
+++          </section>
+++
+++          <section style="margin-top:18px;">
+++            <h3>Quick actions</h3>
+++            <p>
+++              <a class="btn" href="/profile">Edit profile</a> ·
+++              <a class="btn" href="/settings">Settings</a>
+++            </p>
+++          </section>
+++        </div>
+++
+++        <!-- Placeholder for additional widgets -->
+++        <div class="card" style="margin-top:16px;">
+++          <h3>Widgets</h3>
+++          <p class="muted">Add charts, recent activity, metrics, etc. This section can be populated by server-rendering or a frontend app mounted below.</p>
+++          <div id="widgets-root"></div>
+++        </div>
+++      </div>
+++
+++      <!-- Sidebar -->
+++      <aside>
+++        <div class="card">
+++          <h3>Your Roles & Permissions</h3>
+++          <div class="muted" style="margin-top:8px;">
+++            {% if user.roles %}
+++              <ul>
+++                {% for r in user.roles %}
+++                  <li><strong>{{ r }}</strong> — (permissions view available via roles collection)</li>
+++                {% endfor %}
+++              </ul>
+++            {% else %}
+++              <p class="muted">No roles assigned.</p>
+++            {% endif %}
+++          </div>
+++        </div>
+++
+++        <div class="card" style="margin-top:12px;">
+++          <h3>Help</h3>
+++          <p class="muted">Need help? Contact support or check documentation.</p>
+++        </div>
+++      </aside>
+++    </div>
+++
+++    <footer style="margin-top:28px; text-align:center;" class="muted">
+++      © {{ (config.SITE_NAME or 'WarpInsight') }} {{ now().year if false else '' }}
+++    </footer>
+++  </main>
+++
+++  {# Provide initial data for a client-side app (if you use layout.jsx) #}
+++  <script>
+++    window.__INITIAL_DATA__ = {{ user | tojson | safe }};
+++  </script>
+++
+++  {# Load your layout JS/JSX. Put compiled JS at static/js/layout.js or keep raw layout.jsx if you have in-browser transpile (not recommended). #}
+++  <script defer src="{{ url_for('static', filename='js/layout.js') }}"></script>
+++  <!-- If you serve raw JSX and use an in-browser transpiler (eg. Babel), you can load layout.jsx:
+++  <script type="text/babel" src="{{ url_for('static', filename='js/layout.jsx') }}"></script>
+++  -->
+++
+++</body>
+++</html>
++\ No newline at end of file
++diff --git a/backend/tests/conftest.py b/backend/tests/conftest.py
++new file mode 100644
++index 0000000..354fe8b
++--- /dev/null
+++++ b/backend/tests/conftest.py
++@@ -0,0 +1,41 @@
+++# backend/tests/conftest.py
+++import pytest
+++import mongomock
+++from importlib import import_module
+++
+++@pytest.fixture
+++def app(monkeypatch):
+++    """
+++    Create a Flask app configured for testing where backend.extensions.init_extensions
+++    is monkeypatched to attach a mongomock DB instead of connecting to Atlas.
+++    """
+++    # Monkeypatch the init_extensions function before importing the app factory
+++    extensions = import_module("backend.extensions")
+++
+++    def fake_init_extensions(app):
+++        # create a mongomock client and attach to the app
+++        client = mongomock.MongoClient()
+++        db_name = app.config.get("MONGO_DB_NAME") or "test_warpinsight"
+++        app.db_client = client
+++        app.db = client[db_name]
+++
+++    monkeypatch.setattr(extensions, "init_extensions", fake_init_extensions)
+++
+++    # Now import the app factory and create the app
+++    backend = import_module("backend")
+++    create_app = getattr(backend, "create_app")
+++    test_config = {
+++        "TESTING": True,
+++        "SECRET_KEY": "test-secret",
+++        "MONGO_DB_NAME": "test_warpinsight"
+++    }
+++    app = create_app(test_config)
+++    yield app
+++
+++@pytest.fixture
+++def client(app):
+++    return app.test_client()
+++
+++@pytest.fixture
+++def db(app):
+++    return app.db
++\ No newline at end of file
++diff --git a/backend/tests/readme.md b/backend/tests/readme.md
++new file mode 100644
++index 0000000..092be0c
++--- /dev/null
+++++ b/backend/tests/readme.md
++@@ -0,0 +1,3 @@
+++# How to run the test
+++
+++pytest -q
++\ No newline at end of file
++diff --git a/backend/tests/test_auth.py b/backend/tests/test_auth.py
++new file mode 100644
++index 0000000..b11187d
++--- /dev/null
+++++ b/backend/tests/test_auth.py
++@@ -0,0 +1,48 @@
+++# backend/tests/test_auth.py
+++import json
+++
+++def test_register_and_login_success(client, db):
+++    # Ensure clean users collection
+++    db.users.delete_many({})
+++
+++    register_payload = {
+++        "name": "Test User",
+++        "email": "test@example.com",
+++        "password": "password123"
+++    }
+++
+++    # Register
+++    rv = client.post("/api/auth/register", json=register_payload)
+++    assert rv.status_code == 201, rv.get_data(as_text=True)
+++    j = rv.get_json()
+++    assert "user_id" in j
+++
+++    # Duplicate register -> 409
+++    rv2 = client.post("/api/auth/register", json=register_payload)
+++    assert rv2.status_code == 409
+++
+++    # Login wrong password -> 401
+++    rv3 = client.post("/api/auth/login", json={"email": "test@example.com", "password": "wrong"})
+++    assert rv3.status_code == 401
+++
+++    # Login success
+++    rv4 = client.post("/api/auth/login", json={"email": "test@example.com", "password": "password123"})
+++    assert rv4.status_code == 200
+++    j4 = rv4.get_json()
+++    assert j4["user"]["email"] == "test@example.com"
+++    assert "id" in j4["user"] or "id" in j4["user"].get("id", "")
+++
+++def test_register_validation(client, db):
+++    db.users.delete_many({})
+++
+++    # missing fields
+++    rv = client.post("/api/auth/register", json={"email":"no-name@example.com","password":"password123"})
+++    assert rv.status_code == 400
+++
+++    # short password
+++    rv2 = client.post("/api/auth/register", json={"name":"x","email":"a@b.com","password":"short"})
+++    assert rv2.status_code == 400
+++
+++    # invalid email
+++    rv3 = client.post("/api/auth/register", json={"name":"x","email":"not-an-email","password":"password123"})
+++    assert rv3.status_code == 400
++\ No newline at end of file
++diff --git a/backend/utils.py b/backend/utils.py
++new file mode 100644
++index 0000000..7d30613
++--- /dev/null
+++++ b/backend/utils.py
++@@ -0,0 +1,6 @@
+++# backend/utils.py
+++from datetime import datetime, timezone
+++
+++def utc_now():
+++    """Timezone-aware UTC now"""
+++    return datetime.now(timezone.utc)
++\ No newline at end of file
++diff --git a/branch-summary.md b/branch-summary.md
++index 5cb69c4..1d2279d 100644
++--- a/branch-summary.md
+++++ b/branch-summary.md
++@@ -6,3 +6,12151 @@ # Branch Development Summary
++ **Generated by:** GitHub Incremental Branch Creator  
++ **Last updated:** 2025-10-05 17:58:18
++ 
+++
+++---
+++## Branch: dev-2
+++**Created:** 2025-10-05 17:58:57  
+++**Commit Message:** Front End loading.
+++
+++### Files Changed:
+++```
+++ .gitattributes                                     |  197 +
+++ .gitignore                                         |  425 ++
+++ backend/requirements-dev.txt                       |   33 +
+++ backend/requirements.txt                           |   51 +
+++ code_consolidator.py                               |  203 +
+++ consolidated_code.txt                              | 5317 ++++++++++++++++++++
+++ consolidated_utf8.txt                              |    1 +
+++ create_branch.sh                                   |  233 +
+++ ...for Subscription-Based Page Analysis Service.md |  586 +++
+++ docs/WarpInsight - 2 - Project Scaffold.md         |  233 +
+++ ...ight - 3 - Login Page & Authentication Flows.md |  316 ++
+++ ...me Page & Related Pages Implementation Guide.md |  150 +
+++ ...WarpInsight - Critical Analysis & Gap Report.md | 1002 ++++
+++ frontend/.gitignore                                |  258 +
+++ frontend/components/hero/Hero.jsx                  |   96 +
+++ frontend/components/layout/Footer.jsx              |   65 +
+++ frontend/components/layout/NavBar.jsx              |  124 +
+++ frontend/index-simple.html                         |    1 +
+++ frontend/index.html                                |   60 +
+++ frontend/index.jsx                                 |   14 +
+++ frontend/package.json                              |   39 +
+++ frontend/src/App-minimal.jsx                       |   31 +
+++ frontend/src/App.jsx                               |   61 +
+++ frontend/src/index.jsx                             |   34 +
+++ frontend/src/pages/CreateAccountPage.jsx           |    0
+++ frontend/src/pages/LoginPage.jsx                   |  134 +
+++ frontend/src/pages/NotFoundPage.jsx                |   68 +
+++ frontend/src/pages/RequestDemoPage.jsx             |   75 +
+++ frontend/src/pages/RequestInfoPage.jsx             |   60 +
+++ frontend/src/pages/SubscriptionsPage.jsx           |   61 +
+++ frontend/src/pages/WelcomePage.jsx                 |   53 +
+++ frontend/styles/accessibility.css                  |  309 ++
+++ frontend/styles/base.css                           |  233 +
+++ frontend/styles/components.css                     |  719 +++
+++ frontend/styles/variables.css                      |  113 +
+++ frontend/styles/welcome.css                        |  209 +
+++ frontend/utils/a11y.jsx                            |  221 +
+++ frontend/vite.config.js                            |   50 +
+++ 38 files changed, 11835 insertions(+)
+++```
+++
+++### Code Changes:
+++```diff
+++diff --git a/.gitattributes b/.gitattributes
+++new file mode 100644
+++index 0000000..3c07873
+++--- /dev/null
++++++ b/.gitattributes
+++@@ -0,0 +1,197 @@
++++# .gitattributes - WarpInsight Line Endings & File Types
++++# Path: warpinsight/.gitattributes
++++
++++# ==================== AUTO DETECT ====================
++++# Handle line endings automatically for files detected as text
++++# and leave all files detected as binary untouched.
++++* text=auto
++++
++++# ==================== SOURCE CODE ====================
++++
++++# Python
++++*.py text eol=lf
++++*.pyx text eol=lf
++++*.pxd text eol=lf
++++*.pyi text eol=lf
++++
++++# JavaScript / TypeScript
++++*.js text eol=lf
++++*.jsx text eol=lf
++++*.ts text eol=lf
++++*.tsx text eol=lf
++++*.mjs text eol=lf
++++*.cjs text eol=lf
++++
++++# JSON
++++*.json text eol=lf
++++*.json5 text eol=lf
++++
++++# CSS / Styling
++++*.css text eol=lf
++++*.scss text eol=lf
++++*.sass text eol=lf
++++*.less text eol=lf
++++*.styl text eol=lf
++++
++++# HTML / Templates
++++*.html text eol=lf
++++*.htm text eol=lf
++++*.xhtml text eol=lf
++++*.xml text eol=lf
++++*.svg text eol=lf
++++
++++# Markdown
++++*.md text eol=lf
++++*.markdown text eol=lf
++++
++++# YAML
++++*.yml text eol=lf
++++*.yaml text eol=lf
++++
++++# Config files
++++*.ini text eol=lf
++++*.cfg text eol=lf
++++*.conf text eol=lf
++++*.config text eol=lf
++++*.toml text eol=lf
++++
++++# Shell scripts
++++*.sh text eol=lf
++++*.bash text eol=lf
++++*.zsh text eol=lf
++++*.fish text eol=lf
++++
++++# Batch scripts (Windows)
++++*.bat text eol=crlf
++++*.cmd text eol=crlf
++++*.ps1 text eol=crlf
++++
++++# Docker
++++Dockerfile text eol=lf
++++*.dockerfile text eol=lf
++++docker-compose*.yml text eol=lf
++++
++++# Git
++++.gitignore text eol=lf
++++.gitattributes text eol=lf
++++.gitmodules text eol=lf
++++
++++# ==================== DOCUMENTATION ====================
++++
++++*.txt text eol=lf
++++*.rst text eol=lf
++++*.adoc text eol=lf
++++LICENSE text eol=lf
++++AUTHORS text eol=lf
++++CHANGELOG text eol=lf
++++CONTRIBUTING text eol=lf
++++README text eol=lf
++++
++++# ==================== BINARY FILES ====================
++++
++++# Images
++++*.png binary
++++*.jpg binary
++++*.jpeg binary
++++*.gif binary
++++*.ico binary
++++*.webp binary
++++*.avif binary
++++*.svg text eol=lf
++++*.bmp binary
++++*.tiff binary
++++
++++# Fonts
++++*.woff binary
++++*.woff2 binary
++++*.ttf binary
++++*.otf binary
++++*.eot binary
++++
++++# Archives
++++*.zip binary
++++*.tar binary
++++*.gz binary
++++*.tgz binary
++++*.bz2 binary
++++*.7z binary
++++*.rar binary
++++
++++# Videos
++++*.mp4 binary
++++*.mov binary
++++*.avi binary
++++*.webm binary
++++*.mkv binary
++++
++++# Audio
++++*.mp3 binary
++++*.wav binary
++++*.ogg binary
++++*.flac binary
++++
++++# Documents
++++*.pdf binary
++++*.doc binary
++++*.docx binary
++++*.xls binary
++++*.xlsx binary
++++*.ppt binary
++++*.pptx binary
++++
++++# Executables
++++*.exe binary
++++*.dll binary
++++*.so binary
++++*.dylib binary
++++
++++# Python compiled
++++*.pyc binary
++++*.pyo binary
++++*.pyd binary
++++
++++# ==================== SPECIAL HANDLING ====================
++++
++++# Lock files (these should remain unchanged)
++++package-lock.json text eol=lf linguist-generated=true
++++yarn.lock text eol=lf linguist-generated=true
++++poetry.lock text eol=lf linguist-generated=true
++++Pipfile.lock text eol=lf linguist-generated=true
++++
++++# Generated files
++++*.min.js text eol=lf linguist-generated=true
++++*.min.css text eol=lf linguist-generated=true
++++
++++# ==================== MERGE STRATEGIES ====================
++++
++++# Never attempt to merge these files
++++*.lock binary
++++*.log binary
++++
++++# Use union merge for CHANGELOG (less conflicts)
++++CHANGELOG.md merge=union
++++
++++# ==================== DIFF IMPROVEMENTS ====================
++++
++++# Better diff for common file types
++++*.py diff=python
++++*.js diff=javascript
++++*.jsx diff=javascript
++++*.ts diff=typescript
++++*.tsx diff=typescript
++++*.css diff=css
++++*.html diff=html
++++*.md diff=markdown
++++
++++# ==================== EXPORT IGNORE ====================
++++
++++# Files to exclude from git archive
++++.gitattributes export-ignore
++++.gitignore export-ignore
++++.github/ export-ignore
++++tests/ export-ignore
++++docs/ export-ignore
++++*.test.js export-ignore
++++*.spec.js export-ignore
++++*.test.py export-ignore
++++*.spec.py export-ignore
+++\ No newline at end of file
+++diff --git a/.gitignore b/.gitignore
+++new file mode 100644
+++index 0000000..ca99f59
+++--- /dev/null
++++++ b/.gitignore
+++@@ -0,0 +1,425 @@
++++# .gitignore - WarpInsight Root (Python Backend + React Frontend)
++++# Path: warpinsight/.gitignore
++++
++++# ==================== PYTHON / BACKEND ====================
++++
++++# Byte-compiled / optimized / DLL files
++++__pycache__/
++++*.py[cod]
++++*$py.class
++++
++++# C extensions
++++*.so
++++
++++# Distribution / packaging
++++.Python
++++build/
++++develop-eggs/
++++dist/
++++downloads/
++++eggs/
++++.eggs/
++++lib/
++++lib64/
++++parts/
++++sdist/
++++var/
++++wheels/
++++share/python-wheels/
++++*.egg-info/
++++.installed.cfg
++++*.egg
++++MANIFEST
++++
++++# PyInstaller
++++*.manifest
++++*.spec
++++
++++# Installer logs
++++pip-log.txt
++++pip-delete-this-directory.txt
++++
++++# Unit test / coverage reports
++++htmlcov/
++++.tox/
++++.nox/
++++.coverage
++++.coverage.*
++++.cache
++++nosetests.xml
++++coverage.xml
++++*.cover
++++*.py,cover
++++.hypothesis/
++++.pytest_cache/
++++cover/
++++
++++# Translations
++++*.mo
++++*.pot
++++
++++# Django stuff (if using Django instead of FastAPI)
++++*.log
++++local_settings.py
++++db.sqlite3
++++db.sqlite3-journal
++++
++++# Flask stuff (if using Flask instead of FastAPI)
++++instance/
++++.webassets-cache
++++
++++# Scrapy stuff
++++.scrapy
++++
++++# Sphinx documentation
++++docs/_build/
++++
++++# PyBuilder
++++.pybuilder/
++++target/
++++
++++# Jupyter Notebook
++++.ipynb_checkpoints
++++
++++# IPython
++++profile_default/
++++ipython_config.py
++++
++++# pyenv
++++.python-version
++++
++++# pipenv
++++Pipfile.lock
++++
++++# poetry
++++poetry.lock
++++
++++# pdm
++++.pdm.toml
++++
++++# PEP 582
++++__pypackages__/
++++
++++# Celery stuff
++++celerybeat-schedule
++++celerybeat.pid
++++
++++# SageMath parsed files
++++*.sage.py
++++
++++# Virtual environments
++++venv/
++++env/
++++ENV/
++++env.bak/
++++venv.bak/
++++.venv/
++++
++++# Spyder project settings
++++.spyderproject
++++.spyproject
++++
++++# Rope project settings
++++.ropeproject
++++
++++# mypy
++++.mypy_cache/
++++.dmypy.json
++++dmypy.json
++++
++++# Pyre type checker
++++.pyre/
++++
++++# pytype static type analyzer
++++.pytype/
++++
++++# Cython debug symbols
++++cython_debug/
++++
++++# ==================== NODE.JS / FRONTEND ====================
++++
++++# Dependencies
++++node_modules/
++++/.pnp
++++.pnp.js
++++
++++# Testing
++++/coverage
++++
++++# Production builds
++++/frontend/dist
++++/frontend/build
++++
++++# Misc
++++.DS_Store
++++*.pem
++++
++++# Debug
++++npm-debug.log*
++++yarn-debug.log*
++++yarn-error.log*
++++lerna-debug.log*
++++pnpm-debug.log*
++++
++++# Local env files
++++.env
++++.env*.local
++++.env.development.local
++++.env.test.local
++++.env.production.local
++++
++++# Vercel
++++.vercel
++++
++++# Next.js (if using Next.js in future)
++++.next/
++++out/
++++
++++# Nuxt.js (if using Nuxt.js in future)
++++.nuxt
++++dist
++++
++++# Gatsby files (if using Gatsby in future)
++++.cache/
++++public
++++
++++# vuepress build output (if using VuePress in future)
++++.vuepress/dist
++++
++++# Serverless directories
++++.serverless/
++++
++++# FuseBox cache
++++.fusebox/
++++
++++# DynamoDB Local files
++++.dynamodb/
++++
++++# TernJS port file
++++.tern-port
++++
++++# Stores VSCode versions used for testing VSCode extensions
++++.vscode-test
++++
++++# yarn v2
++++.yarn/cache
++++.yarn/unplugged
++++.yarn/build-state.yml
++++.yarn/install-state.gz
++++.pnp.*
++++
++++# Vite
++++*.local
++++.vite
++++
++++# ==================== DATABASES ====================
++++
++++# MongoDB
++++*.mdb
++++
++++# SQLite
++++*.db
++++*.sqlite
++++*.sqlite3
++++
++++# PostgreSQL
++++*.pgdata
++++
++++# Redis
++++dump.rdb
++++
++++# ==================== IDES / EDITORS ====================
++++
++++# VSCode
++++.vscode/*
++++!.vscode/settings.json
++++!.vscode/tasks.json
++++!.vscode/launch.json
++++!.vscode/extensions.json
++++!.vscode/*.code-snippets
++++*.code-workspace
++++
++++# PyCharm
++++.idea/
++++*.iml
++++*.iws
++++*.ipr
++++
++++# Sublime Text
++++*.sublime-project
++++*.sublime-workspace
++++
++++# Vim
++++*.swp
++++*.swo
++++*~
++++
++++# Emacs
++++*~
++++\#*\#
++++.\#*
++++
++++# ==================== OPERATING SYSTEMS ====================
++++
++++# macOS
++++.DS_Store
++++.AppleDouble
++++.LSOverride
++++Icon
++++._*
++++.DocumentRevisions-V100
++++.fseventsd
++++.Spotlight-V100
++++.TemporaryItems
++++.Trashes
++++.VolumeIcon.icns
++++.com.apple.timemachine.donotpresent
++++.AppleDB
++++.AppleDesktop
++++Network Trash Folder
++++Temporary Items
++++.apdisk
++++
++++# Windows
++++Thumbs.db
++++Thumbs.db:encryptable
++++ehthumbs.db
++++ehthumbs_vista.db
++++*.stackdump
++++[Dd]esktop.ini
++++$RECYCLE.BIN/
++++*.cab
++++*.msi
++++*.msix
++++*.msm
++++*.msp
++++*.lnk
++++
++++# Linux
++++*~
++++.fuse_hidden*
++++.directory
++++.Trash-*
++++.nfs*
++++
++++# ==================== DOCKER ====================
++++
++++# Docker
++++*.dockerignore
++++docker-compose.override.yml
++++
++++# ==================== SECRETS & CREDENTIALS ====================
++++
++++# Environment variables
++++.env
++++.env.local
++++.env.development
++++.env.test
++++.env.production
++++.env.*.local
++++
++++# API keys and secrets
++++secrets/
++++*.pem
++++*.key
++++*.crt
++++*.p12
++++*.pfx
++++*.keystore
++++
++++# AWS
++++.aws/
++++*.aws
++++
++++# GCP
++++*.gcp
++++gcloud-service-key.json
++++
++++# Azure
++++.azure/
++++
++++# ==================== LOGS ====================
++++
++++# Log files
++++logs/
++++*.log
++++npm-debug.log*
++++yarn-debug.log*
++++yarn-error.log*
++++lerna-debug.log*
++++.pnpm-debug.log*
++++
++++# ==================== TEMPORARY FILES ====================
++++
++++# Temporary files
++++tmp/
++++temp/
++++*.tmp
++++*.bak
++++*.swp
++++*.swo
++++*~
++++
++++# ==================== BUILD ARTIFACTS ====================
++++
++++# Build directories
++++/build
++++/dist
++++/out
++++
++++# ==================== TESTING ====================
++++
++++# Test coverage
++++coverage/
++++*.lcov
++++.nyc_output
++++
++++# E2E tests
++++/playwright-report/
++++/playwright/.cache/
++++
++++# ==================== PROJECT SPECIFIC ====================
++++
++++# Uploads directory (if storing user uploads locally - don't commit)
++++uploads/
++++
++++# Database backups
++++backups/
++++*.backup
++++
++++# Media files (if too large)
++++# media/
++++
++++# Static files collected (Django)
++++staticfiles/
++++
++++# User data (if storing locally)
++++user_data/
++++
++++# Analysis results cache
++++cache/
++++
++++# ==================== DOCUMENTATION ====================
++++
++++# Generated docs
++++docs/_build/
++++site/
++++
++++# ==================== MISC ====================
++++
++++# OS generated files
++++.Spotlight-V100
++++.Trashes
++++
++++# Thumbnails
++++._*
++++
++++# Files that might appear in the root
++++.htaccess
++++
++++# Lock files (keep package-lock.json and poetry.lock, remove others if needed)
++++# package-lock.json  # Uncomment if you want to ignore this
++++# poetry.lock        # Uncomment if you want to ignore this
++++
++++# Sentry
++++.sentryclirc
+++\ No newline at end of file
+++diff --git a/backend/requirements-dev.txt b/backend/requirements-dev.txt
+++new file mode 100644
+++index 0000000..af1e351
+++--- /dev/null
++++++ b/backend/requirements-dev.txt
+++@@ -0,0 +1,33 @@
++++# requirements-dev.txt - WarpInsight Development Dependencies
++++# Path: warpinsight/backend/requirements-dev.txt
++++
++++# Include production requirements
++++-r requirements.txt
++++
++++# Testing
++++pytest
++++pytest-asyncio
++++pytest-cov
++++pytest-mock
++++httpx
++++
++++# Code Quality
++++black
++++flake8
++++mypy
++++pylint
++++isort
++++
++++# Documentation
++++mkdocs
++++mkdocs-material
++++
++++# Debugging
++++ipython
++++ipdb
++++
++++# Database tools
++++mongomock
++++
++++# Load testing
++++locustuv 
+++\ No newline at end of file
+++diff --git a/backend/requirements.txt b/backend/requirements.txt
+++new file mode 100644
+++index 0000000..853abcb
+++--- /dev/null
++++++ b/backend/requirements.txt
+++@@ -0,0 +1,51 @@
++++# requirements.txt - WarpInsight Backend Python Dependencies
++++# Path: warpinsight/backend/requirements.txt
++++
++++# Web Framework
++++fastapi
++++uvicorn[standard]
++++
++++# Database
++++motor
++++pymongo
++++
++++# Authentication & Security
++++python-jose[cryptography]
++++passlib[bcrypt]
++++python-multipart
++++
++++# Environment Variables
++++python-dotenv
++++
++++# Email
++++aiosmtplib
++++
++++# Redis for Caching & Sessions
++++redis
++++
++++# Task Queue (for background jobs)
++++celery
++++
++++# HTTP Client
++++httpx
++++
++++# Validation & Settings
++++pydantic
++++pydantic-settings
++++
++++# CORS Middleware (included with FastAPI but explicit)
++++# fastapi already includes this
++++
++++# Testing (optional - for development)
++++pytest
++++pytest-asyncio
++++pytest-cov
++++
++++# Code Quality (optional - for development)
++++black
++++flake8
++++mypy
++++
++++# Additional utilities
++++python-dateutil
++++pytz
+++\ No newline at end of file
+++diff --git a/code_consolidator.py b/code_consolidator.py
+++new file mode 100644
+++index 0000000..c7a4ff0
+++--- /dev/null
++++++ b/code_consolidator.py
+++@@ -0,0 +1,203 @@
++++#!/usr/bin/env python3
++++"""
++++Code Consolidator - Combines files from specified directories into a single text file
++++"""
++++
++++import os
++++from pathlib import Path
++++from datetime import datetime
++++
++++
++++# ============ CONFIGURATION ============
++++# Add directories to process here - easily scalable
++++DIRECTORIES_TO_PROCESS = ['frontend', 'backend', 'docs']
++++
++++# Add directories to exclude here - easily scalable
++++DIRECTORIES_TO_EXCLUDE = ['node_modules', '__pycache__', '.git', '.idea', '.vscode']
++++
++++# Optional: Add specific files from root
++++ROOT_FILES_TO_INCLUDE = ['main.py','split_datalix.py','combine_datalix.py']
++++
++++# ============ FILE PROCESSING ============
++++
++++def get_file_extension_info(filepath):
++++    """Get a description of the file type based on extension"""
++++    ext = filepath.suffix.lower()
++++    descriptions = {
++++        '.py': 'Python',
++++        '.js': 'JavaScript',
++++        '.ts': 'TypeScript',
++++        '.html': 'HTML',
++++        '.css': 'CSS',
++++        '.json': 'JSON',
++++        '.md': 'Markdown',
++++        '.txt': 'Text',
++++        '.yml': 'YAML',
++++        '.yaml': 'YAML',
++++        '.xml': 'XML',
++++        '.sh': 'Shell Script',
++++        '.bat': 'Batch Script',
++++        '.sql': 'SQL',
++++        '.java': 'Java',
++++        '.cpp': 'C++',
++++        '.c': 'C',
++++        '.h': 'C/C++ Header',
++++        '.go': 'Go',
++++        '.rs': 'Rust',
++++        '.rb': 'Ruby',
++++        '.php': 'PHP',
++++        '.html': 'HTML',
++++    }
++++    return descriptions.get(ext, 'Unknown')
++++
++++
++++def should_include_file(filepath):
++++    """Determine if a file should be included (exclude binary and large files)"""
++++    # Skip common binary extensions
++++    binary_extensions = {'.pyc', '.pyo', '.pyd', '.so', '.dll', '.dylib', 
++++                         '.exe', '.bin', '.dat', '.db', '.sqlite', '.png', 
++++                         '.jpg', '.jpeg', '.gif', '.ico', '.pdf', '.zip', 
++++                         '.tar', '.gz', '.rar', '.7z'}
++++    
++++    if filepath.suffix.lower() in binary_extensions:
++++        return False
++++    
++++    # Skip files larger than 1MB
++++    try:
++++        if filepath.stat().st_size > 1024 * 1024:
++++            return False
++++    except:
++++        return False
++++    
++++    return True
++++
++++
++++def is_excluded_directory(path, excluded_dirs):
++++    """Check if a path is within any of the excluded directories"""
++++    try:
++++        path_parts = path.parts
++++        for part in path_parts:
++++            if part in excluded_dirs:
++++                return True
++++        return False
++++    except:
++++        return False
++++
++++
++++def read_file_safely(filepath):
++++    """Attempt to read file with multiple encodings"""
++++    encodings = ['utf-8', 'latin-1', 'cp1252']
++++    
++++    for encoding in encodings:
++++        try:
++++            with open(filepath, 'r', encoding=encoding) as f:
++++                return f.read()
++++        except UnicodeDecodeError:
++++            continue
++++        except Exception as e:
++++            return f"[Error reading file: {str(e)}]"
++++    
++++    return "[Could not decode file with supported encodings]"
++++
++++
++++def consolidate_code(output_filename='consolidated_code.txt'):
++++    """Main function to consolidate all code files"""
++++    
++++    current_dir = Path.cwd()
++++    files_to_process = []
++++    
++++    # Add root files
++++    print(f"Scanning root files...")
++++    for filename in ROOT_FILES_TO_INCLUDE:
++++        filepath = current_dir / filename
++++        if filepath.exists() and filepath.is_file():
++++            files_to_process.append(('ROOT', filepath))
++++            print(f"  Found: {filename}")
++++    
++++    # Add files from configured directories
++++    for dir_name in DIRECTORIES_TO_PROCESS:
++++        dir_path = current_dir / dir_name
++++        
++++        if not dir_path.exists() or not dir_path.is_dir():
++++            print(f"Warning: Directory '{dir_name}' not found, skipping...")
++++            continue
++++        
++++        print(f"Scanning directory: {dir_name}/")
++++        file_count = 0
++++        
++++        for filepath in sorted(dir_path.rglob('*')):
++++            # Skip if in excluded directory
++++            if is_excluded_directory(filepath, DIRECTORIES_TO_EXCLUDE):
++++                continue
++++                
++++            if filepath.is_file() and should_include_file(filepath):
++++                files_to_process.append((dir_name, filepath))
++++                file_count += 1
++++        
++++        print(f"  Found {file_count} files in {dir_name}/")
++++    
++++    if not files_to_process:
++++        print("No files found to process!")
++++        return None
++++    
++++    # Write consolidated output
++++    with open(output_filename, 'w', encoding='utf-8') as output:
++++        # Write header
++++        output.write("=" * 80 + "\n")
++++        output.write("CODE CONSOLIDATION REPORT\n")
++++        output.write(f"Generated: {datetime.now().strftime('%Y-%m-%d %H:%M:%S')}\n")
++++        output.write(f"Total files: {len(files_to_process)}\n")
++++        output.write(f"Directories: {', '.join(DIRECTORIES_TO_PROCESS)}\n")
++++        output.write(f"Excluded directories: {', '.join(DIRECTORIES_TO_EXCLUDE)}\n")
++++        output.write("=" * 80 + "\n\n")
++++        
++++        # Write each file's content
++++        for location, filepath in files_to_process:
++++            separator = "=" * 80
++++            output.write(f"\n{separator}\n")
++++            
++++            if location == 'ROOT':
++++                output.write(f"FILE: {filepath.name}\n")
++++                output.write(f"PATH: ./{filepath.name}\n")
++++            else:
++++                dir_path = current_dir / location
++++                relative_path = filepath.relative_to(dir_path)
++++                output.write(f"FILE: {filepath.name}\n")
++++                output.write(f"PATH: ./{location}/{relative_path}\n")
++++            
++++            output.write(f"TYPE: {get_file_extension_info(filepath)}\n")
++++            output.write(f"SIZE: {filepath.stat().st_size:,} bytes\n")
++++            output.write(f"{separator}\n\n")
++++            
++++            # Write file content with section marker
++++            if location == 'ROOT':
++++                output.write(f"# ==================== {filepath.name} ====================\n")
++++            else:
++++                relative_path = filepath.relative_to(current_dir / location)
++++                output.write(f"# ==================== {location}/{relative_path} ====================\n")
++++            
++++            content = read_file_safely(filepath)
++++            output.write(content)
++++            output.write("\n\n")
++++        
++++        # Write footer with summary
++++        output.write("\n" + "=" * 80 + "\n")
++++        output.write("END OF CONSOLIDATION\n")
++++        output.write("=" * 80 + "\n")
++++    
++++    print(f"\n✓ Consolidation complete!")
++++    print(f"✓ Output written to: {output_filename}")
++++    print(f"✓ Total files processed: {len(files_to_process)}")
++++    
++++    # Print breakdown by directory
++++    print(f"\nBreakdown by location:")
++++    from collections import Counter
++++    location_counts = Counter(loc for loc, _ in files_to_process)
++++    for location, count in sorted(location_counts.items()):
++++        print(f"  {location}: {count} files")
++++    
++++    return output_filename
++++
++++
++++if __name__ == "__main__":
++++    consolidate_code()
+++\ No newline at end of file
+++diff --git a/consolidated_code.txt b/consolidated_code.txt
+++new file mode 100644
+++index 0000000..d6170cb
+++--- /dev/null
++++++ b/consolidated_code.txt
+++@@ -0,0 +1,5317 @@
++++================================================================================
++++CODE CONSOLIDATION REPORT
++++Generated: 2025-10-05 14:47:59
++++Total files: 25
++++Directories: frontend, backend, docs
++++Excluded directories: node_modules, __pycache__, .git, .idea, .vscode
++++================================================================================
++++
++++
++++================================================================================
++++FILE: .gitignore
++++PATH: ./frontend/.gitignore
++++TYPE: Unknown
++++SIZE: 3,425 bytes
++++================================================================================
++++
++++# ==================== frontend/.gitignore ====================
++++# .gitignore - WarpInsight Frontend Only
++++# Path: warpinsight/frontend/.gitignore
++++
++++# ==================== DEPENDENCIES ====================
++++
++++node_modules/
++++/.pnp
++++.pnp.js
++++.yarn/cache
++++.yarn/unplugged
++++.yarn/build-state.yml
++++.yarn/install-state.gz
++++.pnp.*
++++
++++# ==================== TESTING ====================
++++
++++/coverage
++++.nyc_output
++++*.lcov
++++
++++# Playwright
++++/playwright-report/
++++/playwright/.cache/
++++/test-results/
++++
++++# Jest
++++__snapshots__/
++++
++++# ==================== PRODUCTION BUILD ====================
++++
++++/dist
++++/build
++++.vite
++++
++++# ==================== ENVIRONMENT ====================
++++
++++.env
++++.env.local
++++.env.development.local
++++.env.test.local
++++.env.production.local
++++
++++# Keep the example
++++!.env.example
++++
++++# ==================== LOGS ====================
++++
++++npm-debug.log*
++++yarn-debug.log*
++++yarn-error.log*
++++lerna-debug.log*
++++pnpm-debug.log*
++++
++++# ==================== EDITOR ====================
++++
++++# VSCode
++++.vscode/*
++++!.vscode/settings.json
++++!.vscode/tasks.json
++++!.vscode/launch.json
++++!.vscode/extensions.json
++++!.vscode/*.code-snippets
++++*.code-workspace
++++
++++# Local History for Visual Studio Code
++++.history/
++++
++++# Built Visual Studio Code Extensions
++++*.vsix
++++
++++# WebStorm / IntelliJ
++++.idea/
++++*.iml
++++*.iws
++++*.ipr
++++
++++# Sublime Text
++++*.sublime-project
++++*.sublime-workspace
++++
++++# Vim
++++[._]*.s[a-v][a-z]
++++[._]*.sw[a-p]
++++[._]s[a-rt-v][a-z]
++++[._]ss[a-gi-z]
++++[._]sw[a-p]
++++*.swp
++++*.swo
++++*~
++++
++++# ==================== OS ====================
++++
++++# macOS
++++.DS_Store
++++.AppleDouble
++++.LSOverride
++++Icon
++++._*
++++.DocumentRevisions-V100
++++.fseventsd
++++.Spotlight-V100
++++.TemporaryItems
++++.Trashes
++++.VolumeIcon.icns
++++.com.apple.timemachine.donotpresent
++++.AppleDB
++++.AppleDesktop
++++Network Trash Folder
++++Temporary Items
++++.apdisk
++++
++++# Windows
++++Thumbs.db
++++Thumbs.db:encryptable
++++ehthumbs.db
++++ehthumbs_vista.db
++++*.stackdump
++++[Dd]esktop.ini
++++$RECYCLE.BIN/
++++*.cab
++++*.msi
++++*.msix
++++*.msm
++++*.msp
++++*.lnk
++++
++++# Linux
++++*~
++++.fuse_hidden*
++++.directory
++++.Trash-*
++++.nfs*
++++
++++# ==================== MISC ====================
++++
++++# Debug
++++*.log
++++*.pid
++++*.seed
++++*.pid.lock
++++
++++# Diagnostic reports
++++report.[0-9]*.[0-9]*.[0-9]*.[0-9]*.json
++++
++++# Runtime data
++++pids
++++*.pid
++++*.seed
++++*.pid.lock
++++
++++# Cache
++++.npm
++++.eslintcache
++++.stylelintcache
++++.rpt2_cache/
++++.rts2_cache_cjs/
++++.rts2_cache_es/
++++.rts2_cache_umd/
++++
++++# Optional npm cache directory
++++.npm
++++
++++# Optional eslint cache
++++.eslintcache
++++
++++# Optional stylelint cache
++++.stylelintcache
++++
++++# Microbundle cache
++++.rpt2_cache/
++++.rts2_cache_cjs/
++++.rts2_cache_es/
++++.rts2_cache_umd/
++++
++++# Optional REPL history
++++.node_repl_history
++++
++++# Output of 'npm pack'
++++*.tgz
++++
++++# Yarn Integrity file
++++.yarn-integrity
++++
++++# parcel-bundler cache
++++.cache
++++.parcel-cache
++++
++++# Next.js
++++.next/
++++out/
++++
++++# Nuxt.js
++++.nuxt
++++dist
++++
++++# Gatsby files
++++.cache/
++++public
++++
++++# vuepress build output
++++.vuepress/dist
++++
++++# vuepress v2.x temp and cache directory
++++.temp
++++.cache
++++
++++# Docusaurus cache and generated files
++++.docusaurus
++++
++++# Serverless directories
++++.serverless/
++++
++++# FuseBox cache
++++.fusebox/
++++
++++# DynamoDB Local files
++++.dynamodb/
++++
++++# TernJS port file
++++.tern-port
++++
++++# Stores VSCode versions used for testing VSCode extensions
++++.vscode-test
++++
++++# Temporary folders
++++tmp/
++++temp/
++++
++++# Storybook
++++storybook-static
++++
++++# ==================== VITE SPECIFIC ====================
++++
++++# Vite cache
++++*.local
++++
++++# Vite build info
++++.vite/
++++
++++# ==================== TURBOPACK / TURBOREPO ====================
++++
++++.turbo/
++++
++++# ==================== VERCEL ====================
++++
++++.vercel
++++
++++# ==================== SENTRY ====================
++++
++++.sentryclirc
++++
++++# ==================== GENERATED FILES ====================
++++
++++# Auto-generated API clients
++++src/api/generated/
++++
++++# Auto-generated types
++++src/types/generated/
++++
++++
++++================================================================================
++++FILE: Hero.jsx
++++PATH: ./frontend/components/hero/Hero.jsx
++++TYPE: Unknown
++++SIZE: 2,687 bytes
++++================================================================================
++++
++++# ==================== frontend/components/hero/Hero.jsx ====================
++++// Hero.jsx - WarpInsight Hero Component
++++// Path: frontend/src/components/hero/Hero.jsx
++++
++++import React, { useEffect, useRef, forwardRef } from 'react';
++++import { prefersReducedMotion } from '../../utils/a11y';
++++
++++const Hero = forwardRef(({ onRequestDemo, onRequestInfo }, ref) => {
++++  const particlesRef = useRef(null);
++++  
++++  useEffect(() => {
++++    // Only create particles if user doesn't prefer reduced motion
++++    if (prefersReducedMotion() || !particlesRef.current) {
++++      return;
++++    }
++++    
++++    // Create animated particles
++++    const particleCount = 30;
++++    const particles = [];
++++    
++++    for (let i = 0; i < particleCount; i++) {
++++      const particle = document.createElement('div');
++++      particle.className = 'particle';
++++      
++++      // Random positioning
++++      particle.style.left = `${Math.random() * 100}%`;
++++      particle.style.top = `${Math.random() * 100}%`;
++++      
++++      // Random animation delay and duration
++++      particle.style.animationDelay = `${Math.random() * 20}s`;
++++      particle.style.animationDuration = `${15 + Math.random() * 10}s`;
++++      
++++      // Random opacity
++++      particle.style.opacity = (0.2 + Math.random() * 0.3).toString();
++++      
++++      particlesRef.current.appendChild(particle);
++++      particles.push(particle);
++++    }
++++    
++++    // Cleanup
++++    return () => {
++++      particles.forEach(particle => particle.remove());
++++    };
++++  }, []);
++++  
++++  return (
++++    <section 
++++      ref={ref}
++++      className="hero" 
++++      role="banner"
++++      aria-labelledby="hero-headline"
++++    >
++++      {/* Animated Background Particles */}
++++      <div 
++++        ref={particlesRef} 
++++        className="hero-particles" 
++++        aria-hidden="true"
++++      />
++++      
++++      {/* Hero Content */}
++++      <div className="hero-content">
++++        <h1 id="hero-headline" className="hero-headline">
++++          WarpInsight — Your data: the final frontier
++++        </h1>
++++        
++++        <p className="hero-subheadline">
++++          Embark on a mission to discover, understand, and optimize your site content. 
++++          Fast, secure, and accessible — with an AI co-pilot built for your data.
++++        </p>
++++        
++++        <div className="hero-cta">
++++          <button
++++            className="btn btn-primary btn-lg"
++++            onClick={onRequestDemo}
++++            aria-label="Open scheduler: request a demo"
++++          >
++++            Request a Demo
++++          </button>
++++          
++++          <button
++++            className="btn btn-secondary btn-lg"
++++            onClick={onRequestInfo}
++++            aria-label="Open form: request more information"
++++          >
++++            Request More Info
++++          </button>
++++        </div>
++++      </div>
++++    </section>
++++  );
++++});
++++
++++Hero.displayName = 'Hero';
++++
++++export default Hero;
++++
++++//
++++
++++
++++================================================================================
++++FILE: Footer.jsx
++++PATH: ./frontend/components/layout/Footer.jsx
++++TYPE: Unknown
++++SIZE: 1,687 bytes
++++================================================================================
++++
++++# ==================== frontend/components/layout/Footer.jsx ====================
++++// Footer.jsx - WarpInsight Footer Component
++++import React from 'react';
++++import { Link } from 'react-router-dom';
++++
++++const Footer = () => {
++++  const currentYear = new Date().getFullYear();
++++  
++++  return (
++++    <footer className="footer" role="contentinfo">
++++      <div className="container">
++++        <div className="footer-content">
++++          {/* Copyright */}
++++          <div className="footer-text">
++++            <p>© {currentYear} WarpInsight. All rights reserved.</p>
++++          </div>
++++          
++++          {/* Footer Links */}
++++          <ul className="footer-links" role="list">
++++            <li>
++++              <Link 
++++                to="/privacy" 
++++                className="footer-link"
++++                aria-label="View privacy policy"
++++              >
++++                Privacy Policy
++++              </Link>
++++            </li>
++++            
++++            <li>
++++              <Link 
++++                to="/terms" 
++++                className="footer-link"
++++                aria-label="View terms of service"
++++              >
++++                Terms of Service
++++              </Link>
++++            </li>
++++            
++++            <li>
++++              <Link 
++++                to="/accessibility" 
++++                className="footer-link"
++++                aria-label="View accessibility statement"
++++              >
++++                Accessibility
++++              </Link>
++++            </li>
++++            
++++            <li>
++++              <Link 
++++                to="/contact" 
++++                className="footer-link"
++++                aria-label="Contact support"
++++              >
++++                Contact
++++              </Link>
++++            </li>
++++          </ul>
++++        </div>
++++      </div>
++++    </footer>
++++  );
++++};
++++
++++export default Footer;
++++
++++
++++================================================================================
++++FILE: NavBar.jsx
++++PATH: ./frontend/components/layout/NavBar.jsx
++++TYPE: Unknown
++++SIZE: 3,367 bytes
++++================================================================================
++++
++++# ==================== frontend/components/layout/NavBar.jsx ====================
++++// NavBar.jsx - WarpInsight Navigation Component
++++// Path: frontend/src/components/layout/NavBar.jsx
++++
++++import React, { useState, useEffect } from 'react';
++++import { Link, useNavigate } from 'react-router-dom';
++++import { announceToScreenReader } from '../../utils/a11y';
++++import { ROUTES } from '../../constants/routes';
++++
++++const NavBar = () => {
++++  const [isMenuOpen, setIsMenuOpen] = useState(false);
++++  const navigate = useNavigate();
++++  
++++  const toggleMenu = () => {
++++    setIsMenuOpen(!isMenuOpen);
++++    announceToScreenReader(
++++      isMenuOpen ? 'Menu closed' : 'Menu opened',
++++      'polite'
++++    );
++++  };
++++  
++++  const closeMenu = () => {
++++    setIsMenuOpen(false);
++++  };
++++  
++++  // Close menu on escape key
++++  useEffect(() => {
++++    const handleEscape = (e) => {
++++      if (e.key === 'Escape' && isMenuOpen) {
++++        closeMenu();
++++      }
++++    };
++++    
++++    document.addEventListener('keydown', handleEscape);
++++    return () => document.removeEventListener('keydown', handleEscape);
++++  }, [isMenuOpen]);
++++  
++++  // Close menu when clicking outside
++++  useEffect(() => {
++++    const handleClickOutside = (e) => {
++++      if (isMenuOpen && !e.target.closest('.navbar')) {
++++        closeMenu();
++++      }
++++    };
++++    
++++    document.addEventListener('click', handleClickOutside);
++++    return () => document.removeEventListener('click', handleClickOutside);
++++  }, [isMenuOpen]);
++++  
++++  return (
++++    <nav className="navbar" role="navigation" aria-label="Main navigation">
++++      <div className="navbar-container container">
++++        {/* Logo / Brand */}
++++        <Link 
++++          to={ROUTES.HOME}
++++          className="navbar-brand"
++++          onClick={closeMenu}
++++        >
++++          <span aria-hidden="true">🚀</span>
++++          WarpInsight
++++        </Link>
++++        
++++        {/* Mobile Menu Toggle */}
++++        <button
++++          className="navbar-toggle"
++++          onClick={toggleMenu}
++++          aria-expanded={isMenuOpen}
++++          aria-controls="navbar-menu"
++++          aria-label={isMenuOpen ? 'Close menu' : 'Open menu'}
++++        >
++++          <span></span>
++++          <span></span>
++++          <span></span>
++++        </button>
++++        
++++        {/* Navigation Links */}
++++        <ul 
++++          id="navbar-menu"
++++          className={`navbar-nav ${isMenuOpen ? 'active' : ''}`}
++++          role="menubar"
++++        >
++++          <li role="none">
++++            <Link 
++++              to={ROUTES.SUBSCRIPTIONS}
++++              className="navbar-link"
++++              onClick={closeMenu}
++++              aria-label="View subscription plans"
++++              role="menuitem"
++++            >
++++              Subscriptions
++++            </Link>
++++          </li>
++++          
++++          <li role="none">
++++            <Link 
++++              to={ROUTES.LOGIN}
++++              className="navbar-link"
++++              onClick={closeMenu}
++++              aria-label="Log in to your WarpInsight account"
++++              role="menuitem"
++++            >
++++              Login
++++            </Link>
++++          </li>
++++          
++++          <li role="none">
++++            <button
++++              className="btn btn-primary btn-sm"
++++              onClick={() => {
++++                navigate(ROUTES.CREATE_ACCOUNT);
++++                closeMenu();
++++              }}
++++              aria-label="Create a new WarpInsight account"
++++              role="menuitem"
++++            >
++++              Create Account
++++            </button>
++++          </li>
++++        </ul>
++++      </div>
++++    </nav>
++++  );
++++};
++++
++++export default NavBar;
++++
++++
++++================================================================================
++++FILE: index.jsx
++++PATH: ./frontend/index.jsx
++++TYPE: Unknown
++++SIZE: 317 bytes
++++================================================================================
++++
++++# ==================== frontend/index.jsx ====================
++++// index.jsx - WarpInsight Application Entry Point
++++import React from 'react';
++++import ReactDOM from 'react-dom/client';
++++import App from './App';
++++
++++// Get root element
++++const root = ReactDOM.createRoot(document.getElementById('root'));
++++
++++// Render app
++++root.render(
++++  <React.StrictMode>
++++    <App />
++++  </React.StrictMode>
++++);
++++
++++
++++================================================================================
++++FILE: package.json
++++PATH: ./frontend/package.json
++++TYPE: JSON
++++SIZE: 896 bytes
++++================================================================================
++++
++++# ==================== frontend/package.json ====================
++++{
++++  "name": "warpinsight-frontend",
++++  "version": "0.1.0",
++++  "type": "module",
++++  "private": true,
++++  "description": "WarpInsight - PageSpeed Analysis Platform",
++++  "dependencies": {
++++    "react": "^18.2.0",
++++    "react-dom": "^18.2.0",
++++    "react-router-dom": "^6.20.0",
++++    "axios": "^1.6.2"
++++  },
++++  "devDependencies": {
++++    "@vitejs/plugin-react": "^4.2.1",
++++    "vite": "^5.0.8",
++++    "eslint": "^8.55.0",
++++    "eslint-plugin-react": "^7.33.2",
++++    "eslint-plugin-jsx-a11y": "^6.8.0"
++++  },
++++  "scripts": {
++++    "dev": "vite",
++++    "build": "vite build",
++++    "preview": "vite preview",
++++    "lint": "eslint src --ext js,jsx",
++++    "lint:fix": "eslint src --ext js,jsx --fix"
++++  },
++++  "browserslist": {
++++    "production": [
++++      ">0.2%",
++++      "not dead",
++++      "not op_mini all"
++++    ],
++++    "development": [
++++      "last 1 chrome version",
++++      "last 1 firefox version",
++++      "last 1 safari version"
++++    ]
++++  }
++++}
++++
++++
++++================================================================================
++++FILE: index.html
++++PATH: ./frontend/public/index.html
++++TYPE: HTML
++++SIZE: 2,208 bytes
++++================================================================================
++++
++++# ==================== frontend/public/index.html ====================
++++<!DOCTYPE html>
++++<html lang="en">
++++<head>
++++  <meta charset="UTF-8">
++++  <meta name="viewport" content="width=device-width, initial-scale=1.0">
++++  <meta name="description" content="WarpInsight - Your data: the final frontier. Analyze, understand, and optimize your site content with AI-powered insights.">
++++  <meta name="theme-color" content="#071122">
++++  
++++  <!-- Accessibility -->
++++  <meta name="color-scheme" content="dark">
++++  
++++  <!-- Open Graph / Social Media -->
++++  <meta property="og:type" content="website">
++++  <meta property="og:title" content="WarpInsight - PageSpeed Analysis Platform">
++++  <meta property="og:description" content="Embark on a mission to discover, understand, and optimize your site content with AI-powered insights.">
++++  <meta property="og:image" content="/og-image.png">
++++  
++++  <!-- Twitter Card -->
++++  <meta name="twitter:card" content="summary_large_image">
++++  <meta name="twitter:title" content="WarpInsight - PageSpeed Analysis Platform">
++++  <meta name="twitter:description" content="AI-powered PageSpeed analysis with accessibility-first design.">
++++  
++++  <!-- Favicon -->
++++  <link rel="icon" type="image/svg+xml" href="/favicon.svg">
++++  <link rel="alternate icon" href="/favicon.ico">
++++  
++++  <!-- Preconnect to external resources -->
++++  <link rel="preconnect" href="https://fonts.googleapis.com">
++++  <link rel="dns-prefetch" href="https://fonts.googleapis.com">
++++  
++++  <title>WarpInsight - Your Data: The Final Frontier</title>
++++</head>
++++<body>
++++  <!-- Skip to main content for accessibility -->
++++  <a href="#root" class="skip-link">Skip to main content</a>
++++  
++++  <!-- React App Root -->
++++  <div id="root"></div>
++++  
++++  <!-- Screen Reader Announcements -->
++++  <div 
++++    id="screen-reader-announcements" 
++++    class="sr-only" 
++++    role="status" 
++++    aria-live="polite" 
++++    aria-atomic="true"
++++  ></div>
++++  
++++  <!-- JavaScript Entry Point -->
++++  <script type="module" src="/src/index.jsx"></script>
++++  
++++  <!-- Noscript fallback -->
++++  <noscript>
++++    <div style="padding: 2rem; text-align: center; font-family: sans-serif;">
++++      <h1>JavaScript Required</h1>
++++      <p>WarpInsight requires JavaScript to be enabled. Please enable JavaScript in your browser settings to continue.</p>
++++    </div>
++++  </noscript>
++++</body>
++++</html>
++++
++++
++++================================================================================
++++FILE: App-minimal.jsx
++++PATH: ./frontend/src/App-minimal.jsx
++++TYPE: Unknown
++++SIZE: 790 bytes
++++================================================================================
++++
++++# ==================== frontend/src/App-minimal.jsx ====================
++++// App-minimal.jsx - Minimal Test Version
++++// Path: frontend/src/App-minimal.jsx
++++// TEMPORARY FILE FOR DEBUGGING
++++
++++import React from 'react';
++++
++++function App() {
++++  return (
++++    <div style={{
++++      minHeight: '100vh',
++++      backgroundColor: '#071122',
++++      color: '#E6F0FF',
++++      padding: '2rem',
++++      fontFamily: 'system-ui, sans-serif'
++++    }}>
++++      <h1 style={{ fontSize: '3rem', marginBottom: '1rem' }}>
++++        ✅ WarpInsight is Working!
++++      </h1>
++++      <p style={{ fontSize: '1.5rem' }}>
++++        If you see this message, React is rendering correctly.
++++      </p>
++++      <ul style={{ fontSize: '1.2rem', marginTop: '2rem' }}>
++++        <li>✅ React loaded</li>
++++        <li>✅ Vite working</li>
++++        <li>✅ JavaScript executing</li>
++++      </ul>
++++    </div>
++++  );
++++}
++++
++++export default App;
++++
++++
++++================================================================================
++++FILE: App.jsx
++++PATH: ./frontend/src/App.jsx
++++TYPE: Unknown
++++SIZE: 2,298 bytes
++++================================================================================
++++
++++# ==================== frontend/src/App.jsx ====================
++++// App.jsx - WarpInsight Main Application Component
++++import React from 'react';
++++import { BrowserRouter as Router, Routes, Route } from 'react-router-dom';
++++
++++// Import Pages
++++import WelcomePage from './pages/WelcomePage';
++++import RequestInfoPage from './pages/RequestInfoPage';
++++import RequestDemoPage from './pages/RequestDemoPage';
++++import SubscriptionsPage from './pages/SubscriptionsPage';
++++import LoginPage from './pages/LoginPage';
++++import CreateAccountPage from './pages/CreateAccountPage';
++++import NotFoundPage from './pages/NotFoundPage';
++++
++++// Import Styles
++++import './styles/variables.css';
++++import './styles/base.css';
++++import './styles/components.css';
++++import './styles/accessibility.css';
++++import './styles/welcome.css';
++++
++++function App() {
++++  return (
++++    <Router>
++++      <div className="app">
++++        <Routes>
++++          {/* Public Routes */}
++++          <Route path="/" element={<WelcomePage />} />
++++          <Route path="/request-info" element={<RequestInfoPage />} />
++++          <Route path="/request-demo" element={<RequestDemoPage />} />
++++          <Route path="/subscriptions" element={<SubscriptionsPage />} />
++++          <Route path="/login" element={<LoginPage />} />
++++          <Route path="/create-account" element={<CreateAccountPage />} />
++++          
++++          {/* Placeholder routes for footer links */}
++++          <Route path="/privacy" element={<PlaceholderPage title="Privacy Policy" />} />
++++          <Route path="/terms" element={<PlaceholderPage title="Terms of Service" />} />
++++          <Route path="/accessibility" element={<PlaceholderPage title="Accessibility Statement" />} />
++++          <Route path="/contact" element={<PlaceholderPage title="Contact Us" />} />
++++          
++++          {/* 404 Not Found */}
++++          <Route path="*" element={<NotFoundPage />} />
++++        </Routes>
++++      </div>
++++    </Router>
++++  );
++++}
++++
++++// Temporary placeholder component for routes not yet implemented
++++const PlaceholderPage = ({ title }) => {
++++  return (
++++    <div className="container" style={{ paddingTop: 'var(--spacing-4xl)', minHeight: '100vh' }}>
++++      <h1>{title}</h1>
++++      <p>This page is under construction. Please check back later.</p>
++++      <a href="/" className="btn btn-primary" style={{ marginTop: 'var(--spacing-lg)' }}>
++++        Return to Home
++++      </a>
++++    </div>
++++  );
++++};
++++
++++export default App;
++++
++++
++++================================================================================
++++FILE: index.jsx
++++PATH: ./frontend/src/index.jsx
++++TYPE: Unknown
++++SIZE: 729 bytes
++++================================================================================
++++
++++# ==================== frontend/src/index.jsx ====================
++++// index.jsx - Simplified Debug Version
++++// Path: frontend/src/index.jsx
++++
++++import React from 'react';
++++import ReactDOM from 'react-dom/client';
++++
++++// Simple test component
++++function TestApp() {
++++  return (
++++    <div style={{ 
++++      padding: '2rem', 
++++      fontFamily: 'sans-serif',
++++      color: 'white',
++++      backgroundColor: '#071122'
++++    }}>
++++      <h1>WarpInsight Test</h1>
++++      <p>If you see this, React is working!</p>
++++      <p>Current time: {new Date().toLocaleTimeString()}</p>
++++    </div>
++++  );
++++}
++++
++++// Get root element
++++const root = ReactDOM.createRoot(document.getElementById('root'));
++++
++++// Render test app
++++root.render(
++++  <React.StrictMode>
++++    <TestApp />
++++  </React.StrictMode>
++++);
++++
++++console.log('✅ index.jsx loaded successfully');
++++
++++
++++================================================================================
++++FILE: WelcomePage.jsx
++++PATH: ./frontend/src/pages/WelcomePage.jsx
++++TYPE: Unknown
++++SIZE: 2,047 bytes
++++================================================================================
++++
++++# ==================== frontend/src/pages/WelcomePage.jsx ====================
++++import React from 'react';
++++import { Link } from 'react-router-dom';
++++import '../styles/welcome.css';
++++
++++export default function WelcomePage() {
++++  return (
++++    <div className="welcome-root">
++++      <a className="skip-link" href="#main-content">Skip to main content</a>
++++
++++      <header className="hero" role="banner" aria-labelledby="hero-title">
++++        <nav className="top-nav" aria-label="Primary navigation">
++++          <div className="brand">WarpInsight</div>
++++          <div className="nav-links">
++++            <Link to="/subscriptions" aria-label="View subscription plans">Subscriptions</Link>
++++            <Link to="/login" aria-label="Log in to your WarpInsight account">Login</Link>
++++            <Link to="/signup" aria-label="Create a new WarpInsight account">Create account</Link>
++++          </div>
++++        </nav>
++++
++++        <div className="hero-inner" id="main-content">
++++          <h1 id="hero-title">WarpInsight — Your data: the final frontier.</h1>
++++          <p className="subheadline">
++++            Embark on a mission to discover, understand, and optimize your site content.
++++            Fast, secure, and accessible — with an AI co‑pilot built for your data.
++++          </p>
++++
++++          <div className="cta-row" role="region" aria-label="Primary actions">
++++            <Link className="btn primary" to="/request-demo" aria-label="Open scheduler: request a demo">
++++              Request a demo
++++            </Link>
++++            <Link className="btn secondary" to="/request-info" aria-label="Open form: request more information">
++++              Request more info
++++            </Link>
++++          </div>
++++
++++          <div className="feature-spotlight" aria-hidden="false">
++++            <ul>
++++              <li>Analyze URLs, sitemaps or CSV uploads</li>
++++              <li>Accessible UI (WCAG 2.1 AA)</li>
++++              <li>AI-powered insights and trends</li>
++++            </ul>
++++          </div>
++++        </div>
++++      </header>
++++
++++      <main>
++++        {/* For a small welcome we keep the rest minimal; dashboard is behind login */}
++++      </main>
++++    </div>
++++  );
++++}
++++
++++
++++================================================================================
++++FILE: accessibility.css
++++PATH: ./frontend/styles/accessibility.css
++++TYPE: CSS
++++SIZE: 6,868 bytes
++++================================================================================
++++
++++# ==================== frontend/styles/accessibility.css ====================
++++/* ./frontend/styles/accessibility.css - WarpInsight Accessibility Enhancements */
++++
++++/* ==================== FOCUS STYLES ==================== */
++++
++++/* Enhanced focus visible for all interactive elements */
++++:focus-visible {
++++  outline: var(--focus-outline);
++++  outline-offset: var(--focus-outline-offset);
++++  border-radius: var(--radius-sm);
++++}
++++
++++/* Remove default outline for mouse users, keep for keyboard */
++++:focus:not(:focus-visible) {
++++  outline: none;
++++}
++++
++++/* High contrast focus for buttons */
++++button:focus-visible,
++++a:focus-visible,
++++input:focus-visible,
++++textarea:focus-visible,
++++select:focus-visible {
++++  outline: 3px solid var(--color-accent-primary);
++++  outline-offset: 2px;
++++}
++++
++++/* ==================== SKIP LINKS ==================== */
++++
++++.skip-link {
++++  position: absolute;
++++  top: -100px;
++++  left: var(--spacing-md);
++++  background-color: var(--color-accent-primary);
++++  color: var(--color-bg-primary);
++++  padding: var(--spacing-sm) var(--spacing-md);
++++  border-radius: var(--radius-md);
++++  font-weight: var(--font-weight-semibold);
++++  text-decoration: none;
++++  z-index: 9999;
++++  transition: top var(--transition-fast);
++++}
++++
++++.skip-link:focus {
++++  top: var(--spacing-md);
++++  outline: 3px solid var(--color-bg-primary);
++++  outline-offset: 2px;
++++}
++++
++++/* ==================== SCREEN READER ONLY ==================== */
++++
++++.sr-only {
++++  position: absolute;
++++  width: 1px;
++++  height: 1px;
++++  padding: 0;
++++  margin: -1px;
++++  overflow: hidden;
++++  clip: rect(0, 0, 0, 0);
++++  white-space: nowrap;
++++  border-width: 0;
++++}
++++
++++/* Allow content to be focusable when navigated to via keyboard */
++++.sr-only-focusable:focus,
++++.sr-only-focusable:active {
++++  position: static;
++++  width: auto;
++++  height: auto;
++++  overflow: visible;
++++  clip: auto;
++++  white-space: normal;
++++}
++++
++++/* ==================== ARIA LIVE REGIONS ==================== */
++++
++++/* Status messages for screen readers */
++++[role="status"],
++++[role="alert"],
++++[aria-live] {
++++  position: relative;
++++}
++++
++++/* Ensure live regions are not hidden */
++++[aria-live="polite"],
++++[aria-live="assertive"] {
++++  position: relative !important;
++++}
++++
++++/* ==================== HIGH CONTRAST MODE ==================== */
++++
++++@media (prefers-contrast: high) {
++++  /* Increase border visibility */
++++  .card,
++++  .modal,
++++  input,
++++  textarea,
++++  select,
++++  button {
++++    border-width: 2px;
++++    border-color: currentColor;
++++  }
++++  
++++  /* Enhance focus indicators */
++++  :focus-visible {
++++    outline-width: 4px;
++++    outline-offset: 3px;
++++  }
++++  
++++  /* Ensure text has maximum contrast */
++++  body {
++++    color: #FFFFFF;
++++    background-color: #000000;
++++  }
++++}
++++
++++/* ==================== REDUCED MOTION ==================== */
++++
++++@media (prefers-reduced-motion: reduce) {
++++  /* Disable all animations */
++++  *,
++++  *::before,
++++  *::after {
++++    animation-duration: 0.01ms !important;
++++    animation-iteration-count: 1 !important;
++++    transition-duration: 0.01ms !important;
++++    scroll-behavior: auto !important;
++++  }
++++  
++++  /* Hide decorative animations */
++++  .hero-particles,
++++  .particle {
++++    display: none;
++++  }
++++}
++++
++++/* ==================== KEYBOARD NAVIGATION ==================== */
++++
++++/* Visible focus for keyboard navigation */
++++.keyboard-user *:focus {
++++  outline: 3px solid var(--color-accent-primary);
++++  outline-offset: 2px;
++++}
++++
++++/* Tab order indicators for complex interfaces */
++++[tabindex]:not([tabindex="-1"]) {
++++  position: relative;
++++}
++++
++++/* ==================== ACCESSIBLE FORMS ==================== */
++++
++++/* Required field indicator */
++++.required-indicator {
++++  color: var(--color-error);
++++  margin-left: var(--spacing-xs);
++++}
++++
++++/* Error state styling */
++++.form-input[aria-invalid="true"],
++++.form-textarea[aria-invalid="true"],
++++.form-select[aria-invalid="true"] {
++++  border-color: var(--color-error);
++++  border-width: 2px;
++++}
++++
++++.form-input[aria-invalid="true"]:focus,
++++.form-textarea[aria-invalid="true"]:focus,
++++.form-select[aria-invalid="true"]:focus {
++++  box-shadow: 0 0 0 3px rgba(255, 107, 107, 0.2);
++++}
++++
++++/* Success state styling */
++++.form-input[aria-invalid="false"],
++++.form-textarea[aria-invalid="false"],
++++.form-select[aria-invalid="false"] {
++++  border-color: var(--color-success);
++++}
++++
++++/* ==================== ACCESSIBLE MODALS ==================== */
++++
++++/* Prevent background scrolling when modal is open */
++++body.modal-open {
++++  overflow: hidden;
++++}
++++
++++/* Focus trap styles */
++++.modal[role="dialog"] {
++++  position: relative;
++++}
++++
++++/* First and last focusable element markers */
++++.modal-focus-start,
++++.modal-focus-end {
++++  position: absolute;
++++  width: 1px;
++++  height: 1px;
++++  opacity: 0;
++++  pointer-events: none;
++++}
++++
++++/* ==================== COLOR CONTRAST UTILITIES ==================== */
++++
++++/* Ensure minimum contrast ratios */
++++.contrast-high {
++++  color: #FFFFFF;
++++  background-color: #000000;
++++}
++++
++++.contrast-enhanced {
++++  text-shadow: 0 0 4px rgba(0, 0, 0, 0.8);
++++}
++++
++++/* ==================== ACCESSIBLE LOADING STATES ==================== */
++++
++++/* Loading spinner with proper ARIA */
++++.loading-spinner {
++++  display: inline-block;
++++  width: 2rem;
++++  height: 2rem;
++++  border: 3px solid rgba(255, 255, 255, 0.3);
++++  border-top-color: var(--color-accent-primary);
++++  border-radius: 50%;
++++  animation: spin 0.8s linear infinite;
++++}
++++
++++@keyframes spin {
++++  to { transform: rotate(360deg); }
++++}
++++
++++/* Loading state for buttons */
++++.btn[aria-busy="true"] {
++++  position: relative;
++++  color: transparent;
++++  pointer-events: none;
++++}
++++
++++.btn[aria-busy="true"]::after {
++++  content: "";
++++  position: absolute;
++++  top: 50%;
++++  left: 50%;
++++  transform: translate(-50%, -50%);
++++  width: 1.2em;
++++  height: 1.2em;
++++  border: 2px solid currentColor;
++++  border-top-color: transparent;
++++  border-radius: 50%;
++++  animation: spin 0.8s linear infinite;
++++  color: var(--color-text-primary);
++++}
++++
++++/* ==================== ACCESSIBLE LINKS ==================== */
++++
++++/* External link indicator */
++++a[target="_blank"]::after {
++++  content: "";
++++  display: inline-block;
++++  width: 0.8em;
++++  height: 0.8em;
++++  margin-left: 0.2em;
++++  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%2300E5FF' stroke-width='2'%3E%3Cpath d='M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6M15 3h6v6M10 14L21 3'/%3E%3C/svg%3E");
++++  background-size: contain;
++++  background-repeat: no-repeat;
++++}
++++
++++/* ==================== TOUCH TARGET SIZE ==================== */
++++
++++/* Ensure minimum touch target size of 44x44px */
++++@media (pointer: coarse) {
++++  button,
++++  a,
++++  input[type="checkbox"],
++++  input[type="radio"],
++++  select {
++++    min-width: 44px;
++++    min-height: 44px;
++++  }
++++  
++++  .btn {
++++    min-height: 44px;
++++    padding: var(--spacing-md) var(--spacing-xl);
++++  }
++++}
++++
++++/* ==================== PRINT STYLES ==================== */
++++
++++@media print {
++++  /* Hide interactive elements */
++++  .navbar,
++++  .navbar-toggle,
++++  .skip-link,
++++  .modal-backdrop,
++++  button,
++++  .hero-particles {
++++    display: none !important;
++++  }
++++  
++++  /* Ensure readable text */
++++  body {
++++    color: #000000;
++++    background: #FFFFFF;
++++  }
++++  
++++  /* Show link URLs */
++++  a[href^="http"]::after {
++++    content: " (" attr(href) ")";
++++    font-size: 0.8em;
++++    color: #666;
++++  }
++++}
++++
++++
++++================================================================================
++++FILE: base.css
++++PATH: ./frontend/styles/base.css
++++TYPE: CSS
++++SIZE: 4,429 bytes
++++================================================================================
++++
++++# ==================== frontend/styles/base.css ====================
++++/* .frontend/syles/base.css - WarpInsight Global Base Styles */
++++/* Path: frontend/src/styles/base.css */
++++
++++/* CSS Reset & Base */
++++*, *::before, *::after {
++++  box-sizing: border-box;
++++  margin: 0;
++++  padding: 0;
++++}
++++
++++html {
++++  font-size: 16px;
++++  scroll-behavior: smooth;
++++}
++++
++++@media (prefers-reduced-motion: reduce) {
++++  html {
++++    scroll-behavior: auto;
++++  }
++++}
++++
++++body {
++++  font-family: var(--font-family-primary);
++++  font-size: var(--font-size-base);
++++  line-height: var(--line-height-normal);
++++  color: var(--color-text-primary);
++++  background-color: var(--color-bg-primary);
++++  background-image: 
++++    radial-gradient(circle at 20% 50%, rgba(124, 77, 255, 0.1) 0%, transparent 50%),
++++    radial-gradient(circle at 80% 80%, rgba(0, 229, 255, 0.1) 0%, transparent 50%);
++++  background-attachment: fixed;
++++  min-height: 100vh;
++++  -webkit-font-smoothing: antialiased;
++++  -moz-osx-font-smoothing: grayscale;
++++}
++++
++++/* Typography Base */
++++h1, h2, h3, h4, h5, h6 {
++++  font-family: var(--font-family-heading);
++++  font-weight: var(--font-weight-bold);
++++  line-height: var(--line-height-tight);
++++  color: var(--color-text-primary);
++++  margin-bottom: var(--spacing-md);
++++}
++++
++++h1 {
++++  font-size: var(--font-size-5xl);
++++}
++++
++++h2 {
++++  font-size: var(--font-size-4xl);
++++}
++++
++++h3 {
++++  font-size: var(--font-size-3xl);
++++}
++++
++++h4 {
++++  font-size: var(--font-size-2xl);
++++}
++++
++++h5 {
++++  font-size: var(--font-size-xl);
++++}
++++
++++h6 {
++++  font-size: var(--font-size-lg);
++++}
++++
++++p {
++++  margin-bottom: var(--spacing-md);
++++}
++++
++++a {
++++  color: var(--color-accent-primary);
++++  text-decoration: none;
++++  transition: color var(--transition-fast);
++++}
++++
++++a:hover {
++++  color: var(--color-accent-primary-hover);
++++}
++++
++++a:focus {
++++  outline: var(--focus-outline);
++++  outline-offset: var(--focus-outline-offset);
++++}
++++
++++/* Lists */
++++ul, ol {
++++  list-style-position: inside;
++++  margin-bottom: var(--spacing-md);
++++}
++++
++++/* Images */
++++img {
++++  max-width: 100%;
++++  height: auto;
++++  display: block;
++++}
++++
++++/* Buttons Base */
++++button {
++++  font-family: inherit;
++++  font-size: inherit;
++++  cursor: pointer;
++++  border: none;
++++  background: none;
++++  color: inherit;
++++}
++++
++++button:focus {
++++  outline: var(--focus-outline);
++++  outline-offset: var(--focus-outline-offset);
++++}
++++
++++button:disabled {
++++  cursor: not-allowed;
++++  opacity: 0.6;
++++}
++++
++++/* Form Elements Base */
++++input, textarea, select {
++++  font-family: inherit;
++++  font-size: var(--font-size-base);
++++  color: var(--color-text-primary);
++++  background-color: var(--color-bg-elevated);
++++  border: 1px solid rgba(255, 255, 255, 0.1);
++++  border-radius: var(--radius-md);
++++  padding: var(--spacing-sm) var(--spacing-md);
++++  width: 100%;
++++  transition: border-color var(--transition-fast), box-shadow var(--transition-fast);
++++}
++++
++++input:focus, textarea:focus, select:focus {
++++  outline: none;
++++  border-color: var(--color-accent-primary);
++++  box-shadow: 0 0 0 3px rgba(0, 229, 255, 0.2);
++++}
++++
++++input::placeholder, textarea::placeholder {
++++  color: var(--color-text-muted);
++++}
++++
++++label {
++++  display: block;
++++  font-weight: var(--font-weight-medium);
++++  margin-bottom: var(--spacing-xs);
++++  color: var(--color-text-secondary);
++++}
++++
++++/* Container */
++++.container {
++++  width: 100%;
++++  max-width: var(--container-max-width);
++++  margin-left: auto;
++++  margin-right: auto;
++++  padding-left: var(--spacing-lg);
++++  padding-right: var(--spacing-lg);
++++}
++++
++++/* Utility Classes */
++++.sr-only {
++++  position: absolute;
++++  width: 1px;
++++  height: 1px;
++++  padding: 0;
++++  margin: -1px;
++++  overflow: hidden;
++++  clip: rect(0, 0, 0, 0);
++++  white-space: nowrap;
++++  border-width: 0;
++++}
++++
++++.skip-link {
++++  position: absolute;
++++  top: -40px;
++++  left: 0;
++++  background: var(--color-accent-primary);
++++  color: var(--color-bg-primary);
++++  padding: var(--spacing-sm) var(--spacing-md);
++++  border-radius: var(--radius-md);
++++  font-weight: var(--font-weight-semibold);
++++  z-index: 9999;
++++}
++++
++++.skip-link:focus {
++++  top: var(--spacing-md);
++++  left: var(--spacing-md);
++++}
++++
++++.text-center {
++++  text-align: center;
++++}
++++
++++.text-muted {
++++  color: var(--color-text-muted);
++++}
++++
++++/* Focus visible polyfill for keyboard users */
++++.js-focus-visible :focus:not(.focus-visible) {
++++  outline: none;
++++}
++++
++++/* Loading State */
++++.loading {
++++  display: inline-block;
++++  width: 1em;
++++  height: 1em;
++++  border: 2px solid var(--color-accent-primary);
++++  border-radius: 50%;
++++  border-top-color: transparent;
++++  animation: spin 0.8s linear infinite;
++++}
++++
++++@keyframes spin {
++++  to { transform: rotate(360deg); }
++++}
++++
++++/* Responsive Typography */
++++@media (max-width: 768px) {
++++  html {
++++    font-size: 14px;
++++  }
++++  
++++  h1 {
++++    font-size: var(--font-size-4xl);
++++  }
++++  
++++  h2 {
++++    font-size: var(--font-size-3xl);
++++  }
++++}
++++
++++
++++================================================================================
++++FILE: components.css
++++PATH: ./frontend/styles/components.css
++++TYPE: CSS
++++SIZE: 13,966 bytes
++++================================================================================
++++
++++# ==================== frontend/styles/components.css ====================
++++/* components.css - WarpInsight Reusable Components */
++++/* Path: frontend/src/styles/components.css */
++++
++++/* ==================== BUTTONS ==================== */
++++
++++/* Base Button Styles */
++++.btn {
++++  display: inline-flex;
++++  align-items: center;
++++  justify-content: center;
++++  gap: var(--spacing-sm);
++++  padding: var(--spacing-md) var(--spacing-xl);
++++  font-size: var(--font-size-base);
++++  font-weight: var(--font-weight-semibold);
++++  line-height: 1;
++++  border-radius: var(--radius-lg);
++++  transition: all var(--transition-base);
++++  text-decoration: none;
++++  border: none;
++++  cursor: pointer;
++++  white-space: nowrap;
++++}
++++
++++.btn:disabled {
++++  cursor: not-allowed;
++++  opacity: 0.5;
++++}
++++
++++/* Primary Button */
++++.btn-primary {
++++  background: linear-gradient(135deg, var(--color-accent-primary) 0%, var(--color-accent-secondary) 100%);
++++  color: var(--color-bg-primary);
++++  box-shadow: var(--shadow-glow);
++++}
++++
++++.btn-primary:hover:not(:disabled) {
++++  transform: translateY(-2px);
++++  box-shadow: 0 0 30px rgba(0, 229, 255, 0.5);
++++}
++++
++++.btn-primary:active:not(:disabled) {
++++  transform: translateY(0);
++++}
++++
++++/* Secondary Button */
++++.btn-secondary {
++++  background-color: transparent;
++++  color: var(--color-accent-primary);
++++  border: 2px solid var(--color-accent-primary);
++++}
++++
++++.btn-secondary:hover:not(:disabled) {
++++  background-color: rgba(0, 229, 255, 0.1);
++++  border-color: var(--color-accent-primary-hover);
++++  color: var(--color-accent-primary-hover);
++++}
++++
++++/* Ghost Button */
++++.btn-ghost {
++++  background-color: transparent;
++++  color: var(--color-text-secondary);
++++  padding: var(--spacing-sm) var(--spacing-md);
++++}
++++
++++.btn-ghost:hover:not(:disabled) {
++++  color: var(--color-accent-primary);
++++  background-color: rgba(0, 229, 255, 0.05);
++++}
++++
++++/* Danger Button */
++++.btn-danger {
++++  background: linear-gradient(135deg, #FF6B6B 0%, #EE5A6F 100%);
++++  color: white;
++++}
++++
++++.btn-danger:hover:not(:disabled) {
++++  transform: translateY(-2px);
++++  box-shadow: 0 0 20px rgba(255, 107, 107, 0.4);
++++}
++++
++++/* Success Button */
++++.btn-success {
++++  background: linear-gradient(135deg, #00E676 0%, #00C853 100%);
++++  color: var(--color-bg-primary);
++++}
++++
++++.btn-success:hover:not(:disabled) {
++++  transform: translateY(-2px);
++++  box-shadow: 0 0 20px rgba(0, 230, 118, 0.4);
++++}
++++
++++/* Button Sizes */
++++.btn-sm {
++++  padding: var(--spacing-sm) var(--spacing-md);
++++  font-size: var(--font-size-sm);
++++}
++++
++++.btn-lg {
++++  padding: var(--spacing-lg) var(--spacing-2xl);
++++  font-size: var(--font-size-lg);
++++}
++++
++++/* Button full width */
++++.btn-block {
++++  width: 100%;
++++}
++++
++++/* ==================== NAVBAR ==================== */
++++
++++.navbar {
++++  position: fixed;
++++  top: 0;
++++  left: 0;
++++  right: 0;
++++  height: var(--header-height);
++++  background-color: rgba(7, 17, 34, 0.9);
++++  backdrop-filter: blur(10px);
++++  border-bottom: 1px solid rgba(255, 255, 255, 0.05);
++++  z-index: var(--z-sticky);
++++}
++++
++++.navbar-container {
++++  display: flex;
++++  align-items: center;
++++  justify-content: space-between;
++++  height: 100%;
++++}
++++
++++.navbar-brand {
++++  display: flex;
++++  align-items: center;
++++  gap: var(--spacing-sm);
++++  font-size: var(--font-size-xl);
++++  font-weight: var(--font-weight-bold);
++++  color: var(--color-text-primary);
++++  text-decoration: none;
++++}
++++
++++.navbar-brand:hover {
++++  color: var(--color-accent-primary);
++++}
++++
++++.navbar-nav {
++++  display: flex;
++++  align-items: center;
++++  gap: var(--spacing-lg);
++++  list-style: none;
++++  margin: 0;
++++}
++++
++++.navbar-link {
++++  color: var(--color-text-secondary);
++++  font-weight: var(--font-weight-medium);
++++  transition: color var(--transition-fast);
++++  padding: var(--spacing-sm) var(--spacing-md);
++++  border-radius: var(--radius-md);
++++}
++++
++++.navbar-link:hover {
++++  color: var(--color-accent-primary);
++++  background-color: rgba(0, 229, 255, 0.05);
++++}
++++
++++/* Mobile Menu Toggle */
++++.navbar-toggle {
++++  display: none;
++++  flex-direction: column;
++++  gap: 4px;
++++  padding: var(--spacing-sm);
++++  background: transparent;
++++  border: none;
++++  cursor: pointer;
++++}
++++
++++.navbar-toggle span {
++++  display: block;
++++  width: 24px;
++++  height: 2px;
++++  background-color: var(--color-text-primary);
++++  transition: all var(--transition-fast);
++++}
++++
++++@media (max-width: 768px) {
++++  .navbar-nav {
++++    position: fixed;
++++    top: var(--header-height);
++++    left: 0;
++++    right: 0;
++++    flex-direction: column;
++++    background-color: var(--color-bg-secondary);
++++    padding: var(--spacing-lg);
++++    gap: var(--spacing-md);
++++    transform: translateY(-100%);
++++    opacity: 0;
++++    visibility: hidden;
++++    transition: all var(--transition-base);
++++  }
++++  
++++  .navbar-nav.active {
++++    transform: translateY(0);
++++    opacity: 1;
++++    visibility: visible;
++++  }
++++  
++++  .navbar-toggle {
++++    display: flex;
++++  }
++++}
++++
++++/* ==================== HERO SECTION ==================== */
++++
++++.hero {
++++  min-height: 100vh;
++++  display: flex;
++++  align-items: center;
++++  justify-content: center;
++++  text-align: center;
++++  padding: var(--spacing-4xl) var(--spacing-lg);
++++  position: relative;
++++  overflow: hidden;
++++}
++++
++++.hero-content {
++++  position: relative;
++++  z-index: var(--z-base);
++++  max-width: 900px;
++++}
++++
++++.hero-headline {
++++  font-size: var(--font-size-5xl);
++++  margin-bottom: var(--spacing-lg);
++++  background: linear-gradient(135deg, var(--color-text-primary) 0%, var(--color-accent-primary) 100%);
++++  -webkit-background-clip: text;
++++  -webkit-text-fill-color: transparent;
++++  background-clip: text;
++++}
++++
++++.hero-subheadline {
++++  font-size: var(--font-size-xl);
++++  color: var(--color-text-secondary);
++++  margin-bottom: var(--spacing-2xl);
++++  line-height: var(--line-height-relaxed);
++++}
++++
++++.hero-cta {
++++  display: flex;
++++  gap: var(--spacing-lg);
++++  justify-content: center;
++++  flex-wrap: wrap;
++++}
++++
++++/* Animated Background Particles */
++++.hero-particles {
++++  position: absolute;
++++  top: 0;
++++  left: 0;
++++  width: 100%;
++++  height: 100%;
++++  pointer-events: none;
++++  overflow: hidden;
++++}
++++
++++.particle {
++++  position: absolute;
++++  width: 2px;
++++  height: 2px;
++++  background-color: var(--color-accent-primary);
++++  border-radius: 50%;
++++  opacity: 0.3;
++++  animation: float 20s infinite ease-in-out;
++++}
++++
++++@keyframes float {
++++  0%, 100% {
++++    transform: translate(0, 0);
++++  }
++++  25% {
++++    transform: translate(20px, -20px);
++++  }
++++  50% {
++++    transform: translate(-20px, 20px);
++++  }
++++  75% {
++++    transform: translate(20px, 20px);
++++  }
++++}
++++
++++@media (max-width: 768px) {
++++  .hero-headline {
++++    font-size: var(--font-size-4xl);
++++  }
++++  
++++  .hero-subheadline {
++++    font-size: var(--font-size-lg);
++++  }
++++  
++++  .hero-cta {
++++    flex-direction: column;
++++  }
++++}
++++
++++/* ==================== FORMS ==================== */
++++
++++.form-group {
++++  margin-bottom: var(--spacing-lg);
++++}
++++
++++.form-label {
++++  display: block;
++++  font-weight: var(--font-weight-medium);
++++  margin-bottom: var(--spacing-xs);
++++  color: var(--color-text-secondary);
++++}
++++
++++.form-input,
++++.form-textarea,
++++.form-select {
++++  width: 100%;
++++  padding: var(--spacing-md);
++++  background-color: var(--color-bg-elevated);
++++  border: 1px solid rgba(255, 255, 255, 0.1);
++++  border-radius: var(--radius-md);
++++  color: var(--color-text-primary);
++++  font-size: var(--font-size-base);
++++  transition: all var(--transition-fast);
++++}
++++
++++.form-input:focus,
++++.form-textarea:focus,
++++.form-select:focus {
++++  border-color: var(--color-accent-primary);
++++  box-shadow: 0 0 0 3px rgba(0, 229, 255, 0.2);
++++  outline: none;
++++}
++++
++++.form-textarea {
++++  min-height: 120px;
++++  resize: vertical;
++++}
++++
++++.form-error {
++++  color: var(--color-error);
++++  font-size: var(--font-size-sm);
++++  margin-top: var(--spacing-xs);
++++  display: flex;
++++  align-items: center;
++++  gap: var(--spacing-xs);
++++}
++++
++++.form-help {
++++  color: var(--color-text-muted);
++++  font-size: var(--font-size-sm);
++++  margin-top: var(--spacing-xs);
++++}
++++
++++.form-checkbox,
++++.form-radio {
++++  display: flex;
++++  align-items: center;
++++  gap: var(--spacing-sm);
++++  cursor: pointer;
++++}
++++
++++.form-checkbox input,
++++.form-radio input {
++++  width: auto;
++++  cursor: pointer;
++++}
++++
++++/* Invalid state */
++++.form-input.invalid,
++++.form-textarea.invalid,
++++.form-select.invalid {
++++  border-color: var(--color-error);
++++  border-width: 2px;
++++}
++++
++++.form-input.invalid:focus,
++++.form-textarea.invalid:focus,
++++.form-select.invalid:focus {
++++  box-shadow: 0 0 0 3px rgba(255, 107, 107, 0.2);
++++}
++++
++++/* Valid state */
++++.form-input.valid,
++++.form-textarea.valid,
++++.form-select.valid {
++++  border-color: var(--color-success);
++++}
++++
++++/* ==================== CARDS ==================== */
++++
++++.card {
++++  background-color: var(--color-bg-elevated);
++++  border: 1px solid rgba(255, 255, 255, 0.05);
++++  border-radius: var(--radius-xl);
++++  padding: var(--spacing-xl);
++++  box-shadow: var(--shadow-lg);
++++}
++++
++++.card-header {
++++  margin-bottom: var(--spacing-lg);
++++  padding-bottom: var(--spacing-lg);
++++  border-bottom: 1px solid rgba(255, 255, 255, 0.05);
++++}
++++
++++.card-title {
++++  font-size: var(--font-size-2xl);
++++  font-weight: var(--font-weight-bold);
++++  color: var(--color-text-primary);
++++  margin-bottom: 0;
++++}
++++
++++.card-body {
++++  color: var(--color-text-secondary);
++++}
++++
++++.card-footer {
++++  margin-top: var(--spacing-lg);
++++  padding-top: var(--spacing-lg);
++++  border-top: 1px solid rgba(255, 255, 255, 0.05);
++++}
++++
++++/* ==================== MODALS ==================== */
++++
++++.modal-backdrop {
++++  position: fixed;
++++  top: 0;
++++  left: 0;
++++  right: 0;
++++  bottom: 0;
++++  background-color: rgba(0, 0, 0, 0.8);
++++  backdrop-filter: blur(4px);
++++  z-index: var(--z-modal-backdrop);
++++  display: flex;
++++  align-items: center;
++++  justify-content: center;
++++  padding: var(--spacing-lg);
++++  animation: fadeIn 0.2s ease-out;
++++}
++++
++++@keyframes fadeIn {
++++  from {
++++    opacity: 0;
++++  }
++++  to {
++++    opacity: 1;
++++  }
++++}
++++
++++.modal {
++++  background-color: var(--color-bg-elevated);
++++  border: 1px solid rgba(255, 255, 255, 0.1);
++++  border-radius: var(--radius-xl);
++++  max-width: 600px;
++++  width: 100%;
++++  max-height: 90vh;
++++  overflow-y: auto;
++++  box-shadow: var(--shadow-xl);
++++  position: relative;
++++  z-index: var(--z-modal);
++++  animation: slideUp 0.3s ease-out;
++++}
++++
++++@keyframes slideUp {
++++  from {
++++    opacity: 0;
++++    transform: translateY(20px);
++++  }
++++  to {
++++    opacity: 1;
++++    transform: translateY(0);
++++  }
++++}
++++
++++.modal-sm {
++++  max-width: 400px;
++++}
++++
++++.modal-lg {
++++  max-width: 800px;
++++}
++++
++++.modal-xl {
++++  max-width: 1200px;
++++}
++++
++++.modal-header {
++++  padding: var(--spacing-xl);
++++  border-bottom: 1px solid rgba(255, 255, 255, 0.05);
++++  display: flex;
++++  align-items: center;
++++  justify-content: space-between;
++++}
++++
++++.modal-title {
++++  font-size: var(--font-size-2xl);
++++  font-weight: var(--font-weight-bold);
++++  margin: 0;
++++}
++++
++++.modal-close {
++++  background: transparent;
++++  border: none;
++++  color: var(--color-text-muted);
++++  cursor: pointer;
++++  font-size: var(--font-size-2xl);
++++  line-height: 1;
++++  padding: var(--spacing-xs);
++++  transition: color var(--transition-fast);
++++}
++++
++++.modal-close:hover {
++++  color: var(--color-text-primary);
++++}
++++
++++.modal-body {
++++  padding: var(--spacing-xl);
++++}
++++
++++.modal-footer {
++++  padding: var(--spacing-xl);
++++  border-top: 1px solid rgba(255, 255, 255, 0.05);
++++  display: flex;
++++  justify-content: flex-end;
++++  gap: var(--spacing-md);
++++}
++++
++++/* ==================== TOASTS / STATUS BANNERS ==================== */
++++
++++.toast-container {
++++  position: fixed;
++++  bottom: var(--spacing-lg);
++++  right: var(--spacing-lg);
++++  z-index: var(--z-toast);
++++  display: flex;
++++  flex-direction: column;
++++  gap: var(--spacing-md);
++++  pointer-events: none;
++++}
++++
++++.toast {
++++  background-color: var(--color-bg-elevated);
++++  border: 1px solid rgba(255, 255, 255, 0.1);
++++  border-radius: var(--radius-lg);
++++  padding: var(--spacing-md) var(--spacing-lg);
++++  box-shadow: var(--shadow-xl);
++++  min-width: 300px;
++++  max-width: 400px;
++++  animation: slideIn 0.3s ease-out;
++++  pointer-events: all;
++++  display: flex;
++++  align-items: flex-start;
++++  gap: var(--spacing-md);
++++}
++++
++++@keyframes slideIn {
++++  from {
++++    transform: translateX(400px);
++++    opacity: 0;
++++  }
++++  to {
++++    transform: translateX(0);
++++    opacity: 1;
++++  }
++++}
++++
++++.toast.toast-exit {
++++  animation: slideOut 0.3s ease-out forwards;
++++}
++++
++++@keyframes slideOut {
++++  from {
++++    transform: translateX(0);
++++    opacity: 1;
++++  }
++++  to {
++++    transform: translateX(400px);
++++    opacity: 0;
++++  }
++++}
++++
++++.toast-success {
++++  border-left: 4px solid var(--color-success);
++++}
++++
++++.toast-error {
++++  border-left: 4px solid var(--color-error);
++++}
++++
++++.toast-warning {
++++  border-left: 4px solid var(--color-warning);
++++}
++++
++++.toast-info {
++++  border-left: 4px solid var(--color-accent-primary);
++++}
++++
++++.toast-content {
++++  flex: 1;
++++}
++++
++++.toast-title {
++++  font-weight: var(--font-weight-semibold);
++++  margin-bottom: var(--spacing-xs);
++++  color: var(--color-text-primary);
++++}
++++
++++.toast-message {
++++  color: var(--color-text-secondary);
++++  font-size: var(--font-size-sm);
++++}
++++
++++.toast-close {
++++  background: transparent;
++++  border: none;
++++  color: var(--color-text-muted);
++++  cursor: pointer;
++++  padding: 0;
++++  font-size: var(--font-size-lg);
++++  line-height: 1;
++++  transition: color var(--transition-fast);
++++}
++++
++++.toast-close:hover {
++++  color: var(--color-text-primary);
++++}
++++
++++/* ==================== SPINNER / LOADER ==================== */
++++
++++.spinner {
++++  display: inline-block;
++++  width: 2rem;
++++  height: 2rem;
++++  border: 3px solid rgba(255, 255, 255, 0.3);
++++  border-top-color: var(--color-accent-primary);
++++  border-radius: 50%;
++++  animation: spin 0.8s linear infinite;
++++}
++++
++++.spinner-sm {
++++  width: 1rem;
++++  height: 1rem;
++++  border-width: 2px;
++++}
++++
++++.spinner-lg {
++++  width: 3rem;
++++  height: 3rem;
++++  border-width: 4px;
++++}
++++
++++@keyframes spin {
++++  to { transform: rotate(360deg); }
++++}
++++
++++/* Center spinner */
++++.spinner-center {
++++  display: flex;
++++  align-items: center;
++++  justify-content: center;
++++  min-height: 200px;
++++}
++++
++++/* ==================== FOOTER ==================== */
++++
++++.footer {
++++  background-color: var(--color-bg-secondary);
++++  border-top: 1px solid rgba(255, 255, 255, 0.05);
++++  padding: var(--spacing-2xl) 0;
++++  margin-top: var(--spacing-4xl);
++++}
++++
++++.footer-content {
++++  display: flex;
++++  justify-content: space-between;
++++  align-items: center;
++++  flex-wrap: wrap;
++++  gap: var(--spacing-lg);
++++}
++++
++++.footer-text {
++++  color: var(--color-text-muted);
++++  font-size: var(--font-size-sm);
++++}
++++
++++.footer-text p {
++++  margin: 0;
++++}
++++
++++.footer-links {
++++  display: flex;
++++  gap: var(--spacing-lg);
++++  list-style: none;
++++  margin: 0;
++++}
++++
++++.footer-link {
++++  color: var(--color-text-muted);
++++  font-size: var(--font-size-sm);
++++  transition: color var(--transition-fast);
++++}
++++
++++.footer-link:hover {
++++  color: var(--color-accent-primary);
++++}
++++
++++@media (max-width: 768px) {
++++  .footer-content {
++++    flex-direction: column;
++++    text-align: center;
++++  }
++++  
++++  .footer-links {
++++    flex-direction: column;
++++    align-items: center;
++++    gap: var(--spacing-md);
++++  }
++++}
++++
++++
++++================================================================================
++++FILE: variables.css
++++PATH: ./frontend/styles/variables.css
++++TYPE: CSS
++++SIZE: 3,161 bytes
++++================================================================================
++++
++++# ==================== frontend/styles/variables.css ====================
++++/* ./frontend/styles/variables.css - WarpInsight Design Tokens */
++++
++++:root {
++++  /* Colors - Futuristic Dark Theme */
++++  --color-bg-primary: #071122;
++++  --color-bg-secondary: #0a1929;
++++  --color-bg-elevated: #0d2138;
++++  
++++  --color-accent-primary: #00E5FF;
++++  --color-accent-primary-hover: #00B4D8;
++++  --color-accent-secondary: #7C4DFF;
++++  --color-accent-secondary-hover: #6A3DE8;
++++  
++++  --color-text-primary: #E6F0FF;
++++  --color-text-secondary: #A0B4D0;
++++  --color-text-muted: #6B8099;
++++  
++++  --color-error: #FF6B6B;
++++  --color-success: #00E676;
++++  --color-warning: #FFB74D;
++++  
++++  /* Typography */
++++  --font-family-primary: -apple-system, BlinkMacSystemFont, 'Segoe UI', 'Roboto', 'Oxygen', 'Ubuntu', 'Cantarell', sans-serif;
++++  --font-family-heading: 'Inter', var(--font-family-primary);
++++  
++++  --font-size-xs: 0.75rem;    /* 12px */
++++  --font-size-sm: 0.875rem;   /* 14px */
++++  --font-size-base: 1rem;     /* 16px */
++++  --font-size-lg: 1.125rem;   /* 18px */
++++  --font-size-xl: 1.25rem;    /* 20px */
++++  --font-size-2xl: 1.5rem;    /* 24px */
++++  --font-size-3xl: 1.875rem;  /* 30px */
++++  --font-size-4xl: 2.25rem;   /* 36px */
++++  --font-size-5xl: 3rem;      /* 48px */
++++  
++++  --font-weight-normal: 400;
++++  --font-weight-medium: 500;
++++  --font-weight-semibold: 600;
++++  --font-weight-bold: 700;
++++  
++++  --line-height-tight: 1.25;
++++  --line-height-normal: 1.5;
++++  --line-height-relaxed: 1.75;
++++  
++++  /* Spacing */
++++  --spacing-xs: 0.25rem;   /* 4px */
++++  --spacing-sm: 0.5rem;    /* 8px */
++++  --spacing-md: 1rem;      /* 16px */
++++  --spacing-lg: 1.5rem;    /* 24px */
++++  --spacing-xl: 2rem;      /* 32px */
++++  --spacing-2xl: 3rem;     /* 48px */
++++  --spacing-3xl: 4rem;     /* 64px */
++++  --spacing-4xl: 6rem;     /* 96px */
++++  
++++  /* Border Radius */
++++  --radius-sm: 0.25rem;    /* 4px */
++++  --radius-md: 0.5rem;     /* 8px */
++++  --radius-lg: 0.75rem;    /* 12px */
++++  --radius-xl: 1rem;       /* 16px */
++++  --radius-full: 9999px;
++++  
++++  /* Shadows */
++++  --shadow-sm: 0 1px 2px 0 rgba(0, 0, 0, 0.3);
++++  --shadow-md: 0 4px 6px -1px rgba(0, 0, 0, 0.4);
++++  --shadow-lg: 0 10px 15px -3px rgba(0, 0, 0, 0.5);
++++  --shadow-xl: 0 20px 25px -5px rgba(0, 0, 0, 0.6);
++++  --shadow-glow: 0 0 20px rgba(0, 229, 255, 0.3);
++++  
++++  /* Transitions */
++++  --transition-fast: 150ms ease-in-out;
++++  --transition-base: 200ms ease-in-out;
++++  --transition-slow: 300ms ease-in-out;
++++  
++++  /* Z-index layers */
++++  --z-base: 1;
++++  --z-dropdown: 1000;
++++  --z-sticky: 1100;
++++  --z-modal-backdrop: 1200;
++++  --z-modal: 1300;
++++  --z-toast: 1400;
++++  
++++  /* Layout */
++++  --container-max-width: 1280px;
++++  --header-height: 4rem;
++++  
++++  /* Focus outline */
++++  --focus-outline: 2px solid var(--color-accent-primary);
++++  --focus-outline-offset: 2px;
++++}
++++
++++/* Reduced motion preferences */
++++@media (prefers-reduced-motion: reduce) {
++++  :root {
++++    --transition-fast: 0ms;
++++    --transition-base: 0ms;
++++    --transition-slow: 0ms;
++++  }
++++  
++++  * {
++++    animation-duration: 0.01ms !important;
++++    animation-iteration-count: 1 !important;
++++    transition-duration: 0.01ms !important;
++++  }
++++}
++++
++++/* High contrast mode adjustments */
++++@media (prefers-contrast: high) {
++++  :root {
++++    --color-text-primary: #FFFFFF;
++++    --color-bg-primary: #000000;
++++    --focus-outline: 3px solid var(--color-accent-primary);
++++  }
++++}
++++
++++
++++================================================================================
++++FILE: welcome.css
++++PATH: ./frontend/styles/welcome.css
++++TYPE: CSS
++++SIZE: 4,337 bytes
++++================================================================================
++++
++++# ==================== frontend/styles/welcome.css ====================
++++/* ./frontend/styles/welcome.css - WarpInsight Welcome Page Specific Styles */
++++
++++/* ==================== FEATURES SECTION ==================== */
++++
++++.features-section {
++++  padding: var(--spacing-4xl) 0;
++++  background: linear-gradient(180deg, transparent 0%, var(--color-bg-secondary) 100%);
++++}
++++
++++.features-section h2 {
++++  margin-bottom: var(--spacing-3xl);
++++  font-size: var(--font-size-4xl);
++++  background: linear-gradient(135deg, var(--color-text-primary) 0%, var(--color-accent-primary) 100%);
++++  -webkit-background-clip: text;
++++  -webkit-text-fill-color: transparent;
++++  background-clip: text;
++++}
++++
++++.features-grid {
++++  display: grid;
++++  grid-template-columns: repeat(auto-fit, minmax(300px, 1fr));
++++  gap: var(--spacing-xl);
++++  margin-top: var(--spacing-3xl);
++++}
++++
++++.feature-card {
++++  text-align: center;
++++  transition: transform var(--transition-base), box-shadow var(--transition-base);
++++  border: 1px solid rgba(255, 255, 255, 0.05);
++++}
++++
++++.feature-card:hover {
++++  transform: translateY(-4px);
++++  box-shadow: var(--shadow-glow);
++++  border-color: rgba(0, 229, 255, 0.2);
++++}
++++
++++.feature-icon {
++++  font-size: 3rem;
++++  margin-bottom: var(--spacing-lg);
++++  display: block;
++++}
++++
++++.feature-title {
++++  font-size: var(--font-size-xl);
++++  margin-bottom: var(--spacing-md);
++++  color: var(--color-text-primary);
++++}
++++
++++.feature-description {
++++  color: var(--color-text-secondary);
++++  line-height: var(--line-height-relaxed);
++++  margin-bottom: 0;
++++}
++++
++++/* ==================== SOCIAL PROOF SECTION ==================== */
++++
++++.social-proof-section {
++++  padding: var(--spacing-4xl) 0;
++++  background-color: var(--color-bg-secondary);
++++}
++++
++++.social-proof-section h2 {
++++  margin-bottom: var(--spacing-3xl);
++++  font-size: var(--font-size-4xl);
++++}
++++
++++.testimonials-grid {
++++  display: grid;
++++  grid-template-columns: repeat(auto-fit, minmax(300px, 1fr));
++++  gap: var(--spacing-xl);
++++  margin-top: var(--spacing-3xl);
++++}
++++
++++.testimonial-card {
++++  display: flex;
++++  flex-direction: column;
++++  gap: var(--spacing-lg);
++++  border-left: 3px solid var(--color-accent-primary);
++++}
++++
++++.testimonial-quote {
++++  font-size: var(--font-size-lg);
++++  font-style: italic;
++++  color: var(--color-text-secondary);
++++  line-height: var(--line-height-relaxed);
++++  margin: 0;
++++}
++++
++++.testimonial-quote p {
++++  margin: 0;
++++}
++++
++++.testimonial-author {
++++  display: flex;
++++  flex-direction: column;
++++  gap: var(--spacing-xs);
++++}
++++
++++.testimonial-author cite {
++++  font-style: normal;
++++}
++++
++++.testimonial-author strong {
++++  color: var(--color-text-primary);
++++  font-weight: var(--font-weight-semibold);
++++  display: block;
++++}
++++
++++.testimonial-role {
++++  color: var(--color-text-muted);
++++  font-size: var(--font-size-sm);
++++  display: block;
++++}
++++
++++/* ==================== CTA SECTION ==================== */
++++
++++.cta-section {
++++  padding: var(--spacing-4xl) 0;
++++  background: radial-gradient(circle at center, rgba(0, 229, 255, 0.05) 0%, transparent 70%);
++++}
++++
++++.cta-section h2 {
++++  font-size: var(--font-size-4xl);
++++  margin-bottom: var(--spacing-lg);
++++}
++++
++++.cta-description {
++++  font-size: var(--font-size-xl);
++++  color: var(--color-text-secondary);
++++  margin-bottom: var(--spacing-2xl);
++++  max-width: 600px;
++++  margin-left: auto;
++++  margin-right: auto;
++++}
++++
++++.cta-buttons {
++++  display: flex;
++++  gap: var(--spacing-lg);
++++  justify-content: center;
++++  flex-wrap: wrap;
++++}
++++
++++/* ==================== RESPONSIVE ADJUSTMENTS ==================== */
++++
++++@media (max-width: 768px) {
++++  .features-section,
++++  .social-proof-section,
++++  .cta-section {
++++    padding: var(--spacing-3xl) 0;
++++  }
++++  
++++  .features-section h2,
++++  .social-proof-section h2,
++++  .cta-section h2 {
++++    font-size: var(--font-size-3xl);
++++  }
++++  
++++  .features-grid,
++++  .testimonials-grid {
++++    grid-template-columns: 1fr;
++++    gap: var(--spacing-lg);
++++  }
++++  
++++  .cta-description {
++++    font-size: var(--font-size-lg);
++++  }
++++  
++++  .cta-buttons {
++++    flex-direction: column;
++++    width: 100%;
++++  }
++++  
++++  .cta-buttons .btn {
++++    width: 100%;
++++  }
++++}
++++
++++/* ==================== ANIMATIONS ==================== */
++++
++++@keyframes fadeInUp {
++++  from {
++++    opacity: 0;
++++    transform: translateY(30px);
++++  }
++++  to {
++++    opacity: 1;
++++    transform: translateY(0);
++++  }
++++}
++++
++++/* Add fade-in animation to sections when they come into view */
++++.features-section,
++++.social-proof-section,
++++.cta-section {
++++  animation: fadeInUp 0.6s ease-out;
++++}
++++
++++@media (prefers-reduced-motion: reduce) {
++++  .features-section,
++++  .social-proof-section,
++++  .cta-section {
++++    animation: none;
++++  }
++++  
++++  .feature-card:hover {
++++    transform: none;
++++  }
++++}
++++
++++
++++================================================================================
++++FILE: a11y.jsx
++++PATH: ./frontend/utils/a11y.jsx
++++TYPE: Unknown
++++SIZE: 6,080 bytes
++++================================================================================
++++
++++# ==================== frontend/utils/a11y.jsx ====================
++++// .frontend/utils/a11y.js - WarpInsight Accessibility Utilities
++++
++++/**
++++ * Announce message to screen readers using aria-live region
++++ * @param {string} message - Message to announce
++++ * @param {string} priority - 'polite' or 'assertive'
++++ */
++++export function announceToScreenReader(message, priority = 'polite') {
++++  const announcement = document.getElementById('screen-reader-announcements');
++++  if (!announcement) {
++++    console.warn('Screen reader announcement region not found');
++++    return;
++++  }
++++  
++++  announcement.setAttribute('aria-live', priority);
++++  announcement.textContent = message;
++++  
++++  // Clear after announcement
++++  setTimeout(() => {
++++    announcement.textContent = '';
++++  }, 1000);
++++}
++++
++++/**
++++ * Trap focus within a container (for modals)
++++ * @param {HTMLElement} container - Container element
++++ * @returns {Function} Cleanup function
++++ */
++++export function trapFocus(container) {
++++  const focusableElements = container.querySelectorAll(
++++    'a[href], button:not([disabled]), textarea:not([disabled]), input:not([disabled]), select:not([disabled]), [tabindex]:not([tabindex="-1"])'
++++  );
++++  
++++  const firstFocusable = focusableElements[0];
++++  const lastFocusable = focusableElements[focusableElements.length - 1];
++++  
++++  function handleTabKey(e) {
++++    if (e.key !== 'Tab') return;
++++    
++++    if (e.shiftKey) {
++++      // Shift + Tab
++++      if (document.activeElement === firstFocusable) {
++++        e.preventDefault();
++++        lastFocusable.focus();
++++      }
++++    } else {
++++      // Tab
++++      if (document.activeElement === lastFocusable) {
++++        e.preventDefault();
++++        firstFocusable.focus();
++++      }
++++    }
++++  }
++++  
++++  container.addEventListener('keydown', handleTabKey);
++++  
++++  // Focus first element
++++  if (firstFocusable) {
++++    firstFocusable.focus();
++++  }
++++  
++++  // Return cleanup function
++++  return () => {
++++    container.removeEventListener('keydown', handleTabKey);
++++  };
++++}
++++
++++/**
++++ * Manage focus when opening/closing modals
++++ * @param {HTMLElement} modal - Modal element
++++ * @param {HTMLElement} trigger - Element that triggered modal
++++ */
++++export function manageFocus(modal, trigger) {
++++  const previouslyFocused = trigger || document.activeElement;
++++  
++++  // Focus modal
++++  modal.focus();
++++  
++++  // Return focus when modal closes
++++  return () => {
++++    if (previouslyFocused && previouslyFocused.focus) {
++++      previouslyFocused.focus();
++++    }
++++  };
++++}
++++
++++/**
++++ * Detect if user is navigating with keyboard
++++ * Adds 'keyboard-user' class to body
++++ */
++++export function detectKeyboardUser() {
++++  let isKeyboardUser = false;
++++  
++++  function handleFirstTab(e) {
++++    if (e.key === 'Tab') {
++++      isKeyboardUser = true;
++++      document.body.classList.add('keyboard-user');
++++      window.removeEventListener('keydown', handleFirstTab);
++++      window.addEventListener('mousedown', handleMouseDown);
++++    }
++++  }
++++  
++++  function handleMouseDown() {
++++    isKeyboardUser = false;
++++    document.body.classList.remove('keyboard-user');
++++    window.removeEventListener('mousedown', handleMouseDown);
++++    window.addEventListener('keydown', handleFirstTab);
++++  }
++++  
++++  window.addEventListener('keydown', handleFirstTab);
++++}
++++
++++/**
++++ * Create accessible tooltip
++++ * @param {HTMLElement} trigger - Element that triggers tooltip
++++ * @param {string} content - Tooltip content
++++ */
++++export function createTooltip(trigger, content) {
++++  const tooltipId = `tooltip-${Math.random().toString(36).substr(2, 9)}`;
++++  
++++  const tooltip = document.createElement('div');
++++  tooltip.id = tooltipId;
++++  tooltip.className = 'tooltip';
++++  tooltip.setAttribute('role', 'tooltip');
++++  tooltip.textContent = content;
++++  tooltip.style.display = 'none';
++++  
++++  document.body.appendChild(tooltip);
++++  trigger.setAttribute('aria-describedby', tooltipId);
++++  
++++  function show() {
++++    tooltip.style.display = 'block';
++++    const triggerRect = trigger.getBoundingClientRect();
++++    tooltip.style.left = `${triggerRect.left + triggerRect.width / 2}px`;
++++    tooltip.style.top = `${triggerRect.top - tooltip.offsetHeight - 8}px`;
++++  }
++++  
++++  function hide() {
++++    tooltip.style.display = 'none';
++++  }
++++  
++++  trigger.addEventListener('mouseenter', show);
++++  trigger.addEventListener('mouseleave', hide);
++++  trigger.addEventListener('focus', show);
++++  trigger.addEventListener('blur', hide);
++++  
++++  return () => {
++++    trigger.removeEventListener('mouseenter', show);
++++    trigger.removeEventListener('mouseleave', hide);
++++    trigger.removeEventListener('focus', show);
++++    trigger.removeEventListener('blur', hide);
++++    tooltip.remove();
++++  };
++++}
++++
++++/**
++++ * Check if prefers-reduced-motion is enabled
++++ * @returns {boolean}
++++ */
++++export function prefersReducedMotion() {
++++  return window.matchMedia('(prefers-reduced-motion: reduce)').matches;
++++}
++++
++++/**
++++ * Check if prefers-high-contrast is enabled
++++ * @returns {boolean}
++++ */
++++export function prefersHighContrast() {
++++  return window.matchMedia('(prefers-contrast: high)').matches;
++++}
++++
++++/**
++++ * Initialize screen reader announcement region
++++ */
++++export function initializeA11yAnnouncements() {
++++  if (document.getElementById('screen-reader-announcements')) {
++++    return; // Already exists
++++  }
++++  
++++  const announcer = document.createElement('div');
++++  announcer.id = 'screen-reader-announcements';
++++  announcer.className = 'sr-only';
++++  announcer.setAttribute('aria-live', 'polite');
++++  announcer.setAttribute('aria-atomic', 'true');
++++  
++++  document.body.appendChild(announcer);
++++}
++++
++++/**
++++ * Handle escape key to close modals
++++ * @param {Function} closeCallback - Function to call when escape is pressed
++++ * @returns {Function} Cleanup function
++++ */
++++export function handleEscapeKey(closeCallback) {
++++  function handleKeyDown(e) {
++++    if (e.key === 'Escape') {
++++      closeCallback();
++++    }
++++  }
++++  
++++  document.addEventListener('keydown', handleKeyDown);
++++  
++++  return () => {
++++    document.removeEventListener('keydown', handleKeyDown);
++++  };
++++}
++++
++++/**
++++ * Ensure element is visible in viewport
++++ * @param {HTMLElement} element - Element to scroll into view
++++ */
++++export function ensureVisible(element) {
++++  if (!element) return;
++++  
++++  const shouldReduceMotion = prefersReducedMotion();
++++  element.scrollIntoView({
++++    behavior: shouldReduceMotion ? 'auto' : 'smooth',
++++    block: 'nearest',
++++    inline: 'nearest'
++++  });
++++}
++++
++++
++++================================================================================
++++FILE: vite.config.js
++++PATH: ./frontend/vite.config.js
++++TYPE: JavaScript
++++SIZE: 1,251 bytes
++++================================================================================
++++
++++# ==================== frontend/vite.config.js ====================
++++// vite.config.js - Vite Configuration for WarpInsight (ES Module)
++++// Path: frontend/vite.config.js
++++
++++import { defineConfig } from 'vite';
++++import react from '@vitejs/plugin-react';
++++import { fileURLToPath } from 'url';
++++import { dirname, resolve } from 'path';
++++
++++const __filename = fileURLToPath(import.meta.url);
++++const __dirname = dirname(__filename);
++++
++++export default defineConfig({
++++  plugins: [react()],
++++  server: {
++++    port: 3000,
++++    open: true,
++++    proxy: {
++++      '/api': {
++++        target: 'http://localhost:8000',
++++        changeOrigin: true,
++++        secure: false,
++++      }
++++    }
++++  },
++++  build: {
++++    outDir: 'dist',
++++    sourcemap: true,
++++    rollupOptions: {
++++      output: {
++++        manualChunks: {
++++          vendor: ['react', 'react-dom', 'react-router-dom'],
++++        }
++++      }
++++    }
++++  },
++++  resolve: {
++++    alias: {
++++      '@': resolve(__dirname, './src'),
++++      '@components': resolve(__dirname, './src/components'),
++++      '@pages': resolve(__dirname, './src/pages'),
++++      '@utils': resolve(__dirname, './src/utils'),
++++      '@styles': resolve(__dirname, './src/styles'),
++++      '@services': resolve(__dirname, './src/services'),
++++      '@constants': resolve(__dirname, './src/constants'),
++++      '@hooks': resolve(__dirname, './src/hooks')
++++    }
++++  }
++++});
++++
++++
++++================================================================================
++++FILE: requirements-dev.txt
++++PATH: ./backend/requirements-dev.txt
++++TYPE: Text
++++SIZE: 394 bytes
++++================================================================================
++++
++++# ==================== backend/requirements-dev.txt ====================
++++# requirements-dev.txt - WarpInsight Development Dependencies
++++# Path: warpinsight/backend/requirements-dev.txt
++++
++++# Include production requirements
++++-r requirements.txt
++++
++++# Testing
++++pytest
++++pytest-asyncio
++++pytest-cov
++++pytest-mock
++++httpx
++++
++++# Code Quality
++++black
++++flake8
++++mypy
++++pylint
++++isort
++++
++++# Documentation
++++mkdocs
++++mkdocs-material
++++
++++# Debugging
++++ipython
++++ipdb
++++
++++# Database tools
++++mongomock
++++
++++# Load testing
++++locustuv 
++++
++++
++++================================================================================
++++FILE: requirements.txt
++++PATH: ./backend/requirements.txt
++++TYPE: Text
++++SIZE: 744 bytes
++++================================================================================
++++
++++# ==================== backend/requirements.txt ====================
++++# requirements.txt - WarpInsight Backend Python Dependencies
++++# Path: warpinsight/backend/requirements.txt
++++
++++# Web Framework
++++fastapi
++++uvicorn[standard]
++++
++++# Database
++++motor
++++pymongo
++++
++++# Authentication & Security
++++python-jose[cryptography]
++++passlib[bcrypt]
++++python-multipart
++++
++++# Environment Variables
++++python-dotenv
++++
++++# Email
++++aiosmtplib
++++
++++# Redis for Caching & Sessions
++++redis
++++
++++# Task Queue (for background jobs)
++++celery
++++
++++# HTTP Client
++++httpx
++++
++++# Validation & Settings
++++pydantic
++++pydantic-settings
++++
++++# CORS Middleware (included with FastAPI but explicit)
++++# fastapi already includes this
++++
++++# Testing (optional - for development)
++++pytest
++++pytest-asyncio
++++pytest-cov
++++
++++# Code Quality (optional - for development)
++++black
++++flake8
++++mypy
++++
++++# Additional utilities
++++python-dateutil
++++pytz
++++
++++
++++================================================================================
++++FILE: WarpInsight - 1 - App Specification for Subscription-Based Page Analysis Service.md
++++PATH: ./docs/WarpInsight - 1 - App Specification for Subscription-Based Page Analysis Service.md
++++TYPE: Markdown
++++SIZE: 18,598 bytes
++++================================================================================
++++
++++# ==================== docs/WarpInsight - 1 - App Specification for Subscription-Based Page Analysis Service.md ====================
++++# App Specification for Subscription-Based Page Analysis Service
++++
++++## Overview
++++This app allows users to subscribe to a service that analyzes web pages using PageSpeed Insights API by URL, sitemap, or CSV upload of URLs. The analysis uses Page Insight or similar tools. Results are stored in a MongoDB database with proper user isolation. Users can then interact with their data through a customized AI-powered chat interface.
++++
++++## Technology Stack
++++- **Frontend**: React (modern, futuristic, simple, accessible)
++++- **Backend**: Python (FastAPI recommended for async support)
++++- **Database**: MongoDB (single collections with userId indexing for multi-tenancy)
++++- **Cache Layer**: Redis (session storage, rate limiting, analysis caching)
++++- **Analysis Tool**: PageSpeed Insights API or equivalent
++++- **Chat/AI**: OpenAI API / Anthropic Claude (configurable)
++++- **Vector Store**: Pinecone/Weaviate (for semantic search over analysis results)
++++- **Queue System**: Celery + Redis or RQ (background job processing)
++++- **Authentication**: JWT-based with multi-factor options
++++- **Accessibility**: WCAG 2.1 AA compliance minimum
++++
++++## Development Phases
++++
++++### Phase 1: MVP (Weeks 1-4)
++++- Basic authentication (email/password)
++++- Single URL analysis
++++- Simple results dashboard
++++- One subscription tier
++++- Manual payment (validate market fit)
++++
++++### Phase 2: Core Features (Weeks 5-8)
++++- CSV upload (batch processing)
++++- Sitemap analysis
++++- Background job processing
++++- Progress tracking
++++- Basic subscription management
++++
++++### Phase 3: Advanced Features (Weeks 9-12)
++++- AI chat interface with RAG
++++- Multiple 2FA methods
++++- Remember device functionality
++++- Advanced subscription tiers
++++
++++### Phase 4: Enterprise Features (Weeks 13+)
++++- Team accounts
++++- API access
++++- White-label options
++++- Advanced analytics
++++
++++## Frontend Requirements
++++
++++### General
++++- Modern, futuristic, but simple UI design
++++- WCAG 2.1 AA accessibility standards minimum
++++- Keyboard navigation for all interactive elements
++++- Screen reader support with proper ARIA labels
++++- Color contrast ratios meeting accessibility guidelines
++++- Responsive design for desktop, tablet, and mobile
++++- Progressive Web App (PWA) considerations
++++
++++### Pages and Features
++++
++++#### 1. Welcome Page
++++- Hero section with value proposition
++++- Buttons for:
++++  - Request More Information
++++  - Request a Demo
++++  - View Subscriptions
++++  - Login
++++  - Create an Account
++++- Feature highlights with accessibility-friendly icons
++++- Social proof / testimonials section
++++
++++#### 2. Request More Information Page
++++- Form to collect user contact info and inquiry details
++++- Fields: Name, Email, Company (optional), Message
++++- Submit button with loading state
++++- Success confirmation with toast notification
++++- Error handling with descriptive messages
++++
++++#### 3. Request a Demo Page
++++- Form to schedule or request a demo
++++- Fields: Name, Email, Company, Preferred Date/Time, Use Case
++++- Calendar picker (accessible)
++++- Submit button with confirmation message
++++- Option for immediate sandbox access (Phase 2+)
++++
++++#### 4. Subscriptions Page
++++- **Subscription Tiers:**
++++  - **Starter**: 100 URL analyses/month, 7-day data retention, email support
++++  - **Professional**: 1,000 URL analyses/month, 30-day retention, chat support, CSV upload
++++  - **Enterprise**: Unlimited analyses, 1-year retention, priority support, API access, team accounts
++++- Visual comparison table (accessible)
++++- Stripe integration for payment
++++- Upgrade/downgrade flows
++++- Usage monitoring dashboard
++++
++++#### 5. Login Page
++++- User login form (email, password)
++++- "Remember this device" checkbox (Phase 3)
++++- Forgot password link
++++- 2FA challenge flow (Phase 3)
++++- Social login options (optional, Phase 4)
++++
++++#### 6. Create Account Page
++++- User registration form (name, email, password, confirm password)
++++- Password strength indicator
++++- Terms of service acceptance
++++- Email verification flow
++++- Validation and error handling
++++- Optional: Company information for trial tier qualification
++++
++++#### 7. Dashboard (Post-login)
++++- **Analysis Submission:**
++++  - Single URL input with validation
++++  - CSV upload (max 10,000 URLs, .csv format)
++++  - Sitemap URL input with auto-discovery
++++- **Job Queue Display:**
++++  - Active analyses with progress bars
++++  - Estimated completion time
++++  - Pause/resume/cancel controls
++++- **Results Summary:**
++++  - Recent analyses with key metrics
++++  - Filterable/sortable table
++++  - Export options (CSV, PDF)
++++  - Historical trend charts
++++- **Usage Statistics:**
++++  - Current month usage vs. limit
++++  - Historical usage graph
++++  - Upgrade prompts when nearing limits
++++
++++#### 8. Customized Chat Interface (Phase 3)
++++- Chat UI to interact with analyzed data
++++- **AI Integration:**
++++  - RAG (Retrieval Augmented Generation) approach
++++  - Semantic search over user's analysis results
++++  - Context-aware responses with citations to specific analyses
++++- **Features:**
++++  - Conversation history
++++  - Suggested questions/prompts
++++  - Copy/export chat responses
++++  - Accessibility: keyboard navigation, screen reader announcements
++++- **Example Queries:**
++++  - "What are my slowest pages?"
++++  - "Show trends in Core Web Vitals over the last month"
++++  - "Which pages have accessibility issues?"
++++
++++#### 9. Settings Page (Phase 3)
++++- Account information management
++++- 2FA enrollment/management
++++- Remembered devices list with revocation
++++- API key generation (Enterprise tier)
++++- Notification preferences
++++- Data export/deletion requests (GDPR compliance)
++++
++++## Backend Requirements
++++
++++### API Endpoints
++++
++++#### Authentication
++++- `POST /api/auth/register` - Create new account with email verification
++++- `POST /api/auth/login` - Login with email/password
++++- `POST /api/auth/logout` - Invalidate session
++++- `POST /api/auth/forgot-password` - Initiate password reset
++++- `POST /api/auth/reset-password` - Complete password reset
++++- `POST /api/auth/verify-email` - Confirm email address
++++- `POST /api/auth/2fa/enroll` - Enable 2FA (TOTP/SMS/Email)
++++- `POST /api/auth/2fa/verify` - Verify 2FA code
++++- `POST /api/auth/2fa/disable` - Disable 2FA
++++- `POST /api/auth/backup-codes/generate` - Generate backup codes
++++- `POST /api/auth/device/remember` - Remember device token
++++- `DELETE /api/auth/device/:deviceId` - Forget device
++++
++++#### User Data Management
++++- `GET /api/user/profile` - Fetch user profile
++++- `PUT /api/user/profile` - Update user profile
++++- `GET /api/user/usage` - Get current usage statistics
++++- `GET /api/user/analyses` - List user's analysis results (paginated, filtered)
++++- `GET /api/user/analyses/:id` - Get specific analysis details
++++- `DELETE /api/user/analyses/:id` - Delete analysis result
++++- `POST /api/user/export` - Request data export
++++
++++#### Analysis Processing
++++- `POST /api/analysis/url` - Submit single URL for analysis
++++- `POST /api/analysis/csv` - Upload CSV for batch analysis
++++- `POST /api/analysis/sitemap` - Submit sitemap URL for analysis
++++- `GET /api/analysis/jobs` - List active and completed jobs
++++- `GET /api/analysis/jobs/:jobId` - Get job status and progress
++++- `POST /api/analysis/jobs/:jobId/pause` - Pause job
++++- `POST /api/analysis/jobs/:jobId/resume` - Resume job
++++- `DELETE /api/analysis/jobs/:jobId` - Cancel job
++++
++++#### Subscriptions
++++- `GET /api/subscriptions/plans` - List available plans
++++- `POST /api/subscriptions/subscribe` - Create subscription
++++- `PUT /api/subscriptions/change-plan` - Upgrade/downgrade
++++- `DELETE /api/subscriptions/cancel` - Cancel subscription
++++- `GET /api/subscriptions/current` - Get current subscription details
++++- `POST /api/subscriptions/webhook` - Stripe webhook handler
++++
++++#### Chat Interface (Phase 3)
++++- `POST /api/chat/message` - Send message, receive AI response
++++- `GET /api/chat/history` - Retrieve conversation history
++++- `DELETE /api/chat/history` - Clear conversation history
++++- `GET /api/chat/suggestions` - Get suggested questions based on user data
++++
++++#### Public Endpoints
++++- `POST /api/public/request-info` - Submit information request
++++- `POST /api/public/request-demo` - Submit demo request
++++- `GET /api/public/health` - Health check endpoint
++++
++++### Data Storage
++++
++++#### MongoDB Collections
++++**users**
++++```javascript
++++{
++++  _id: ObjectId,
++++  email: String (unique, indexed),
++++  passwordHash: String,
++++  name: String,
++++  company: String,
++++  emailVerified: Boolean,
++++  createdAt: Date,
++++  updatedAt: Date,
++++  // 2FA fields (Phase 3)
++++  totpSecret: String (encrypted),
++++  phone: String,
++++  mfaMethods: Array<String>, // ['totp', 'email', 'sms']
++++  backupCodes: Array<String> (hashed),
++++  rememberDevices: Array<{
++++    deviceId: String,
++++    deviceName: String,
++++    createdAt: Date,
++++    lastUsed: Date,
++++    token: String (hashed)
++++  }>
++++}
++++```
++++
++++**analysis_results** (single collection, NOT per-user)
++++```javascript
++++{
++++  _id: ObjectId,
++++  userId: ObjectId (indexed),
++++  url: String (indexed),
++++  jobId: String (indexed),
++++  timestamp: Date (indexed),
++++  metrics: {
++++    performanceScore: Number,
++++    accessibilityScore: Number,
++++    bestPracticesScore: Number,
++++    seoScore: Number,
++++    lcp: Number, // Largest Contentful Paint
++++    fid: Number, // First Input Delay
++++    cls: Number, // Cumulative Layout Shift
++++    fcp: Number, // First Contentful Paint
++++    tti: Number, // Time to Interactive
++++    // ... additional PageSpeed metrics
++++  },
++++  issues: Array<{
++++    category: String,
++++    severity: String,
++++    description: String,
++++    recommendation: String
++++  }>,
++++  metadata: {
++++    device: String, // 'mobile' | 'desktop'
++++    connection: String,
++++    analysisVersion: String
++++  },
++++  rawData: Object, // Full PageSpeed response (for chat context)
++++  embeddings: Array<Number> // Vector embeddings for semantic search (Phase 3)
++++}
++++```
++++
++++**analysis_jobs**
++++```javascript
++++{
++++  _id: ObjectId,
++++  userId: ObjectId (indexed),
++++  jobId: String (unique, indexed),
++++  type: String, // 'single_url', 'csv', 'sitemap'
++++  status: String, // 'queued', 'processing', 'paused', 'completed', 'failed'
++++  progress: {
++++    total: Number,
++++    completed: Number,
++++    failed: Number,
++++    currentUrl: String
++++  },
++++  urls: Array<String>, // URLs to process
++++  results: Array<ObjectId>, // References to analysis_results
++++  createdAt: Date,
++++  startedAt: Date,
++++  completedAt: Date,
++++  estimatedCompletionTime: Date,
++++  errors: Array<{
++++    url: String,
++++    error: String,
++++    timestamp: Date
++++  }>
++++}
++++```
++++
++++**subscriptions**
++++```javascript
++++{
++++  _id: ObjectId,
++++  userId: ObjectId (unique, indexed),
++++  planId: String, // 'starter', 'professional', 'enterprise'
++++  status: String, // 'active', 'past_due', 'canceled', 'trialing'
++++  stripeCustomerId: String,
++++  stripeSubscriptionId: String,
++++  currentPeriodStart: Date,
++++  currentPeriodEnd: Date,
++++  usage: {
++++    currentMonth: Number,
++++    limit: Number,
++++    resetDate: Date
++++  },
++++  paymentMethod: Object,
++++  cancelAtPeriodEnd: Boolean,
++++  createdAt: Date,
++++  updatedAt: Date
++++}
++++```
++++
++++**requests** (info/demo requests)
++++```javascript
++++{
++++  _id: ObjectId,
++++  type: String, // 'info' | 'demo'
++++  name: String,
++++  email: String,
++++  company: String,
++++  message: String,
++++  preferredDate: Date, // for demo requests
++++  status: String, // 'new', 'contacted', 'converted', 'closed'
++++  createdAt: Date
++++}
++++```
++++
++++**chat_conversations** (Phase 3)
++++```javascript
++++{
++++  _id: ObjectId,
++++  userId: ObjectId (indexed),
++++  messages: Array<{
++++    role: String, // 'user' | 'assistant'
++++    content: String,
++++    timestamp: Date,
++++    sources: Array<ObjectId> // References to analysis_results used
++++  }>,
++++  createdAt: Date,
++++  updatedAt: Date
++++}
++++```
++++
++++### Background Job Processing
++++
++++#### Analysis Worker Architecture
++++- **Queue System**: Celery + Redis or RQ
++++- **Job Chunking**: Process URLs in batches of 10-50
++++- **Rate Limiting**: 
++++  - PageSpeed Insights API: 25,000 requests/day per project
++++  - Implement exponential backoff for rate limit errors
++++  - Queue management for concurrent users
++++- **Progress Tracking**: 
++++  - Real-time updates via WebSocket
++++  - Incremental results display
++++  - Pause/resume capability
++++- **Error Handling**:
++++  - Retry logic for transient failures (3 attempts)
++++  - Skip and log permanent failures
++++  - Continue processing remaining URLs
++++- **Caching Strategy**:
++++  - Cache PageSpeed results for 24 hours per URL
++++  - Reduce API calls for duplicate URLs
++++  - Redis for cache storage
++++
++++### Security
++++
++++#### Authentication & Authorization
++++- JWT tokens with short expiration (15 minutes)
++++- Refresh token rotation
++++- HttpOnly, Secure, SameSite cookies
++++- CSRF protection
++++- Rate limiting on authentication endpoints (5 attempts per 15 minutes)
++++
++++#### Data Protection
++++- Passwords hashed with bcrypt (cost factor 12)
++++- Sensitive data encrypted at rest (AES-256)
++++- TLS 1.3 for data in transit
++++- API key management (Enterprise tier)
++++- Input validation and sanitization on all endpoints
++++- SQL injection prevention (parameterized queries)
++++- XSS protection (Content Security Policy)
++++
++++#### Privacy & Compliance
++++- GDPR compliance:
++++  - Data export functionality
++++  - Right to deletion
++++  - Consent management
++++- Data retention policies per subscription tier
++++- Audit logging for sensitive operations
++++
++++### Rate Limiting Strategy
++++- **Authentication**: 5 attempts per 15 minutes per IP
++++- **API Endpoints**: 
++++  - Starter: 100 requests/hour
++++  - Professional: 1,000 requests/hour
++++  - Enterprise: 10,000 requests/hour
++++- **Analysis Submission**: Based on subscription tier limits
++++- **Chat Interface**: 50 messages/hour (prevent abuse)
++++
++++### Monitoring & Observability
++++- Structured logging (JSON format)
++++- Request tracing with correlation IDs
++++- Error tracking (Sentry or similar)
++++- Performance monitoring (APM)
++++- Key metrics:
++++  - API response times
++++  - PageSpeed API quota usage
++++  - Job queue length and processing time
++++  - Cache hit rates
++++  - Authentication success/failure rates
++++  - Subscription conversion funnel
++++
++++## AI Chat Interface (Phase 3)
++++
++++### Architecture
++++- **LLM Provider**: OpenAI GPT-4 or Anthropic Claude (configurable)
++++- **RAG Implementation**:
++++  - Vector embeddings of analysis results
++++  - Semantic search using Pinecone/Weaviate
++++  - Context injection with top-k relevant analyses
++++  - Citation of sources in responses
++++
++++### Data Preparation
++++- Generate embeddings for each analysis result
++++- Index by userId for efficient retrieval
++++- Update embeddings on new analyses
++++- Periodic re-indexing for schema changes
++++
++++### Prompt Engineering
++++- System prompt with role definition
++++- Context injection with relevant analysis data
++++- User intent classification
++++- Response formatting guidelines
++++- Safety guardrails
++++
++++### Features
++++- Natural language queries about PageSpeed data
++++- Trend analysis over time periods
++++- Comparative analysis across pages
++++- Actionable recommendations
++++- Export insights to reports
++++
++++## Accessibility Considerations
++++
++++### WCAG 2.1 AA Compliance
++++- Semantic HTML5 elements
++++- ARIA labels and roles where needed
++++- Keyboard navigation (Tab, Enter, Escape, Arrow keys)
++++- Focus management (visible focus indicators, focus trapping in modals)
++++- Skip links for main content
++++- Color contrast ratio ≥ 4.5:1 for normal text, ≥ 3:1 for large text
++++- Text alternatives for images and icons
++++- Captions/transcripts for media (if applicable)
++++- Responsive text sizing (support browser zoom up to 200%)
++++- No reliance on color alone for information
++++
++++### Screen Reader Support
++++- Descriptive link text (avoid "click here")
++++- Form labels properly associated
++++- Error messages announced via aria-live regions
++++- Status updates and notifications announced
++++- Table headers properly marked
++++- Heading hierarchy (h1-h6)
++++
++++### Testing
++++- Automated: axe-core, Lighthouse accessibility audit
++++- Manual: Keyboard-only navigation testing
++++- Screen reader testing: NVDA, JAWS, VoiceOver
++++- User testing with people with disabilities
++++
++++## Additional Technical Considerations
++++
++++### Cost Management
++++- **PageSpeed Insights API**: Free tier = 25,000 queries/day
++++  - Monitor daily usage
++++  - Implement quotas per subscription tier
++++  - Alert when approaching limits
++++- **LLM API Costs**: 
++++  - Estimate $0.01-0.10 per chat message (depending on context size)
++++  - Set message limits per subscription tier
++++  - Cache common queries
++++- **Infrastructure**:
++++  - MongoDB Atlas: ~$57/month (M10 cluster)
++++  - Redis: ~$15/month (managed)
++++  - Hosting: ~$50-200/month (depending on scale)
++++
++++### Scalability Plan
++++- Horizontal scaling of API servers
++++- Database read replicas for analysis queries
++++- CDN for static assets
++++- Background job worker auto-scaling
++++- Rate limiting and throttling
++++- Caching layer optimization
++++
++++### Data Retention & Archival
++++- **Starter**: 7-day rolling retention, then auto-delete
++++- **Professional**: 30-day retention
++++- **Enterprise**: 1-year retention
++++- Archive to cold storage (S3 Glacier) after retention period
++++- User-initiated export before deletion
++++
++++### Error Recovery
++++- Automatic retry for failed analyses (max 3 attempts)
++++- Graceful degradation when PageSpeed API is down
++++- Queue persistence (Redis AOF/RDB)
++++- Partial result saving (show what completed successfully)
++++- User notification on job failures with error details
++++
++++### Testing Strategy
++++- **Unit Tests**: 80%+ coverage target
++++- **Integration Tests**: API endpoint testing
++++- **E2E Tests**: Critical user flows (signup, analysis, subscription)
++++- **Accessibility Tests**: Automated (axe) + manual
++++- **Load Tests**: Simulate 100+ concurrent users
++++- **Security Tests**: OWASP Top 10 scanning
++++
++++## Deployment & DevOps
++++
++++### Environments
++++- **Development**: Local Docker Compose
++++- **Staging**: Auto-deploy on merge to `main`
++++- **Production**: Manual approval, blue-green deployment
++++
++++### CI/CD Pipeline
++++1. Lint (ESLint, Flake8)
++++2. Unit tests
++++3. Integration tests
++++4. Accessibility tests
++++5. Build Docker images
++++6. Push to registry
++++7. Deploy to staging
++++8. Smoke tests
++++9. Manual approval
++++10. Deploy to production
++++
++++### Monitoring Alerts
++++- API error rate > 5%
++++- Response time > 2 seconds (p95)
++++- PageSpeed API quota > 80%
++++- Job queue length > 1000
++++- Database connection pool exhaustion
++++- Authentication failure spike (> 20% in 5 minutes)
++++- Subscription webhook failures
++++
++++## Success Metrics
++++
++++### Product KPIs
++++- Monthly Active Users (MAU)
++++- Subscription conversion rate
++++- Customer churn rate
++++- Net Promoter Score (NPS)
++++- Average analyses per user
++++- Chat interface engagement rate
++++
++++### Technical KPIs
++++- API uptime (target: 99.9%)
++++- Average response time (target: < 500ms)
++++- Job completion rate (target: > 98%)
++++- PageSpeed API success rate
++++- Cache hit rate (target: > 60%)
++++
++++---
++++
++++## Summary
++++
++++This enhanced specification provides a comprehensive roadmap for building WarpInsight as a production-ready, scalable, accessible SaaS application. The phased approach ensures early market validation while maintaining a clear path to advanced features. Key differentiators include best-in-class accessibility, AI-powered insights, and flexible subscription tiers.
++++
++++**Next Steps:**
++++1. Set up development environment
++++2. Implement Phase 1 MVP features
++++3. Beta testing with 10-20 users
++++4. Gather feedback and iterate
++++5. Launch Phase 2 with subscription management
++++6. Scale infrastructure based on user growth
++++
++++
++++================================================================================
++++FILE: WarpInsight - 2 - Project Scaffold.md
++++PATH: ./docs/WarpInsight - 2 - Project Scaffold.md
++++TYPE: Markdown
++++SIZE: 7,850 bytes
++++================================================================================
++++
++++# ==================== docs/WarpInsight - 2 - Project Scaffold.md ====================
++++### WarpInsight — Project Scaffold
++++
++++#### Purpose
++++This Markdown document provides a recommended project scaffold (directory + file hierarchy) with short descriptions for each entry. It covers frontend (React), backend (Python), infra/deployment, docs, and tests. Use it as a blueprint to create files and wire the app together.
++++
++++### Top-level
++++
++++warpinsight/
++++├─ README.md # project overview, dev run instructions
++++├─ LICENSE
++++├─ .env.example # example env vars for local dev
++++├─ docs/ # product/spec docs and Markdown files
++++├─ frontend/ # React application
++++├─ backend/ # Python API & worker services
++++├─ infra/ # docker / k8s / deployment scripts
++++├─ scripts/ # helper scripts (seed DB, reset env, dev helpers)
++++├─ ci/ # CI/CD pipeline configs
++++└─ tests/ # cross-cutting integration / e2e tests
++++
++++
++++### Docs
++++docs/
++++
++++
++++
++++### Frontend
++++frontend/
++++├─ package.json
++++├─ public/
++++│ ├─ index.html
++++│ ├─ manifest.json
++++│ └─ favicon.ico
++++└─ src/
++++├─ assets/ # images, icons, fonts
++++├─ styles/
++++│ ├─ variables.css
++++│ ├─ base.css
++++│ ├─ components.css
++++│ └─ accessibility.css
++++├─ i18n/ # translation JSONs for localization
++++├─ constants/
++++│ ├─ routes.js
++++│ └─ ui.js
++++├─ utils/
++++│ ├─ validators.js
++++│ ├─ formatters.js
++++│ └─ a11y.js # focus utilities, announce helpers
++++├─ services/
++++│ ├─ apiClient.js # wrapper for HTTP calls, token handling
++++│ ├─ authService.js # login, logout, token refresh helpers
++++│ ├─ subscriptionsService.js
++++│ ├─ analysisService.js # upload CSV, submit URL/sitemap
++++│ └─ chatService.js # chat interactions for user data
++++├─ hooks/
++++│ ├─ useAuth.js # auth state and guard
++++│ ├─ useFetch.js
++++│ ├─ useModal.js
++++│ └─ useRememberDevice.js
++++├─ components/
++++│ ├─ layout/
++++│ │ ├─ NavBar.jsx # accessible nav
++++│ │ ├─ Footer.jsx
++++│ │ └─ SkipLink.jsx
++++│ ├─ ui/
++++│ │ ├─ CTAButton.jsx # primary/secondary/ghost variants (ARIA)
++++│ │ ├─ AccessibleModal.jsx # focus trap, returns focus
++++│ │ ├─ Toast/StatusBanner.jsx # aria-live regions
++++│ │ └─ Spinner/Loader.jsx
++++│ ├─ hero/
++++│ │ └─ Hero.jsx # headline, subheadline, CTAs
++++│ ├─ forms/
++++│ │ ├─ LoginForm.jsx
++++│ │ ├─ RequestInfoForm.jsx
++++│ │ ├─ RequestDemoForm.jsx
++++│ │ ├─ SubscriptionCard.jsx
++++│ │ ├─ OTPInput.jsx # single-field or multi-digit variant
++++│ │ └─ BackupCodesDisplay.jsx
++++│ └─ pages/
++++│ ├─ WelcomePage.jsx
++++│ ├─ LoginPage.jsx
++++│ ├─ ForgotPasswordPage.jsx
++++│ ├─ RequestInfoPage.jsx
++++│ ├─ RequestDemoPage.jsx
++++│ ├─ SubscriptionsPage.jsx
++++│ ├─ DashboardPage.jsx # upload CSV, submit URL/sitemap, results summary
++++│ ├─ ChatPage.jsx # custom chat UI to query user data
++++│ ├─ SettingsPage.jsx # account, 2FA management, remembered devices
++++│ └─ NotFoundPage.jsx
++++├─ pages/ # routing mount points if separate
++++├─ App.jsx # top-level routing & providers
++++├─ index.jsx # app bootstrap
++++└─ tests/
++++├─ unit/ # component unit tests
++++├─ a11y/ # automated accessibility checks (axe)
++++└─ e2e/ # Cypress / Playwright stubs
++++
++++
++++### Backend
++++backend/
++++├─ pyproject.toml or requirements.txt
++++├─ .env.example
++++└─ app/
++++├─ main.py / app.py # API server bootstrap (FastAPI / Flask recommended)
++++├─ config.py # env var handling; secrets
++++├─ logging_config.py
++++├─ routes/
++++│ ├─ auth.py # login, 2FA endpoints, forgot-password
++++│ ├─ users.py # profile, account settings
++++│ ├─ subscriptions.py # plans, subscribe, manage
++++│ ├─ analysis.py # submit url, sitemap, upload csv, analysis status
++++│ ├─ chat.py # chat endpoints (prompt handling, context builder)
++++│ └─ public.py # request-info, request-demo public endpoints
++++├─ services/
++++│ ├─ auth_service.py # credential verification, session issuance
++++│ ├─ totp_service.py # TOTP secret generation & validation
++++│ ├─ otp_service.py # email/sms OTP generation & validation
++++│ ├─ email_service.py # send emails (verification, OTP, notifications)
++++│ ├─ sms_service.py # send SMS (provider abstraction)
++++│ ├─ page_insight_service.py # call Page Insight, normalize results
++++│ ├─ analysis_worker.py # background task runner for page analysis
++++│ └─ chat_service.py # LLM integration + retrieval from user collection
++++├─ models/
++++│ ├─ user.py # user model wrapper for Mongo documents
++++│ ├─ analysis_result.py # schema for stored results
++++│ └─ subscription.py # subscription status & metadata
++++├─ db/
++++│ ├─ mongo.py # connection helper, indexes
++++│ └─ migrations/ or scripts/
++++├─ auth/
++++│ ├─ jwt.py # token creation/validation
++++│ ├─ session_store.py # remember-device tokens
++++│ └─ password_utils.py # hashes, salt
++++├─ workers/
++++│ ├─ worker.py # Celery / RQ / background task runner
++++│ └─ tasks/
++++│ ├─ analyze_page.py
++++│ └─ batch_csv_processor.py
++++├─ schemas/ # Pydantic or Marshmallow request/response schemas
++++├─ utils/
++++│ ├─ validators.py
++++│ ├─ rate_limiter.py
++++│ └─ security.py # encryption helpers, KMS wrapper
++++└─ tests/
++++├─ unit/
++++├─ integration/
++++└─ e2e/
++++
++++
++++### Infra
++++infra/
++++├─ docker/
++++│ ├─ Dockerfile.frontend
++++│ ├─ Dockerfile.backend
++++│ └─ docker-compose.yml # local dev composition (frontend, backend, mongo, redis)
++++├─ k8s/ # manifests for prod
++++│ ├─ deployments/
++++│ ├─ services/
++++│ └─ ingresses/
++++├─ terraform/ # optional — cloud infra provisioning
++++├─ nginx/ or traefik/ # reverse proxy configs
++++├─ secrets/ # guidance (don’t store secrets in repo)
++++└─ certificates/ # TLS guidance
++++
++++
++++### Database & Collections (MongoDB)
++++MongoDB Collections:
++++├─ users
++++│ └─ { _id, email, passwordHash, totpSecret(encrypted), phone, methods:[], backupCodes(hashed), rememberDevices:[] }
++++├─ analysis_results
++++│ └─ { _id, userId, url, timestamp, metrics:{}, metadata:{} }
++++├─ subscriptions
++++│ └─ { _id, userId, planId, status, providerSubscriptionId, nextBillingDate }
++++├─ requests (request_info, request_demo)
++++└─ sessions / tokens (if needed for device tokens, revocation)
++++
++++
++++### API Endpoints (Concise)
++++POST /api/auth/login
++++POST /api/auth/2fa/challenge
++++POST /api/auth/2fa/verify
++++POST /api/auth/2fa/enroll
++++POST /api/auth/2fa/disable
++++POST /api/auth/backup-codes/generate
++++POST /api/request-info
++++POST /api/request-demo
++++GET /api/subscriptions/plans
++++POST /api/subscriptions/subscribe
++++GET /api/user/analysis
++++POST /api/user/analysis/submit
++++GET /api/user/analysis/status/:jobId
++++POST /api/chat/message
++++
++++
++++### Security & Secrets
++++Environment Variables (examples):
++++├─ MONGODB_URI
++++├─ JWT_SECRET
++++├─ SMTP_URL / EMAIL_API_KEY
++++├─ SMS_PROVIDER_KEY
++++├─ PAGE_INSIGHT_API_KEY
++++├─ KMS_KEY / ENCRYPTION_KEY
++++└─ STRIPE_API_KEY (for subscriptions)
++++
++++
++++### Tests & QA
++++tests/
++++├─ frontend/tests/unit
++++├─ frontend/tests/a11y
++++├─ backend/tests/unit
++++├─ backend/tests/integration
++++├─ e2e/
++++└─ perf/load tests
++++
++++
++++### CI/CD & Deployment
++++ci/
++++├─ pipeline.yml # run lint, unit tests, a11y checks, build artifacts
++++└─ publish artifacts to registry
++++Deployment stages:
++++├─ staging — automated deploy on merge to main
++++└─ production — gated deploy with manual approval
++++Monitoring & logging:
++++├─ Centralized logging (ELK/Datadog), health checks, error alerting
++++└─ Track auth and 2FA events; alert on abnormal spikes
++++
++++
++++### README (Developer Quick Start)
++++README.md should include:
++++├─ prerequisites (Node, Python, Mongo, Redis)
++++├─ local dev run (docker-compose up)
++++├─ setting environment vars (.env example)
++++├─ running tests (frontend / backend)
++++└─ how to seed sample data & create test user with 2FA enabled
++++
++++
++++================================================================================
++++FILE: WarpInsight - 3 - Login Page & Authentication Flows.md
++++PATH: ./docs/WarpInsight - 3 - Login Page & Authentication Flows.md
++++TYPE: Markdown
++++SIZE: 14,245 bytes
++++================================================================================
++++
++++# ==================== docs/WarpInsight - 3 - Login Page & Authentication Flows.md ====================
++++### LOGIN_PAGE.md — WarpInsight Login Page & Authentication Flows
++++
++++#### Purpose
++++This document is the product and implementation specification for the WarpInsight Login page and all associated authentication flows, including Two‑Factor Authentication (2FA) by TOTP (Authenticator), Email OTP, and SMS OTP. It contains detailed user flows, UI content and microcopy, accessibility requirements, backend endpoint responsibilities, security recommendations, error messages, QA checklist, telemetry events, and edge-case handling. No implementation code is included.
++++
++++#### Scope
++++Covers:
++++- Login page UX and content
++++- 2FA challenge flows (TOTP, Email OTP, SMS OTP)
++++- 2FA enrollment and management flows
++++- Backup codes, recovery, and forgot-password interactions
++++- Remember-device behavior
++++- Error handling, accessibility, security, and QA
++++
++++---
++++
++++### 1) High-level page list
++++#### Pages/Views
++++- Login Page (primary)
++++- 2FA Challenge (modal or dedicated page)
++++- Forgot Password (reset request & reset confirmation)
++++- 2FA Enrollment / Manage 2FA (Account Settings)
++++- Backup Codes Display / Regenerate
++++- 2FA Recovery / Support contact flow
++++
++++---
++++
++++### 2) Key goals & non-functional requirements
++++- Fast, accessible login flow with minimal friction.
++++- Strong security: encrypted secrets, short-lived OTPs, rate-limiting, secure session cookies.
++++- Support three 2FA methods: Authenticator (TOTP), Email OTP, and SMS OTP.
++++- Clear microcopy to reduce confusion (masked contact info, TTL timers, helpful errors).
++++- Full keyboard and screen-reader accessibility.
++++- Provide recovery options (backup codes, support) without weakening security.
++++
++++---
++++
++++### 3) Primary user flows (step-by-step)
++++
++++#### 3.1 Login flow (credential verification + conditional 2FA)
++++1. User navigates to Login page.
++++2. User enters Email and Password.
++++3. User optionally checks "Remember this device for 30 days".
++++4. User clicks “Log in”.
++++5. Backend validates credentials:
++++   - If invalid: return generic error (do not reveal account existence).
++++   - If valid and 2FA not enabled: issue session token/cookie → redirect to Dashboard.
++++   - If valid and 2FA enabled: respond with 2FA required status → show 2FA Challenge view.
++++6. On 2FA success: issue session token/cookie (HttpOnly, Secure), and apply “remember device” if selected.
++++7. On repeated failures: apply throttling/lockout, show recovery options.
++++
++++UX notes:
++++- Keep the initial login single-column and focused.
++++- After successful password verification, do not pre-fill or auto-issue session without 2FA verification.
++++- Show masked contact (e.g., email e•••@domain.com, phone +1 (•••) 555‑1234) when indicating where code was sent.
++++
++++---
++++
++++#### 3.2 2FA Challenge flow — common shell
++++(Used for TOTP, Email OTP, SMS OTP)
++++1. Present 2FA Challenge screen/modal.
++++   - Title: “Two‑Factor Authentication”
++++   - Description: “Enter the code from your Authenticator app or the code we sent to your email/phone.”
++++   - Prominent input for the verification code.
++++   - Submit button: “Verify”.
++++   - Secondary actions:
++++     - “Resend code” (for Email/SMS)
++++     - “Use a different method” (if multiple methods enrolled)
++++     - “Use a backup code”
++++     - “Cancel / Return to login”
++++2. Accept common input behaviors:
++++   - Allow paste.
++++   - Trim whitespace.
++++   - Accept numbers-only for numeric OTPs.
++++3. On success → issue session token and redirect.
++++4. On failure → show an accessible error; after N failures, throttle or lock.
++++
++++Accessibility:
++++- OTP input has aria-label: “Two-factor authentication code”.
++++- Use aria-live regions for dynamic messages (code sent, code expired, rate limits).
++++- Move focus to the OTP input upon dialog open and when new code is sent.
++++
++++---
++++
++++#### 3.3 TOTP (Authenticator app) challenge
++++1. After password verification, if Authenticator is the selected method:
++++   - Prompt: “Open your Authenticator app and enter the 6‑digit code.”
++++   - No code is sent by server; user supplies the code from their device.
++++2. Verify TOTP against stored secret (allow small time skew).
++++3. On repeated failures, suggest alternate methods or backup codes.
++++
++++Security note:
++++- Validate codes server-side using industry standard TOTP (RFC 6238) handling.
++++
++++---
++++
++++#### 3.4 Email OTP challenge
++++1. After password verification or enrollment, server sends a time-limited numeric code to the user’s email.
++++2. Display a message: “A verification code was sent to e•••@domain.com. Code expires in 5:00.”
++++3. Provide “Resend code” with rate limits and countdown until next allowed resend.
++++4. On verify success → continue to session issuance.
++++
++++Rate limiting:
++++- Default: allow a resend every 30–60 seconds; max X attempts per hour (configurable).
++++
++++---
++++
++++#### 3.5 SMS OTP challenge
++++1. After password verification or enrollment, server sends a time-limited numeric code to the user’s phone number.
++++2. UI displays masked phone and TTL, with “Resend code” and “Use a different method” options.
++++3. On verify success → issue session.
++++
++++Security note:
++++- Recommend TOTP as stronger option; show informational microcopy about SMS risks (SIM swap).
++++
++++---
++++
++++### 4) 2FA Enrollment & Management flows
++++
++++#### 4.1 Enrollment overview
++++- Location: Settings → Security → Two‑Factor Authentication
++++- Steps:
++++  1. User selects method(s) to enroll: Authenticator (TOTP), Email, SMS.
++++  2. For each selected method, require verification before marking as active.
++++  3. After at least one method verified, allow generation of Backup Codes.
++++  4. Show list of active methods with last-used timestamps.
++++
++++#### 4.2 Authenticator (TOTP) enrollment steps
++++1. Show QR payload (QR code) and plain secret string (both).
++++2. Provide alt text for QR and a plaintext secret for users who cannot scan.
++++3. Require the user to confirm by entering a current TOTP code from their app.
++++4. On successful verification → mark TOTP method active.
++++
++++Microcopy:
++++- “Scan this QR code with your Authenticator app. If you cannot scan, copy this code: XXXXXX.”
++++- QR alt text: “QR code to add WarpInsight to your authenticator app. If you cannot scan, copy this code: XXXXXX.”
++++
++++#### 4.3 Email enrollment
++++1. Send a one-time verification code to the user’s email.
++++2. Ask user to enter code in the UI to confirm.
++++3. On success → email method active.
++++
++++#### 4.4 SMS enrollment
++++1. Ask for phone number (E.164 validated); include country code UI.
++++2. Send verification SMS and require entry.
++++3. On success → SMS method active.
++++
++++#### 4.5 Backup codes generation
++++- After enabling 2FA, generate a set (e.g., 10) of single-use backup codes.
++++- Show them once with strong copy to save offline.
++++- Provide “Download” and “Copy” options and require a confirmation click (e.g., “I have saved these codes”) to dismiss.
++++
++++Management:
++++- Provide ability to regenerate (invalidates prior codes).
++++- Show timestamp of last generation.
++++
++++---
++++
++++### 5) Forgot password & Recovery flows
++++
++++#### 5.1 Forgot password (initial)
++++1. User requests password reset by entering email.
++++2. Send secure password reset link to email with short TTL.
++++3. On link click, allow user to set a new password.
++++
++++2FA considerations:
++++- After a password reset, if 2FA is enabled, require 2FA at next login.
++++- For high-risk contexts, require additional verification during reset (e.g., email + verification code).
++++
++++#### 5.2 Recovery when all 2FA methods are lost
++++1. Provide “I don’t have access to my 2FA methods” option which starts recovery.
++++2. Route to a documented support/recovery path requiring identity verification (manual process).
++++3. Record and log recovery requests; notify user by email when recovery completed.
++++4. Do not automate bypass of 2FA without robust verification.
++++
++++---
++++
++++### 6) Remember-device behavior
++++- Provide a “Remember this device for 30 days” checkbox on login.
++++- Implementation concept:
++++  - If selected, set a revokable long-lived device token tied to device fingerprint.
++++  - On subsequent logins from remembered device, do not require 2FA for the remember window.
++++  - Allow user to view and revoke remembered devices in Account Settings.
++++- Security:
++++  - Tokens must be revokable and stored securely.
++++  - Consider shortening or requiring re-2FA for high-risk actions.
++++
++++---
++++
++++### 7) Disable 2FA / Remove method flow
++++- Require re-authentication for disabling a method (password + 2FA).
++++- Show clear warnings about removing a method and prompt to confirm.
++++- Log the event and send notification email when 2FA changes are made.
++++
++++---
++++
++++### 8) Error messages & microcopy (recommended text)
++++- Invalid credentials (generic): “Invalid email or password. Please try again.”
++++- Password show/hide aria-labels: “Show password”, “Hide password”
++++- 2FA code invalid: “Verification code incorrect. Please try again.”
++++- 2FA code expired: “This code has expired. Request a new code.”
++++- Resend rate limit: “You can request another code in 45 seconds.”
++++- Account locked: “Too many failed attempts. Please try again in 15 minutes or reset your password.”
++++- Backup code used: “Backup code accepted. This code cannot be used again.”
++++- 2FA disabled confirmation: “Two‑factor authentication has been disabled for your account.”
++++
++++Accessibility: Use role="alert" for high-severity errors and aria-live regions for status updates.
++++
++++---
++++
++++### 9) Accessibility requirements (must-haves)
++++- Semantic HTML landmarks and form labels.
++++- OTP input:
++++  - Prefer single-field input accepting full code (better for assistive tech), or if multi-field digits used, ensure predictable focus behavior and ARIA labels.
++++- Screen reader announcements:
++++  - Use aria-live for “Code sent”, “Code expired”, “Verification successful/failed”.
++++  - Provide alt text and plain-secret fallback for QR codes.
++++- Keyboard navigation:
++++  - Logical tab order and visible high-contrast focus indicators.
++++  - All interactive controls reachable by keyboard only.
++++- Motion:
++++  - Respect prefers-reduced-motion (no mandatory animations).
++++- Color contrast:
++++  - Ensure all text and focus indicators meet WCAG AA/AAA.
++++- Forms:
++++  - Each input must have associated label and aria-describedby linking to error/help text.
++++- Focus management:
++++  - On modal open, move focus into modal and trap focus until closed.
++++  - After action completes, return focus to logical element.
++++
++++---
++++
++++### 10) Backend endpoints (suggested responsibilities — names only)
++++- POST /api/auth/login — validate credentials; indicate 2FA required or issue session.
++++- POST /api/auth/2fa/challenge — create and (for Email/SMS) send OTP; enforce rate limits.
++++- POST /api/auth/2fa/verify — verify code (TOTP, Email, SMS, or backup code) and issue session token.
++++- POST /api/auth/2fa/enroll — start enrollment (return TOTP secret or send verification to email/sms).
++++- POST /api/auth/2fa/disable — disable a method (require re-authentication).
++++- POST /api/auth/backup-codes/generate — generate and return backup codes (present once).
++++- POST /api/auth/forgot-password — send password reset link to email.
++++- POST /api/auth/password-reset — set new password (consume reset token).
++++
++++Implementation guidance:
++++- All endpoints must be served over HTTPS.
++++- Use strong server-side validation and enforce rate limits and attempt counters.
++++
++++---
++++
++++### 11) Security best practices & parameters
++++- Secrets/storage:
++++  - Store TOTP shared secrets encrypted at rest.
++++  - Store OTPs only as ephemeral hashed tokens with TTL; never plaintext.
++++  - Hash or encrypt backup codes.
++++- OTP parameters (recommended defaults):
++++  - TOTP: 6 digits, 30-second default window; accept ±1 interval if needed with logging.
++++  - Email/SMS OTP TTL: 5–10 minutes.
++++  - Resend cooldown: 30–60 seconds; max sends per hour configurable.
++++  - Verification attempts per code: e.g., 5 before temporary block.
++++- Sessions:
++++  - Use HttpOnly, Secure cookies with proper SameSite settings or secure access tokens.
++++  - Limit session lifetime; implement refresh token rotation if applicable.
++++- Rate limiting and lockout:
++++  - Lock or throttle after N failed attempts (e.g., 5), exponential backoff thereafter.
++++- Logging:
++++  - Log auth events (success/failure, 2FA enroll/disable, backup generation) with IP, timestamp, device.
++++- SMS caveat:
++++  - Warn users about SMS risk (SIM swap) and recommend Authenticator.
++++- Privacy & compliance:
++++  - Handle phone/email per GDPR/CCPA requirements; keep minimal personally identifiable info.
++++
++++---
++++
++++### 12) QA & testing checklist
++++Authentication functional tests:
++++- Login with no 2FA enabled.
++++- Login with TOTP, Email OTP, SMS OTP enabled.
++++- Enrollment flows for TOTP, Email, SMS.
++++- Backup codes: generation, use, regeneration.
++++- Forgot password with 2FA enabled and disabled scenarios.
++++- Disable 2FA and ensure re-authentication required.
++++- Remember-device: assert remembered behavior and revocation.
++++
++++Accessibility tests:
++++- Keyboard-only navigation through all steps.
++++- Screen reader flow for login, 2FA challenge, TOTP enrollment (including QR alt text), and backup codes.
++++- Contrast checks, focus indicators, and aria-live announcements.
++++
++++Security & load tests:
++++- Rate limit tests for OTP sends and verification attempts.
++++- Penetration tests around session token, CSRF, and brute force vectors.
++++
++++Localization tests:
++++- Verify all microcopy and error messages translate properly.
++++- Ensure date/time/timezone fields are localized and accessible.
++++
++++---
++++
++++#### 13) Telemetry & Analytics (event examples)
++++Track these events (without logging sensitive values):
++++- auth.login.attempt (success/failure, method: password)
++++- auth.2fa.challenge.sent (method: email/sms)
++++- auth.2fa.verify (success/failure, method)
++++- auth.2fa.enroll (method)
++++- auth.backup_codes.generated
++++- auth.remember_device.enabled/disabled
++++- auth.account.locked
++++Include non-sensitive metadata: timestamp, userId or anonymous id, IP, device type, geo (if allowed), and outcome codes.
++++
++++---
++++
++++#### 14) Implementation Notes Summary (priorities)
++++- MVP: email/password login + optional TOTP and Email OTP; SMS optional later if desired.
++++- Strongly encourage Authenticator/TOTP as the primary 2FA method in UI.
++++- Provide clear enrollment, backup code generation, and recovery guidance.
++++- Protect endpoints, encrypt secrets, rate-limit OTPs, and log events for monitoring.
++++- Design all screens and interactions to be fully accessible.
++++
++++
++++================================================================================
++++FILE: WarpInsight - 4 - Welcome Page & Related Pages Implementation Guide.md
++++PATH: ./docs/WarpInsight - 4 - Welcome Page & Related Pages Implementation Guide.md
++++TYPE: Markdown
++++SIZE: 10,656 bytes
++++================================================================================
++++
++++# ==================== docs/WarpInsight - 4 - Welcome Page & Related Pages Implementation Guide.md ====================
++++### WarpInsight — Welcome Page & Related Pages Implementation Guide
++++
++++#### Purpose
++++This document outlines the structure and requirements for building the Welcome (hero) page, along with the Request More Information, Request a Demo, and Subscriptions pages for the WarpInsight application. The focus is on a modern, futuristic, yet simple UI, with a strong emphasis on accessibility for users with disabilities. It includes structural guidance, component suggestions, accessibility notes, and backend integration points.
++++
++++#### Goals
++++- Deliver a fast, intuitive, and visually appealing user experience with a futuristic aesthetic.
++++- Ensure full accessibility for keyboard navigation and screen reader users.
++++- Clearly present primary Call-to-Action (CTA) buttons: Request More Information, Request a Demo, Subscriptions, Login, and Create Account.
++++- Implement functional forms that submit data to the appropriate backend endpoints.
++++- Utilize reusable components for consistent styling, behavior, and ARIA microcopy across the application.
++++
++++### Project Structure (Suggested)
++++Organize your React project with a clear separation of concerns:
++++-   `src/`
++++    -   `components/`: Reusable UI elements (e.g., Hero, NavBar, CTAButton, forms, modals).
++++    -   `pages/`: Top-level page components (e.g., Welcome, RequestInfo, RequestDemo, SubscriptionsPage, Login, CreateAccount).
++++    -   `styles/`: CSS files for global styles, variables, and component-specific styling.
++++    -   `services/`: API client for backend communication.
++++    -   `utils/`: Utility functions, especially for accessibility.
++++    -   `App.jsx`: Main application component.
++++    -   `index.jsx`: Entry point of the React application.
++++
++++### Visual & User Experience Guidelines
++++-   **Aesthetic:** Employ a dark, high-contrast base with vibrant neon accents (e.g., blues, cyans, magentas) to achieve a futuristic and modern feel.
++++-   **Layout:** The Welcome page should feature a centered hero section with a prominent headline, a concise subheadline, and two primary CTAs. A navigation bar should be present at the top, containing additional links.
++++-   **Motion:** Incorporate subtle particle or glow effects to enhance the futuristic theme. Crucially, respect the `prefers-reduced-motion` media query to disable non-essential animations for users who prefer reduced motion.
++++-   **Typography:** Use large, highly readable font sizes (minimum 16px base) with generous line-heights for optimal legibility.
++++-   **Color Contrast:** Adhere strictly to WCAG AA/AAA guidelines for color contrast to ensure readability for all users. Utilize online tools to verify contrast ratios.
++++-   **Focus Styling:** Implement a highly visible focus indicator (e.g., a distinct outline or glow) for all interactive elements to aid keyboard navigation. Avoid `outline: none`.
++++
++++**Suggested Color Palette (Example):**
++++-   Background: Very dark blue (`#071122`)
++++-   Primary Accent: Cyan (`#00E5FF`)
++++-   Secondary Accent: Violet (`#7C4DFF`)
++++-   Accent Hover: Slightly darker cyan (`#00B4D8`)
++++-   Text: Off-white (`#E6F0FF`)
++++-   Error Messages: Red (`#FF6B6B`)
++++
++++### Hero Block (Welcome Page Content)
++++This content should be prominently displayed on the main welcome page.
++++
++++**Headline:**
++++WarpInsight — Your data: the final frontier. Embark on a mission of discovery and understanding.
++++
++++**Subheadline:**
++++Embark on a mission to discover, understand, and optimize your site content. Fast, secure, and accessible — with an AI co‑pilot built for your data.
++++
++++**Primary Call-to-Action (CTA):**
++++Request a demo — *aria-label: "Open scheduler: request a demo"*
++++
++++**Secondary Call-to-Action (CTA):**
++++Request more info — *aria-label: "Open form: request more information"*
++++
++++**Other Navigation Links (smaller, typically in a header/navbar):**
++++-   Subscriptions — *aria-label: "View subscription plans"*
++++-   Login — *aria-label: "Log in to your WarpInsight account"*
++++-   Create account — *aria-label: "Create a new WarpInsight account"*
++++
++++### Accessible Microcopy (ARIA-friendly)
++++These `aria-label` attributes are crucial for screen reader users to understand the purpose of interactive elements.
++++
++++-   **Request more info:** `aria-label="Open form: request more information"`
++++-   **Request a demo:** `aria-label="Open scheduler: request a demo"`
++++-   **Subscriptions:** `aria-label="View subscription plans"`
++++-   **Login:** `aria-label="Log in to your WarpInsight account"`
++++-   **Create account:** `aria-label="Create a new WarpInsight account"`
++++
++++### Welcome Page Implementation Notes
++++-   The main hero section should be a `<header>` element with `role="banner"` and `aria-labelledby` pointing to the main headline.
++++-   The primary and secondary CTAs should be implemented using a reusable `CTAButton` component that can render either a native `<button>` or an `<a>` tag, depending on whether it triggers an action (like opening a modal) or navigates to a new page.
++++-   Ensure all interactive elements are focusable and have clear focus styles.
++++-   The navigation for the "Login" and "Create Account" links should be part of a global navigation bar, separate from the hero's primary CTAs.
++++
++++### Request More Information Page
++++This page will host a form for users to submit inquiries.
++++
++++**Form Fields:**
++++-   Full name (required)
++++-   Email (required, use `type="email"`)
++++-   Organization (optional)
++++-   Message / Inquiry details (required, use a `<textarea>`)
++++-   Opt-in checkbox (e.g., "I'd like to receive updates")
++++-   Submit button
++++
++++**Backend Endpoint (Example):**
++++-   `POST /api/request-info`
++++-   **Payload:** `{ name, email, organization, message, optIn }`
++++
++++**User Experience Notes:**
++++-   Implement clear, inline error messages for form validation.
++++-   Use `aria-live="polite"` on status messages (e.g., "Submitting...", "Thanks — we'll contact you soon.") to inform screen reader users of changes.
++++-   Upon successful submission, display a confirmation message and provide options to navigate back (e.g., "Return to Welcome Page") or to other relevant sections.
++++
++++### Request a Demo Page
++++This page will facilitate scheduling or requesting a demo.
++++
++++**Form Fields:**
++++-   Name, Email (required)
++++-   Preferred date/time (consider an accessible date/time picker or clear text input with format guidance)
++++-   Timezone (a dropdown select, defaulting to the user's detected timezone)
++++-   Additional notes (optional, use a `<textarea>`)
++++-   Submit button
++++
++++**Backend Endpoint (Example):**
++++-   `POST /api/request-demo`
++++-   **Payload:** `{ name, email, preferredDateTime, timezone, notes }`
++++
++++**User Experience Notes:**
++++-   Consider integrating with a third-party scheduling tool (like Calendly) for a seamless experience. If so, ensure the integration is accessible.
++++-   Provide an alternative method for scheduling (e.g., direct email contact) for users who might face difficulties with an automated scheduler.
++++
++++### Subscriptions Page
++++This page will display available subscription plans and allow users to manage their subscriptions.
++++
++++**Content:**
++++-   A clear grid or list of subscription plans, detailing:
++++    -   Plan name (e.g., "Explorer," "Voyager," "Starfleet")
++++    -   Price (monthly/annually)
++++    -   Key features included in each plan
++++-   A "Manage Billing" Call-to-Action (for logged-in users with existing subscriptions).
++++-   "Subscribe" Call-to-Action buttons for each plan, leading to a secure checkout process.
++++
++++**Backend Endpoints (Suggested):**
++++-   `GET /api/subscriptions/plans`: To fetch the list of available plans.
++++-   `POST /api/subscriptions/subscribe`: To initiate a subscription, typically returning a session or redirect URL for a payment provider (e.g., Stripe Checkout).
++++-   `GET /api/subscriptions`: To retrieve and manage the user's current subscription details (requires authentication).
++++
++++**User Experience Notes:**
++++-   **Payment Integration:** Do not handle sensitive payment information directly on your server. Utilize secure client-side SDKs and APIs from reputable payment providers (e.g., Stripe, PayPal).
++++-   **Accessibility:** Ensure the plan selection process is fully keyboard-navigable. Provide clear visual focus indicators for selected plans and buttons.
++++
++++### Backend Wiring (Basic Overview)
++++-   **Request Info:** The backend endpoint (`POST /api/request-info`) should process the form data, potentially send an email notification to the sales/support team, and persist the request in a database for tracking.
++++-   **Request Demo:** The backend endpoint (`POST /api/request-demo`) should store the demo request and could integrate with a calendar system to automatically schedule or suggest times.
++++-   **Subscriptions:** The backend will interact with your chosen payment gateway (e.g., Stripe). It will fetch plan details, create checkout sessions, and manage subscription statuses.
++++-   **Authentication:** All endpoints requiring user-specific data (like managing subscriptions or accessing the dashboard) must be protected by an authentication mechanism (e.g., JWT or session-based authentication).
++++
++++### Accessibility Specifics (Critical Requirements)
++++-   **Semantic HTML:** Always use appropriate HTML5 semantic elements (e.g., `<header>`, `<main>`, `<nav>`, `<footer>`, `<form>`, `<button>`, `<a>`, `<label>`) to convey meaning and structure to assistive technologies.
++++-   **Skip Link:** Implement a "Skip to main content" link as the very first focusable element on every page. This allows keyboard and screen reader users to bypass repetitive navigation.
++++-   **ARIA Attributes:** Use ARIA roles and attributes judiciously. Examples include `aria-label` for descriptive button text, `role="status"` and `aria-live="polite"` for dynamic content updates (like form submission messages), and `aria-describedby` for linking form fields to their descriptions or error messages.
++++-   **Focus Management:**
++++    -   When a modal or dialog opens, programmatically move keyboard focus into the modal.
++++    -   Ensure focus is "trapped" within the modal while it's open, preventing users from tabbing outside of it.
++++    -   When a modal closes, return keyboard focus to the element that triggered its opening.
++++-   **Color and Contrast:** Strictly adhere to WCAG guidelines for text and interactive element contrast ratios.
++++-   **Keyboard Navigation:** All interactive elements (buttons, links, form fields) must be reachable and operable using only the keyboard. Ensure a logical tab order.
++++-   **Form Labels:** Every form input must have an associated `<label>` element, correctly linked using `for` and `id` attributes.
++++-   **Error Handling:** Provide clear, descriptive, and accessible error messages for form validation. Link error messages to their respective input fields using `aria-describedby`.
++++
++++
++++================================================================================
++++FILE: WarpInsight - Critical Analysis & Gap Report.md
++++PATH: ./docs/WarpInsight - Critical Analysis & Gap Report.md
++++TYPE: Markdown
++++SIZE: 27,394 bytes
++++================================================================================
++++
++++# ==================== docs/WarpInsight - Critical Analysis & Gap Report.md ====================
++++# WarpInsight - Critical Analysis & Gap Report
++++
++++**Date**: October 5, 2025  
++++**Version**: 1.0  
++++**Status**: 🔴 Critical Gaps Identified
++++
++++---
++++
++++## Executive Summary
++++
++++After deep analysis of both specification and scaffold documents, **26 significant gaps and concerns** have been identified across architecture, scalability, and implementation details. While the project shows strong fundamentals (accessibility focus, security depth, clean structure), there's a dangerous gap between "what to build" and "how to build it."
++++
++++**Revised Project Assessment**: 6.5/10 (down from initial 7.5/10)
++++
++++**Key Concerns**:
++++- Too many unspecified technical decisions
++++- Underestimated complexity (MVP: 4 weeks → Reality: 8-10 weeks)
++++- Missing operational details
++++- Scalability concerns not addressed
++++
++++---
++++
++++## 🔴 Critical Missing Pieces (10 Items)
++++
++++### 1. Real-Time Architecture Undefined
++++**Problem**: Spec mentions "real-time progress tracking" but doesn't specify implementation.
++++
++++**Questions**:
++++- WebSockets vs Server-Sent Events vs polling?
++++- How does frontend subscribe to job updates?
++++- Connection management for long-running analyses?
++++- Reconnection strategy?
++++
++++**Impact**: Could build the wrong infrastructure  
++++**Priority**: HIGH  
++++**Phase**: MVP (Phase 1)
++++
++++---
++++
++++### 2. State Management Strategy Absent
++++**Problem**: Scaffold shows components but no centralized state management.
++++
++++**Questions**:
++++- How do multiple components share subscription data?
++++- Where does job queue state live?
++++- How to handle optimistic updates?
++++- Redux vs Zustand vs Context API?
++++
++++**Impact**: Prop drilling hell, inconsistent state  
++++**Priority**: HIGH  
++++**Phase**: MVP (Phase 1)
++++
++++**Recommendation**: Add Zustand (lightweight) or Redux Toolkit (full-featured)
++++
++++---
++++
++++### 3. File Storage Strategy Missing
++++**Problem**: CSV uploads destination unclear.
++++
++++**Options**:
++++- ❌ Local filesystem (doesn't scale, lost on container restart)
++++- ✅ S3/Cloud Storage (scalable, durable)
++++- ⚠️ MongoDB GridFS (performance concerns for large files)
++++
++++**Questions**:
++++- Stream processing or full upload first?
++++- Pre-signed URLs for direct upload?
++++- File size limits? (suggest: 10MB max)
++++- Virus scanning?
++++
++++**Impact**: 10,000 URL CSV handling breaks  
++++**Priority**: HIGH  
++++**Phase**: Phase 2 (Core Features)
++++
++++**Recommendation**: S3 with streaming upload from day 1
++++
++++---
++++
++++### 4. Database Migration Strategy Gap
++++**Problem**: No schema versioning or migration approach defined.
++++
++++**Questions**:
++++- How to add new fields to existing documents?
++++- Data backfill strategy?
++++- Zero-downtime migration approach?
++++- Migration rollback plan?
++++
++++**Impact**: Breaking changes in production  
++++**Priority**: MEDIUM  
++++**Phase**: Before Phase 2
++++
++++**Recommendation**: 
++++- Add `backend/app/db/migrations/` directory
++++- Use MongoDB change streams for zero-downtime
++++- Version all documents with `schemaVersion` field
++++
++++---
++++
++++### 5. API Versioning Strategy
++++**Problem**: No `/v1/` in endpoint paths.
++++
++++**Current**: `/api/auth/login`  
++++**Should be**: `/api/v1/auth/login`
++++
++++**Questions**:
++++- How to handle breaking API changes?
++++- Mobile app backwards compatibility?
++++- Version deprecation timeline?
++++
++++**Impact**: Can't evolve API without breaking clients  
++++**Priority**: HIGH  
++++**Phase**: MVP (Phase 1)
++++
++++**Recommendation**: Add API versioning from day 1
++++
++++---
++++
++++### 6. Logging/Observability Integration Undefined
++++**Problem**: No structured logging format or integration points.
++++
++++**Missing**:
++++- Log format (JSON with correlation IDs?)
++++- Where logs go (CloudWatch, DataDog, ELK?)
++++- Trace context propagation
++++- Error aggregation (Sentry?)
++++- Performance monitoring (APM?)
++++
++++**Impact**: Can't debug production issues  
++++**Priority**: MEDIUM  
++++**Phase**: MVP (Phase 1)
++++
++++**Recommendation**: 
++++- JSON structured logging from day 1
++++- Add correlation ID middleware
++++- Integrate Sentry for error tracking
++++
++++---
++++
++++### 7. Local Development Environment Incomplete
++++**Problem**: README mentions docker-compose but details missing.
++++
++++**Missing**:
++++- Exact Docker Compose services needed
++++- Environment variable setup guide
++++- Seed data scripts
++++- How to run tests locally
++++- Hot reload configuration
++++
++++**Impact**: New developers can't onboard  
++++**Priority**: HIGH  
++++**Phase**: MVP (Phase 1)
++++
++++**Recommendation**: Create complete `docker-compose.yml` with all services
++++
++++---
++++
++++### 8. File Upload Size Limits Unclear
++++**Problem**: No specified limits on CSV uploads.
++++
++++**Questions**:
++++- Max file size? (suggest: 10MB)
++++- Max URLs per CSV? (spec says 10,000 but no enforcement)
++++- Memory limits for parsing?
++++- Timeout limits?
++++
++++**Impact**: Memory exhaustion, DoS vulnerability  
++++**Priority**: HIGH  
++++**Phase**: MVP (Phase 1)
++++
++++**Recommendation**: 
++++- 10MB file size limit
++++- 10,000 URL limit per CSV
++++- Streaming parser (no full load into memory)
++++
++++---
++++
++++### 9. Sitemap Parsing Complexity Underestimated
++++**Problem**: "Sitemap URL input with auto-discovery" sounds simple but isn't.
++++
++++**Challenges**:
++++- Nested sitemaps (sitemap index files)
++++- Large sitemaps (50,000+ URLs)
++++- Gzipped sitemaps
++++- Rate limiting when fetching
++++- Invalid XML handling
++++- Robots.txt parsing
++++
++++**Impact**: Feature doesn't work for real-world sitemaps  
++++**Priority**: MEDIUM  
++++**Phase**: Phase 2 (Core Features)
++++
++++**Recommendation**: Use existing library (e.g., `sitemap-parser`) and add comprehensive error handling
++++
++++---
++++
++++### 10. Vector Database Choice Impacts Architecture
++++**Problem**: Spec lists "Pinecone/Weaviate" without deciding.
++++
++++**Options**:
++++- Pinecone: Managed, expensive at scale ($70+/month)
++++- Weaviate: Self-hosted, complex setup
++++- MongoDB Atlas Vector Search: Same database, simpler
++++- pgvector (PostgreSQL): If considering DB switch
++++
++++**Impact**: Different SDKs, query patterns, costs  
++++**Priority**: MEDIUM  
++++**Phase**: Phase 3 (Advanced Features)
++++
++++**Recommendation**: MongoDB Atlas Vector Search (consolidate tech stack)
++++
++++---
++++
++++## ⚠️ Architectural Concerns (8 Items)
++++
++++### 1. Celery + FastAPI Async Mismatch
++++**Problem**: FastAPI is async/await native, Celery is synchronous.
++++
++++**Conflict**:
++++```python
++++# FastAPI route (async)
++++@app.post("/api/analysis/url")
++++async def analyze_url(url: str):
++++    # How to call Celery task?
++++    task = analyze_task.delay(url)  # This is sync call
++++```
++++
++++**Options**:
++++- Keep Celery, use sync functions in routes (loses FastAPI benefit)
++++- Switch to `arq` (async task queue for Python)
++++- Use `dramatiq` with async support
++++
++++**Impact**: Not leveraging FastAPI's async capabilities  
++++**Priority**: MEDIUM  
++++**Phase**: MVP (Phase 1)
++++
++++**Recommendation**: Evaluate `arq` as alternative to Celery
++++
++++---
++++
++++### 2. Dual Database Complexity
++++**Problem**: MongoDB for data + Pinecone/Weaviate for vectors = complexity.
++++
++++**Challenges**:
++++- Data consistency between systems
++++- Two sets of credentials/connections
++++- Embeddings out of sync with source data
++++- More infrastructure to manage
++++
++++**Impact**: Increased operational complexity  
++++**Priority**: MEDIUM  
++++**Phase**: Phase 3 (Advanced Features)
++++
++++**Recommendation**: Use MongoDB Atlas Vector Search (unified solution)
++++
++++---
++++
++++### 3. JWT Short Expiration + Remember Device Conflict
++++**Problem**: 15-minute JWT expiration contradicts "remember this device" UX.
++++
++++**User Experience**:
++++- User checks "Remember this device"
++++- Gets logged out every 15 minutes anyway
++++- Defeats the purpose
++++
++++**Solution Needed**:
++++- Refresh token with longer expiration (30 days)
++++- Silent token refresh in background
++++- Remember device = skip 2FA, not extend session
++++
++++**Impact**: Poor user experience  
++++**Priority**: HIGH  
++++**Phase**: Phase 3 (Advanced Features)
++++
++++**Recommendation**: Implement refresh token strategy with clear documentation
++++
++++---
++++
++++### 4. Stripe Webhook Reliability Not Addressed
++++**Problem**: Webhooks can fail, retry, or arrive out of order.
++++
++++**Scenarios**:
++++- Webhook never arrives → subscription active but not recorded
++++- Webhook arrives twice → duplicate processing
++++- Webhooks arrive out of order → incorrect state
++++
++++**Missing**:
++++- Idempotency key handling
++++- Webhook signature verification
++++- Retry logic
++++- Manual reconciliation process
++++- Event deduplication
++++
++++**Impact**: Billing inconsistencies, support burden  
++++**Priority**: HIGH  
++++**Phase**: Phase 2 (Core Features)
++++
++++**Recommendation**: 
++++- Store webhook events in `stripe_events` collection
++++- Idempotent processing with event ID
++++- Daily reconciliation job
++++
++++---
++++
++++### 5. PageSpeed API Rate Limit Recovery Not Specified
++++**Problem**: 25,000 requests/day limit across all users.
++++
++++**What happens when limit hit?**
++++- Queue jobs until next day?
++++- Show error to users?
++++- Upgrade to paid PageSpeed API tier?
++++- Use alternative service?
++++
++++**Missing**:
++++- Quota monitoring
++++- User notification strategy
++++- Graceful degradation
++++- Alternative service fallback
++++
++++**Impact**: Service outage for all users  
++++**Priority**: HIGH  
++++**Phase**: MVP (Phase 1)
++++
++++**Recommendation**: 
++++- Monitor daily quota usage
++++- Alert at 80% threshold
++++- Queue jobs with "quota exceeded" status
++++- Display ETA to users
++++
++++---
++++
++++### 6. Multi-Device 2FA Enrollment Flow Unclear
++++**Problem**: How does 2FA work across multiple devices?
++++
++++**Questions**:
++++- User enrolls TOTP on phone, can they use it on tablet?
++++- How to add second TOTP device?
++++- What if user loses device with TOTP?
++++- Backup codes workflow?
++++
++++**Missing**:
++++- Device management UI
++++- Backup code generation/usage flow
++++- Recovery process
++++- Support documentation
++++
++++**Impact**: Users get locked out  
++++**Priority**: MEDIUM  
++++**Phase**: Phase 3 (Advanced Features)
++++
++++**Recommendation**: Design complete 2FA enrollment and recovery flow before implementation
++++
++++---
++++
++++### 7. Chat Context Window Management Strategy Missing
++++**Problem**: LLMs have token limits (e.g., GPT-4: 128K tokens).
++++
++++**Challenges**:
++++- Long conversations exceed limit
++++- User has 10,000 analyses → can't fit all in context
++++- How to summarize previous turns?
++++- How to select relevant analyses?
++++
++++**Missing**:
++++- Context pruning strategy
++++- Conversation summarization
++++- Relevance ranking for retrieved documents
++++- Token counting and budgeting
++++
++++**Impact**: Chat breaks on long conversations  
++++**Priority**: MEDIUM  
++++**Phase**: Phase 3 (Advanced Features)
++++
++++**Recommendation**: 
++++- Implement sliding window (last 10 messages)
++++- Summarize older conversation
++++- Top-5 relevant analysis results only
++++
++++---
++++
++++### 8. Background Job Cancellation/Cleanup Logic Undefined
++++**Problem**: User cancels 5,000 URL job after 1,000 complete.
++++
++++**Questions**:
++++- How to stop worker mid-processing?
++++- Keep completed results or delete all?
++++- Refund unused API credits?
++++- Clean up partial results?
++++- Update job status atomically?
++++
++++**Missing**:
++++- Cancellation signal handling in worker
++++- Partial result handling
++++- Status update logic
++++- UI feedback
++++
++++**Impact**: Zombie jobs, resource leaks  
++++**Priority**: MEDIUM  
++++**Phase**: Phase 2 (Core Features)
++++
++++**Recommendation**: 
++++- Implement graceful shutdown in workers
++++- Store partial results
++++- Mark job as `cancelled` with progress saved
++++
++++---
++++
++++## 🚨 Scalability Red Flags (8 Items)
++++
++++### 1. 10,000 URL CSV Processing Memory Issue
++++**Problem**: Loading entire CSV into memory won't scale.
++++
++++**Bad Approach**:
++++```python
++++df = pd.read_csv(uploaded_file)  # Loads all 10,000 rows
++++for url in df['url']:
++++    analyze(url)
++++```
++++
++++**Issues**:
++++- 10MB file fully loaded
++++- Memory spike per user
++++- Crashes on concurrent uploads
++++
++++**Good Approach**:
++++```python
++++for chunk in pd.read_csv(uploaded_file, chunksize=100):
++++    for url in chunk['url']:
++++        enqueue_analysis(url)
++++```
++++
++++**Priority**: HIGH  
++++**Phase**: Phase 2 (Core Features)
++++
++++**Recommendation**: Streaming CSV parser with chunked processing
++++
++++---
++++
++++### 2. MongoDB Without Sharding Plan
++++**Problem**: Single collection will grow unbounded.
++++
++++**Estimates**:
++++- 1,000 users × 1,000 analyses/month = 1M documents/month
++++- ~10KB per document = 10GB/month
++++- 1 year = 120GB
++++
++++**Missing**:
++++- Sharding key strategy (userId?)
++++- Index optimization
++++- Query performance monitoring
++++- TTL indexes for auto-deletion
++++
++++**Priority**: MEDIUM  
++++**Phase**: Phase 2 (Core Features)
++++
++++**Recommendation**: 
++++- Add TTL index on timestamp field
++++- Shard by userId when > 100M documents
++++- Monitor index usage
++++
++++---
++++
++++### 3. Redis Single Point of Failure
++++**Problem**: Redis used for cache, sessions, AND job queue.
++++
++++**If Redis crashes**:
++++- All sessions lost → all users logged out
++++- Job queue lost → all in-progress analyses lost
++++- Cache lost → performance degradation
++++
++++**Missing**:
++++- High availability setup (Redis Sentinel)
++++- Persistence configuration (AOF/RDB)
++++- Backup strategy
++++- Separate Redis instances per concern
++++
++++**Priority**: HIGH  
++++**Phase**: Phase 2 (Core Features)
++++
++++**Recommendation**: 
++++- Redis Sentinel (3 nodes minimum)
++++- Enable AOF persistence
++++- Consider separate Redis for sessions vs cache
++++
++++---
++++
++++### 4. Worker Scaling Strategy Unclear
++++**Problem**: No auto-scaling defined for background workers.
++++
++++**Questions**:
++++- How many workers to start with? (1, 5, 10?)
++++- When to add workers? (queue length threshold?)
++++- When to remove workers? (idle time?)
++++- Max worker count?
++++- Worker health checks?
++++
++++**Missing**:
++++- Auto-scaling rules
++++- Worker metrics
++++- Dead letter queue for failed jobs
++++- Worker restart policy
++++
++++**Priority**: MEDIUM  
++++**Phase**: Phase 2 (Core Features)
++++
++++**Recommendation**: 
++++- Start with 2-3 workers
++++- Auto-scale based on queue length (>100 jobs → add worker)
++++- Max 10 workers (cost control)
++++
++++---
++++
++++### 5. No CDN/Asset Strategy
++++**Problem**: React build served from where?
++++
++++**Typical React Build**:
++++- 2-5MB total (JS + CSS + fonts)
++++- Without CDN: slow global loading
++++- Without caching: repeated downloads
++++
++++**Missing**:
++++- CDN configuration (CloudFront, Cloudflare)
++++- Asset versioning for cache busting
++++- Compression (Brotli, gzip)
++++- Image optimization
++++
++++**Priority**: MEDIUM  
++++**Phase**: Phase 2 (Core Features)
++++
++++**Recommendation**: 
++++- Use CloudFront with S3 origin
++++- Enable Brotli compression
++++- Set long cache headers (1 year)
++++
++++---
++++
++++### 6. Database Connection Pool Exhaustion Risk
++++**Problem**: No connection pool limits specified.
++++
++++**Scenario**:
++++- MongoDB default connection pool: 100
++++- 50 concurrent API requests
++++- Each creates 2 connections (read + write)
++++- Pool exhausted → requests timeout
++++
++++**Missing**:
++++- Pool size configuration
++++- Connection lifecycle management
++++- Slow query monitoring
++++- Connection leak detection
++++
++++**Priority**: MEDIUM  
++++**Phase**: MVP (Phase 1)
++++
++++**Recommendation**: 
++++- Set max pool size: 50
++++- Connection timeout: 10 seconds
++++- Monitor active connections
++++
++++---
++++
++++### 7. No API Gateway/Load Balancer Mentioned
++++**Problem**: How do multiple backend instances work?
++++
++++**Missing**:
++++- Load balancer setup (ALB, NGINX)
++++- Health check endpoints
++++- Session affinity (sticky sessions?)
++++- SSL termination
++++- Rate limiting at edge
++++
++++**Priority**: MEDIUM  
++++**Phase**: Phase 2 (Core Features)
++++
++++**Recommendation**: 
++++- Use AWS ALB or NGINX
++++- Implement health check at `/api/health`
++++- No sticky sessions (JWT is stateless)
++++
++++---
++++
++++### 8. Job Queue Priority System Missing
++++**Problem**: All jobs treated equally.
++++
++++**Scenario**:
++++- Enterprise user submits 10,000 URL job
++++- Starter user submits 1 URL
++++- Starter user waits behind enterprise job
++++
++++**Missing**:
++++- Priority queue system
++++- Job scheduling algorithm
++++- Fair use policy
++++- Queue jumping for small jobs
++++
++++**Priority**: LOW  
++++**Phase**: Phase 3 (Advanced Features)
++++
++++**Recommendation**: 
++++- Implement priority queues by subscription tier
++++- Small jobs (<10 URLs) get priority
++++- Round-robin between users
++++
++++---
++++
++++## 🎯 What Documents DO Well
++++
++++### Specification Document Strengths
++++✅ Phased development approach (MVP → Enterprise)  
++++✅ Detailed user flows for each page  
++++✅ WCAG 2.1 AA accessibility requirements  
++++✅ Clear subscription tier definitions  
++++✅ GDPR compliance considerations  
++++✅ Success metrics and KPIs defined  
++++
++++### Scaffold Document Strengths
++++✅ Clean separation of concerns (frontend/backend/infra)  
++++✅ Comprehensive directory structure  
++++✅ Dedicated accessibility utilities and components  
++++✅ Security depth (multiple auth methods, encryption)  
++++✅ Testing structure (unit/integration/e2e/a11y)  
++++✅ Service layer pattern for abstraction  
++++
++++---
++++
++++## 🔧 Missing Technical Details Checklist
++++
++++### Frontend
++++- [ ] Bundle size budgets (recommend: <500KB initial, <2MB total)
++++- [ ] Code splitting strategy (route-based minimum)
++++- [ ] Image optimization approach (WebP, lazy loading)
++++- [ ] Service Worker for PWA
++++- [ ] Error boundary implementation
++++- [ ] Analytics integration points (Google Analytics, Mixpanel?)
++++- [ ] State management library choice
++++- [ ] Form validation library (React Hook Form, Formik?)
++++
++++### Backend
++++- [ ] Request/response logging format (JSON with correlation ID)
++++- [ ] Correlation ID propagation across services
++++- [ ] Database connection pool size and settings
++++- [ ] Worker concurrency settings (threads per worker)
++++- [ ] Memory limits per container (recommend: 512MB-1GB)
++++- [ ] Health check endpoint implementation details
++++- [ ] Graceful shutdown handling
++++- [ ] Request timeout limits
++++
++++### DevOps
++++- [ ] Backup/restore procedures (database, Redis, files)
++++- [ ] Disaster recovery plan (RTO/RPO targets)
++++- [ ] Database snapshot schedule (daily? hourly?)
++++- [ ] Log retention policy (30 days? 90 days?)
++++- [ ] Secret rotation strategy (quarterly? annually?)
++++- [ ] Certificate renewal automation (Let's Encrypt?)
++++- [ ] Incident response runbook
++++- [ ] On-call rotation setup
++++
++++---
++++
++++## 💡 Phased Implementation Recommendations
++++
++++### Phase 1: MVP (Weeks 1-4 → Reality: 8-10 weeks)
++++
++++**Infrastructure**:
++++- ✅ Single Redis instance (Redis Cloud free tier)
++++- ✅ MongoDB Atlas M10 cluster
++++- ✅ Basic error logging to stdout (captured by Docker)
++++- ✅ Manual payment tracking (spreadsheet for validation)
++++- ✅ Polling for job status (every 5 seconds, not real-time)
++++- ✅ Local file storage for CSV (<1MB limit, S3 in Phase 2)
++++- ✅ Environment variables in `.env` file
++++
++++**Features**:
++++- ✅ Email/password authentication only
++++- ✅ Single URL analysis
++++- ✅ Basic results table
++++- ✅ One subscription tier (manual)
++++- ❌ No 2FA
++++- ❌ No CSV upload
++++- ❌ No chat interface
++++
++++**Tech Decisions**:
++++- State management: React Context API (upgrade to Zustand in Phase 2)
++++- API versioning: `/api/v1/` from day 1
++++- Task queue: Celery with Redis (2 workers)
++++- File upload: Not in MVP
++++
++++---
++++
++++### Phase 2: Core Features (Weeks 5-8 → Reality: 10-12 weeks)
++++
++++**Infrastructure**:
++++- ✅ Server-Sent Events for real-time updates
++++- ✅ S3 for file storage (streaming upload)
++++- ✅ Structured JSON logging (CloudWatch)
++++- ✅ Redis Sentinel for high availability
++++- ✅ Automated Stripe subscription
++++- ✅ Worker auto-scaling (2-5 workers based on queue)
++++- ✅ CDN for static assets (CloudFront)
++++
++++**Features**:
++++- ✅ CSV upload (max 10MB, 10,000 URLs)
++++- ✅ Sitemap analysis
++++- ✅ Job pause/resume
++++- ✅ Progress tracking
++++- ✅ Subscription management UI
++++- ✅ Usage monitoring
++++
++++**Tech Decisions**:
++++- State management: Upgrade to Zustand
++++- Real-time: Server-Sent Events (simpler than WebSockets)
++++- File storage: S3 with streaming parser
++++- Monitoring: Sentry for errors, basic CloudWatch metrics
++++
++++---
++++
++++### Phase 3: Advanced Features (Weeks 9-12 → Reality: 14-18 weeks)
++++
++++**Infrastructure**:
++++- ✅ MongoDB Atlas Vector Search (not separate vector DB)
++++- ✅ APM monitoring (DataDog or New Relic)
++++- ✅ Database read replicas
++++- ✅ Advanced caching strategies (Redis cache aside)
++++- ✅ Rate limiting per tier
++++- ✅ API gateway (AWS API Gateway or NGINX)
++++
++++**Features**:
++++- ✅ AI chat interface with RAG
++++- ✅ TOTP 2FA (authenticator apps)
++++- ✅ Email/SMS OTP options
++++- ✅ Remember device functionality
++++- ✅ Backup codes
++++- ✅ Multiple subscription tiers
++++- ✅ API access (Enterprise tier)
++++
++++**Tech Decisions**:
++++- LLM: OpenAI GPT-4o-mini (cost-effective)
++++- Vector DB: MongoDB Atlas Vector Search
++++- Embeddings: text-embedding-3-small
++++- Chat context: Sliding window (last 10 messages, top-5 documents)
++++
++++---
++++
++++### Phase 4: Enterprise (Weeks 13+ → Reality: 20-24 weeks)
++++
++++**Infrastructure**:
++++- ✅ Multi-region deployment
++++- ✅ Database sharding
++++- ✅ Advanced monitoring dashboards
++++- ✅ SLA tracking and reporting
++++- ✅ White-label infrastructure
++++
++++**Features**:
++++- ✅ Team accounts with role-based access
++++- ✅ Advanced API with webhooks
++++- ✅ White-label options
++++- ✅ Custom domains
++++- ✅ SSO integration (SAML)
++++- ✅ Advanced analytics and reporting
++++
++++---
++++
++++## 🚨 Biggest Risks
++++
++++### 1. Chat Interface Underestimation (Phase 3)
++++**Risk Level**: 🔴 HIGH
++++
++++The chat interface is the most underspecified and complex feature:
++++- RAG implementation is non-trivial
++++- Cost per message: $0.01-0.10 (with context)
++++- 1,000 active users × 50 messages/month = $500-5,000/month in LLM costs
++++- Context window management is complex
++++- Quality of responses depends on embedding strategy
++++
++++**Mitigation**:
++++- Start with simple keyword search, not RAG
++++- Add RAG incrementally
++++- Implement strict rate limits (50 messages/hour)
++++- Cache common queries aggressively
++++
++++---
++++
++++### 2. PageSpeed API Quota Exhaustion
++++**Risk Level**: 🔴 HIGH
++++
++++25,000 requests/day across ALL users:
++++- 100 users × 100 analyses/day = 10,000 requests (40% of quota)
++++- Growth to 500 users = 50,000 requests needed (2× over quota)
++++- No alternative service mentioned
++++- No graceful degradation
++++
++++**Mitigation**:
++++- Implement strict per-user daily limits
++++- Cache results for 24 hours (deduplicate URLs)
++++- Monitor quota usage in real-time
++++- Have backup plan (Lighthouse CI alternative)
++++
++++---
++++
++++### 3. Stripe Webhook Reliability
++++**Risk Level**: 🟡 MEDIUM
++++
++++Webhooks are notoriously unreliable:
++++- Network issues cause missed webhooks
++++- Retries cause duplicate processing
++++- Out-of-order delivery causes state issues
++++
++++**Mitigation**:
++++- Store all webhook events
++++- Idempotent processing with event ID
++++- Daily reconciliation job
++++- Manual admin interface for corrections
++++
++++---
++++
++++### 4. Real-time Updates at Scale
++++**Risk Level**: 🟡 MEDIUM
++++
++++Long-running jobs need real-time updates:
++++- 1,000 concurrent jobs = 1,000 open connections
++++- Server resource consumption
++++- Connection stability over hours
++++- Mobile app background connections
++++
++++**Mitigation**:
++++- Start with polling (Phase 1)
++++- Use Server-Sent Events over WebSockets (simpler)
++++- Implement connection pooling
++++- Fallback to polling if SSE fails
++++
++++---
++++
++++## 📊 Revised Complexity Estimates
++++
++++| Component | Original Estimate | Realistic Estimate | Risk Level |
++++|-----------|-------------------|-------------------|------------|
++++| **Auth System** | 2 weeks | 3-4 weeks | 🟡 Medium |
++++| - Basic email/password | 1 week | 1-2 weeks | 🟢 Low |
++++| - 2FA (TOTP + OTP + backup codes) | 1 week | 2-3 weeks | 🟡 Medium |
++++| - Remember device | - | 1 week | 🟡 Medium |
++++| **Analysis Worker** | 2 weeks | 4-5 weeks | 🔴 High |
++++| - Single URL analysis | 1 week | 1-2 weeks | 🟢 Low |
++++| - CSV upload + batch processing | 1 week | 2-3 weeks | 🟡 Medium |
++++| - Sitemap parsing | - | 1-2 weeks | 🟡 Medium |
++++| - Progress tracking + pause/resume | - | 1 week | 🟡 Medium |
++++| **Chat Interface** | 2 weeks | 5-6 weeks | 🔴 High |
++++| - Basic chat UI | 1 week | 1-2 weeks | 🟢 Low |
++++| - RAG implementation | 1 week | 3-4 weeks | 🔴 High |
++++| - Vector embeddings setup | - | 1 week | 🟡 Medium |
++++| - Context management | - | 1 week | 🟡 Medium |
++++| **Subscription Management** | 1 week | 2-3 weeks | 🟡 Medium |
++++| - Stripe integration | 1 week | 1-2 weeks | 🟢 Low |
++++| - Webhook handling | - | 1 week | 🟡 Medium |
++++| - Usage tracking | - | 1 week | 🟢 Low |
++++| **Real-time Updates** | 1 week | 2 weeks | 🟡 Medium |
++++| - Server-Sent Events setup | 1 week | 1-2 weeks | 🟢 Low |
++++| - Connection management | - | 1 week | 🟡 Medium |
++++
++++**Original Total (Phase 1 MVP)**: 4 weeks  
++++**Realistic Total (Phase 1 MVP)**: **8-10 weeks**
++++
++++**Original Total (Through Phase 3)**: 12 weeks  
++++**Realistic Total (Through Phase 3)**: **20-24 weeks**
++++
++++---
++++
++++## ✅ Immediate Action Items
++++
++++### Priority 1 (Before Writing Any Code)
++++
++++1. **Create Technical Decisions Document**
++++   - Choose state management: Zustand
++++   - Choose real-time: Server-Sent Events
++++   - Choose file storage: S3
++++   - Choose task queue: Celery
++++   - Choose vector DB: MongoDB Atlas Vector Search
++++   - Choose LLM: OpenAI GPT-4o-mini
++++   - Choose API versioning: `/api/v1/`
++++
++++2. **Update Scaffold**
++++   - Add `backend/app/middleware/` directory
++++   - Add `backend/app/sse/` directory (for real-time)
++++   - Add `backend/app/storage/` directory (for file handling)
++++   - Add `frontend/src/store/` directory (for Zustand)
++++   - Add `frontend/src/config/` directory (for constants)
++++
++++3. **Update Specification**
++++   - Add file upload limits: 10MB max, 10,000 URLs
++++   - Add job timeout: 24 hours max
++++   - Add error message standards
++++   - Add API versioning paths
++++   - Add PageSpeed quota management plan
++++
++++### Priority 2 (During MVP Development)
++++
++++4. **Create Complete Docker Compose**
++++   - All services (frontend, backend, mongo, redis, workers)
++++   - Environment variables documented
++++   - Seed data script included
++++   - Health checks configured
++++
++++5. **Implement Observability**
++++   - Structured JSON logging
++++   - Correlation ID middleware
++++   - Sentry error tracking
++++   - Basic CloudWatch metrics
++++
++++6. **Design Database Indexes**
++++   - userId on analysis_results
++++   - Compound index on (userId, timestamp)
++++   - TTL index for auto-deletion
++++   - Index monitoring plan
++++
++++### Priority 3 (Before Phase 2)
++++
++++7. **Document Recovery Procedures**
++++   - Database backup/restore
++++   - Redis failover process
++++   - Job queue recovery
++++   - Incident response runbook
++++
++++8. **Load Testing Plan**
++++   - Test with 100 concurrent users
++++   - Test with 1,000 URL CSV
++++   - Test PageSpeed API rate limiting
++++   - Test database query performance
++++
++++9. **Cost Analysis**
++++   - PageSpeed API usage projections
++++   - LLM API cost estimates
++++   - Infrastructure costs per user
++++   - Break-even analysis
++++
++++---
++++
++++## 📋 Gap Summary
++++
++++- **Critical Gaps**: 10 items
++++- **Architectural Concerns**: 8 items
++++- **Scalability Issues**: 8 items
++++- **Total Issues Identified**: 26 items
++++
++++**Categories**:
++++- 🔴 HIGH Priority: 12 items
++++- 🟡 MEDIUM Priority: 12 items
++++- 🟢 LOW Priority: 2 items
++++
++++**Phase Impact**:
++++- MVP (Phase 1): 8 high-priority items must be addressed
++++- Phase 2: 6 medium-priority items needed
++++- Phase 3: 12 items (chat interface complexity)
++++
++++---
++++
++++## 🎯 Final Recommendation
++++
++++**DO NOT start coding until**:
++++1. ✅ Technical decisions documented
++++2. ✅ Scaffold updated with missing directories
++++3. ✅ Spec updated with operational details
++++4. ✅ Docker Compose environment complete
++++5. ✅ Observability strategy defined
++++
++++**Start with a Minimum Lovable Product**:
++++- ✅ Email/password auth only
++++- ✅ Single URL analysis (manual entry)
++++- ✅ Simple results table
++++- ✅ Manual subscription (spreadsheet tracking)
++++- ❌ No 2FA (add in Phase 3)
++++- ❌ No CSV upload (add in Phase 2)
++++- ❌ No chat interface (add in Phase 3)
++++- ❌ No real-time updates (polling is fine for MVP)
++++
++++**Validate core value proposition** (PageSpeed analysis + insights) before building all supporting features.
++++
++++---
++++
++++## 📚 Next Steps
++++
++++Choose one or more:
++++
++++1. **Create Technical Decisions Document** (`WarpInsight - 3 - Technical Decisions.md`)
++++   - Finalize all architectural choices
++++   - Document rationale for each decision
++++   - Include alternatives considered
++++
++++2. **Update Project Scaffold** (`WarpInsight - 2 - Project Scaffold.md`)
++++   - Add missing directories
++++   - Add middleware layer
++++   - Add state management
++++   - Add real-time update strategy
++++
++++3. **Update Specification** (`WarpInsight - 1 - App Specification.md`)
++++   - Add operational limits
++++   - Add error handling details
++++   - Add recovery procedures
++++   - Add cost estimates
++++
++++4. **All of the Above** (Recommended)
++++
++++---
++++
++++**End of Critical Analysis Report**
++++
++++
++++================================================================================
++++END OF CONSOLIDATION
++++================================================================================
+++diff --git a/consolidated_utf8.txt b/consolidated_utf8.txt
+++new file mode 100644
+++index 0000000..086051f
+++--- /dev/null
++++++ b/consolidated_utf8.txt
+++@@ -0,0 +1 @@
++++㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽੃佄䔠䍏乓佌䥄䅔䥏丠剅偏剔ੇ敮敲慴敤㨠㈰㈵ⴱ〭〵‱㐺㐷㨵㤊呯瑡氠晩汥猺′㔊䑩牥捴潲楥猺⁦牯湴敮搬⁢慣步湤Ⱐ摯捳੅硣汵摥搠摩牥捴潲楥猺⁮潤敟浯摵汥猬 彰祣慣桥彟Ⱐ⹧楴Ⱐ⹩摥愬‮癳捯摥਽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴊ਊ㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽੆䥌䔺‮杩瑩杮潲攊偁呈㨠ⸯ晲潮瑥湤⼮杩瑩杮潲攊呙偅㨠啮歮潷渊卉婅㨠㌬㐲㔠批瑥猊㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽ਊ⌠㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽⁦牯湴敮搯⹧楴楧湯牥‽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴊⌠⹧楴楧湯牥‭⁗慲灉湳楧桴⁆牯湴敮搠佮汹ਣ⁐慴栺⁷慲灩湳楧桴⽦牯湴敮搯⹧楴楧湯牥ਊ⌠㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽⁄䕐䕎䑅乃䥅匠㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽ਊ湯摥彭潤畬敳⼊⼮灮瀊⹰湰⹪猊⹹慲港捡捨攊⹹慲港畮灬畧来搊⹹慲港扵楬搭獴慴攮祭氊⹹慲港楮獴慬氭獴慴攮杺ਮ灮瀮⨊ਣ‽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴠呅協䥎䜠㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽ਊ⽣潶敲慧攊⹮祣彯畴灵琊⨮汣潶ਊ⌠偬慹睲楧桴ਯ灬慹睲楧桴⵲数潲琯ਯ灬慹睲楧桴⼮捡捨支ਯ瑥獴⵲敳畬瑳⼊ਣ⁊敳琊彟獮慰獨潴獟弯ਊ⌠㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽⁐剏䑕䍔䥏丠䉕䥌䐠㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽ਊ⽤楳琊⽢畩汤ਮ癩瑥ਊ⌠㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽⁅乖䥒低䵅乔‽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴊ਮ敮瘊⹥湶⹬潣慬ਮ敮瘮摥癥汯灭敮琮汯捡氊⹥湶⹴敳琮汯捡氊⹥湶⹰牯摵捴楯渮汯捡氊ਣ⁋敥瀠瑨攠數慭灬攊℮敮瘮數慭灬攊ਣ‽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴠䱏䝓‽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴊੮灭ⵤ敢畧⹬潧⨊祡牮ⵤ敢畧⹬潧⨊祡牮ⵥ牲潲⹬潧⨊汥牮愭摥扵朮汯未ੰ湰洭摥扵朮汯未ਊ⌠㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽⁅䑉呏删㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽ਊ⌠噓䍯摥ਮ癳捯摥⼪ਡ⹶獣潤支獥瑴楮杳⹪獯渊℮癳捯摥⽴慳歳⹪獯渊℮癳捯摥⽬慵湣栮橳潮ਡ⹶獣潤支數瑥湳楯湳⹪獯渊℮癳捯摥⼪⹣潤攭獮楰灥瑳ਪ⹣潤攭睯牫獰慣攊ਣ⁌潣慬⁈楳瑯特⁦潲⁖楳畡氠却畤楯⁃潤攊⹨楳瑯特⼊ਣ⁂畩汴⁖楳畡氠却畤楯⁃潤攠䕸瑥湳楯湳ਪ⹶獩砊ਣ⁗敢却潲洠⼠䥮瑥汬楊ਮ楤敡⼊⨮業氊⨮楷猊⨮楰爊ਣ⁓畢汩浥⁔數琊⨮獵扬業攭灲潪散琊⨮獵扬業攭睯牫獰慣攊ਣ⁖業ਜ਼⹟崪⹳孡⵶嵛愭穝ਜ਼⹟崪⹳睛愭灝ਜ਼⹟嵳孡⵲琭癝孡⵺崊嬮彝獳孡ⵧ椭穝ਜ਼⹟嵳睛愭灝ਪ⹳睰ਪ⹳睯ਪ縊ਣ‽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴠体‽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴊ਣ⁭慣体ਮ䑓当瑯牥ਮ䅰灬敄潵扬攊⹌协癥牲楤攊䥣潮ਮ弪ਮ䑯捵浥湴剥癩獩潮猭嘱〰ਮ晳敶敮瑳搊⹓灯瑬楧桴ⵖ㄰《⹔敭灯牡特䥴敭猊⹔牡獨敳ਮ噯汵浥䥣潮⹩据猊⹣潭⹡灰汥⹴業敭慣桩湥⹤潮潴灲敳敮琊⹁灰汥䑂ਮ䅰灬敄敳歴潰੎整睯牫⁔牡獨⁆潬摥爊呥浰潲慲礠䥴敭猊⹡灤楳權ਣ⁗楮摯睳੔桵浢献摢੔桵浢献摢㩥湣特灴慢汥੥桴桵浢献摢੥桴桵浢獟癩獴愮摢ਪ⹳瑡捫摵浰ਜ਼䑤嵥獫瑯瀮楮椊⑒䕃奃䱅⹂䥎⼊⨮捡戊⨮浳椊⨮浳楸ਪ⹭獭ਪ⹭獰ਪ⹬湫ਊ⌠䱩湵砊⩾ਮ晵獥彨楤摥渪ਮ摩牥捴潲礊⹔牡獨⴪ਮ湦猪ਊ⌠㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽⁍䥓䌠㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽ਊ⌠䑥扵朊⨮汯朊⨮灩搊⨮獥敤ਪ⹰楤⹬潣權ਣ⁄楡杮潳瑩挠牥灯牴猊牥灯牴⹛〭㥝⨮嬰ⴹ崪⹛〭㥝⨮嬰ⴹ崪⹪獯渊ਣ⁒畮瑩浥⁤慴愊灩摳ਪ⹰楤ਪ⹳敥搊⨮灩搮汯捫ਊ⌠䍡捨攊⹮灭ਮ敳汩湴捡捨攊⹳瑹汥汩湴捡捨攊⹲灴㉟捡捨支ਮ牴猲彣慣桥彣橳⼊⹲瑳㉟捡捨敟敳⼊⹲瑳㉟捡捨敟畭搯ਊ⌠佰瑩潮慬⁮灭⁣慣桥⁤楲散瑯特ਮ湰洊ਣ⁏灴楯湡氠敳汩湴⁣慣桥ਮ敳汩湴捡捨攊ਣ⁏灴楯湡氠獴祬敬楮琠捡捨攊⹳瑹汥汩湴捡捨攊ਣ⁍楣牯扵湤汥⁣慣桥ਮ牰琲彣慣桥⼊⹲瑳㉟捡捨敟捪猯ਮ牴猲彣慣桥彥猯ਮ牴猲彣慣桥彵浤⼊ਣ⁏灴楯湡氠剅偌⁨楳瑯特ਮ湯摥彲数江桩獴潲礊ਣ⁏畴灵琠潦‧湰洠灡捫✊⨮瑧稊ਣ⁙慲渠䥮瑥杲楴礠晩汥ਮ祡牮⵩湴敧物瑹ਊ⌠灡牣敬ⵢ畮摬敲⁣慣桥ਮ捡捨攊⹰慲捥氭捡捨攊ਣ⁎數琮橳ਮ湥硴⼊潵琯ਊ⌠乵硴⹪猊⹮畸琊摩獴ਊ⌠䝡瑳批⁦楬敳ਮ捡捨支ੰ畢汩挊ਣ⁶略灲敳猠扵楬搠潵瑰畴ਮ癵数牥獳⽤楳琊ਣ⁶略灲敳猠瘲⹸⁴敭瀠慮搠捡捨攠摩牥捴潲礊⹴敭瀊⹣慣桥ਊ⌠䑯捵獡畲畳⁣慣桥⁡湤⁧敮敲慴敤⁦楬敳ਮ摯捵獡畲畳ਊ⌠卥牶敲汥獳⁤楲散瑯物敳ਮ獥牶敲汥獳⼊ਣ⁆畳敂潸⁣慣桥ਮ晵獥扯砯ਊ⌠䑹湡浯䑂⁌潣慬⁦楬敳ਮ摹湡浯摢⼊ਣ⁔敲湊匠灯牴⁦楬攊⹴敲渭灯牴ਊ⌠却潲敳⁖千潤攠癥牳楯湳⁵獥搠景爠瑥獴楮朠噓䍯摥⁥硴敮獩潮猊⹶獣潤攭瑥獴ਊ⌠呥浰潲慲礠景汤敲猊瑭瀯ੴ敭瀯ਊ⌠却潲祢潯權獴潲祢潯欭獴慴楣ਊ⌠㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽⁖䥔䔠卐䕃䥆䥃‽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴊ਣ⁖楴攠捡捨攊⨮汯捡氊ਣ⁖楴攠扵楬搠楮景ਮ癩瑥⼊ਣ‽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴠呕剂佐䅃䬠⼠呕剂佒䕐传㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽ਊ⹴畲扯⼊ਣ‽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴠噅剃䕌‽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴊ਮ癥牣敬ਊ⌠㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽⁓䕎呒夠㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽ਊ⹳敮瑲祣汩牣ਊ⌠㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽⁇䕎䕒䅔䕄⁆䥌䕓‽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴊ਣ⁁畴漭来湥牡瑥搠䅐䤠捬楥湴猊獲振慰椯来湥牡瑥搯ਊ⌠䅵瑯ⵧ敮敲慴敤⁴祰敳ੳ牣⽴祰敳⽧敮敲慴敤⼊ਊ㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽੆䥌䔺⁈敲漮橳砊偁呈㨠ⸯ晲潮瑥湤⽣潭灯湥湴猯桥牯⽈敲漮橳砊呙偅㨠啮歮潷渊卉婅㨠㈬㘸㜠批瑥猊㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽ਊ⌠㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽⁦牯湴敮搯捯浰潮敮瑳⽨敲漯䡥牯⹪獸‽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴊⼯⁈敲漮橳砠ⴠ坡牰䥮獩杨琠䡥牯⁃潭灯湥湴ਯ⼠偡瑨㨠晲潮瑥湤⽳牣⽣潭灯湥湴猯桥牯⽈敲漮橳砊੩浰潲琠剥慣琬⁻⁵獥䕦晥捴Ⱐ畳敒敦Ⱐ景牷慲摒敦⁽⁦牯洠❲敡捴✻੩浰潲琠笠灲敦敲獒敤畣敤䵯瑩潮⁽⁦牯洠✮ⸯ⸮⽵瑩汳⽡ㄱ礧㬊੣潮獴⁈敲漠㴠景牷慲摒敦⠨笠潮剥煵敳瑄敭漬⁯湒敱略獴䥮景⁽Ⱐ牥昩‽㸠笊†捯湳琠灡牴楣汥獒敦‽⁵獥剥昨湵汬⤻ਠ †畳故晦散琨⠩‽㸠笊††⼯⁏湬礠捲敡瑥⁰慲瑩捬敳⁩映畳敲⁤潥獮❴⁰牥晥爠牥摵捥搠浯瑩潮ਠ†⁩映⡰牥晥牳剥摵捥摍潴楯渨⤠籼‡灡牴楣汥獒敦⹣畲牥湴⤠笊†††牥瑵牮㬊††紊††ਠ† ⼠䍲敡瑥⁡湩浡瑥搠灡牴楣汥猊††捯湳琠灡牴楣汥䍯畮琠㴠㌰㬊††捯湳琠灡牴楣汥猠㴠孝㬊††ਠ†⁦潲 汥琠椠㴠〻⁩‼⁰慲瑩捬敃潵湴㬠椫⬩⁻ਠ††⁣潮獴⁰慲瑩捬攠㴠摯捵浥湴⹣牥慴故汥浥湴⠧摩瘧⤻ਠ††⁰慲瑩捬攮捬慳獎慭攠㴠❰慲瑩捬攧㬊†††ਠ†† ⼠剡湤潭⁰潳楴楯湩湧ਠ††⁰慲瑩捬攮獴祬攮汥晴‽⁠⑻䵡瑨⹲慮摯洨⤠⨠㄰ぽ╠㬊†††灡牴楣汥⹳瑹汥⹴潰‽⁠⑻䵡瑨⹲慮摯洨⤠⨠㄰ぽ╠㬊†††ਠ†† ⼠剡湤潭⁡湩浡瑩潮⁤敬慹⁡湤⁤畲慴楯渊†††灡牴楣汥⹳瑹汥⹡湩浡瑩潮䑥污礠㴠怤筍慴栮牡湤潭⠩‪′ぽ獠㬊†††灡牴楣汥⹳瑹汥⹡湩浡瑩潮䑵牡瑩潮‽⁠⑻ㄵ‫⁍慴栮牡湤潭⠩‪‱ぽ獠㬊†††ਠ†† ⼠剡湤潭⁯灡捩瑹ਠ††⁰慲瑩捬攮獴祬攮潰慣楴礠㴠⠰⸲‫⁍慴栮牡湤潭⠩‪‰⸳⤮瑯却物湧⠩㬊†††ਠ††⁰慲瑩捬敳剥昮捵牲敮琮慰灥湤䍨楬搨灡牴楣汥⤻ਠ††⁰慲瑩捬敳⹰畳栨灡牴楣汥⤻ਠ†⁽ਠ† ††⼯⁃汥慮異ਠ†⁲整畲渠⠩‽㸠笊†††灡牴楣汥献景牅慣栨灡牴楣汥‽㸠灡牴楣汥⹲敭潶攨⤩㬊††紻ਠ⁽Ⱐ孝⤻ਠ †牥瑵牮 ਠ†‼獥捴楯渠ਠ††⁲敦㵻牥晽ਠ††⁣污獳乡浥㴢桥牯∠ਠ††⁲潬攽≢慮湥爢ਠ††⁡物愭污扥汬敤批㴢桥牯⵨敡摬楮攢ਠ†‾ਠ††⁻⼪⁁湩浡瑥搠䉡捫杲潵湤⁐慲瑩捬敳‪⽽ਠ††‼摩瘠ਠ†††⁲敦㵻灡牴楣汥獒敦素ਠ†††⁣污獳乡浥㴢桥牯⵰慲瑩捬敳∠ਠ†††⁡物愭桩摤敮㴢瑲略∊†††⼾ਠ†† †††笯⨠䡥牯⁃潮瑥湴‪⽽ਠ††‼摩瘠捬慳獎慭攽≨敲漭捯湴敮琢㸊††††㱨ㄠ楤㴢桥牯⵨敡摬楮攢⁣污獳乡浥㴢桥牯⵨敡摬楮攢㸊†††††坡牰䥮獩杨琠鐠奯畲⁤慴愺⁴桥⁦楮慬⁦牯湴楥爊††††㰯栱㸊††††ਠ†††‼瀠捬慳獎慭攽≨敲漭獵扨敡摬楮攢㸊†††††䕭扡牫⁯渠愠浩獳楯渠瑯⁤楳捯癥爬⁵湤敲獴慮搬⁡湤⁯灴業楺攠祯畲⁳楴攠捯湴敮琮 †††††䙡獴Ⱐ獥捵牥Ⱐ慮搠慣捥獳楢汥⃢肔⁷楴栠慮⁁䤠捯⵰楬潴⁢畩汴⁦潲⁹潵爠摡瑡⸊††††㰯瀾ਠ††† ††††㱤楶⁣污獳乡浥㴢桥牯ⵣ瑡∾ਠ††††‼扵瑴潮ਠ†††††⁣污獳乡浥㴢扴渠扴渭灲業慲礠扴渭汧∊††††††潮䍬楣欽筯湒敱略獴䑥浯紊††††††慲楡⵬慢敬㴢佰敮⁳捨敤畬敲㨠牥煵敳琠愠摥浯∊†††††㸊††††††剥煵敳琠愠䑥浯ਠ††††‼⽢畴瑯渾ਠ†††† †††††㱢畴瑯渊††††††捬慳獎慭攽≢瑮⁢瑮⵳散潮摡特⁢瑮⵬朢ਠ†††††⁯湃汩捫㵻潮剥煵敳瑉湦潽ਠ†††††⁡物愭污扥氽≏灥渠景牭㨠牥煵敳琠浯牥⁩湦潲浡瑩潮∊†††††㸊††††††剥煵敳琠䵯牥⁉湦漊†††††㰯扵瑴潮㸊††††㰯摩瘾ਠ††‼⽤楶㸊††㰯獥捴楯渾ਠ 㬊紩㬊ੈ敲漮摩獰污祎慭攠㴠❈敲漧㬊੥硰潲琠摥晡畬琠䡥牯㬊ਯ⼊ਊ㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽੆䥌䔺⁆潯瑥爮橳砊偁呈㨠ⸯ晲潮瑥湤⽣潭灯湥湴猯污祯畴⽆潯瑥爮橳砊呙偅㨠啮歮潷渊卉婅㨠ㄬ㘸㜠批瑥猊㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽ਊ⌠㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽⁦牯湴敮搯捯浰潮敮瑳⽬慹潵琯䙯潴敲⹪獸‽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴊⼯⁆潯瑥爮橳砠ⴠ坡牰䥮獩杨琠䙯潴敲⁃潭灯湥湴੩浰潲琠剥慣琠晲潭‧牥慣琧㬊業灯牴⁻⁌楮欠素晲潭‧牥慣琭牯畴敲ⵤ潭✻ਊ捯湳琠䙯潴敲‽ ⤠㴾⁻ਠ⁣潮獴⁣畲牥湴奥慲‽⁮敷⁄慴攨⤮来瑆畬汙敡爨⤻ਠ †牥瑵牮 ਠ†‼景潴敲⁣污獳乡浥㴢景潴敲∠牯汥㴢捯湴敮瑩湦漢㸊†††㱤楶⁣污獳乡浥㴢捯湴慩湥爢㸊††††㱤楶⁣污獳乡浥㴢景潴敲ⵣ潮瑥湴∾ਠ††††⁻⼪⁃潰祲楧桴‪⽽ਠ††††‼摩瘠捬慳獎慭攽≦潯瑥爭瑥硴∾ਠ†††††‼瀾슩⁻捵牲敮瑙敡牽⁗慲灉湳楧桴⸠䅬氠物杨瑳⁲敳敲癥搮㰯瀾ਠ††††‼⽤楶㸊†††††ਠ††††⁻⼪⁆潯瑥爠䱩湫猠⨯紊†††††㱵氠捬慳獎慭攽≦潯瑥爭汩湫猢⁲潬攽≬楳琢㸊††††††㱬椾ਠ††††††‼䱩湫 ††††††††瑯㴢⽰物癡捹∠ਠ†††††††⁣污獳乡浥㴢景潴敲⵬楮欢ਠ†††††††⁡物愭污扥氽≖楥眠灲楶慣礠灯汩捹∊†††††††㸊††††††††偲楶慣礠偯汩捹ਠ††††††‼⽌楮款ਠ†††††‼⽬椾ਠ††††† ††††††㱬椾ਠ††††††‼䱩湫 ††††††††瑯㴢⽴敲浳∠ਠ†††††††⁣污獳乡浥㴢景潴敲⵬楮欢ਠ†††††††⁡物愭污扥氽≖楥眠瑥牭猠潦⁳敲癩捥∊†††††††㸊††††††††呥牭猠潦⁓敲癩捥ਠ††††††‼⽌楮款ਠ†††††‼⽬椾ਠ††††† ††††††㱬椾ਠ††††††‼䱩湫 ††††††††瑯㴢⽡捣敳獩扩汩瑹∠ਠ†††††††⁣污獳乡浥㴢景潴敲⵬楮欢ਠ†††††††⁡物愭污扥氽≖楥眠慣捥獳楢楬楴礠獴慴敭敮琢ਠ††††††‾ਠ†††††††⁁捣敳獩扩汩瑹ਠ††††††‼⽌楮款ਠ†††††‼⽬椾ਠ††††† ††††††㱬椾ਠ††††††‼䱩湫 ††††††††瑯㴢⽣潮瑡捴∠ਠ†††††††⁣污獳乡浥㴢景潴敲⵬楮欢ਠ†††††††⁡物愭污扥氽≃潮瑡捴⁳異灯牴∊†††††††㸊††††††††䍯湴慣琊†††††††㰯䱩湫㸊††††††㰯汩㸊†††††㰯畬㸊††††㰯摩瘾ਠ††‼⽤楶㸊††㰯景潴敲㸊†⤻੽㬊੥硰潲琠摥晡畬琠䙯潴敲㬊ਊ㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽੆䥌䔺⁎慶䉡爮橳砊偁呈㨠ⸯ晲潮瑥湤⽣潭灯湥湴猯污祯畴⽎慶䉡爮橳砊呙偅㨠啮歮潷渊卉婅㨠㌬㌶㜠批瑥猊㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽ਊ⌠㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽⁦牯湴敮搯捯浰潮敮瑳⽬慹潵琯乡療慲⹪獸‽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴊⼯⁎慶䉡爮橳砠ⴠ坡牰䥮獩杨琠乡癩条瑩潮⁃潭灯湥湴ਯ⼠偡瑨㨠晲潮瑥湤⽳牣⽣潭灯湥湴猯污祯畴⽎慶䉡爮橳砊੩浰潲琠剥慣琬⁻⁵獥却慴攬⁵獥䕦晥捴⁽⁦牯洠❲敡捴✻੩浰潲琠笠䱩湫Ⱐ畳敎慶楧慴攠素晲潭‧牥慣琭牯畴敲ⵤ潭✻੩浰潲琠笠慮湯畮捥呯卣牥敮剥慤敲⁽⁦牯洠✮ⸯ⸮⽵瑩汳⽡ㄱ礧㬊業灯牴⁻⁒何呅匠素晲潭‧⸮⼮ⸯ捯湳瑡湴猯牯畴敳✻ਊ捯湳琠乡療慲‽ ⤠㴾⁻ਠ⁣潮獴⁛楳䵥湵佰敮Ⱐ獥瑉獍敮畏灥湝‽⁵獥却慴攨晡汳攩㬊†捯湳琠湡癩条瑥‽⁵獥乡癩条瑥⠩㬊†ਠ⁣潮獴⁴潧杬敍敮甠㴠⠩‽㸠笊††獥瑉獍敮畏灥渨Ⅹ獍敮畏灥温㬊††慮湯畮捥呯卣牥敮剥慤敲⠊†††楳䵥湵佰敮‿‧䵥湵⁣汯獥搧›‧䵥湵⁯灥湥搧Ⰺ†††❰潬楴攧ਠ† 㬊†紻ਠ †捯湳琠捬潳敍敮甠㴠⠩‽㸠笊††獥瑉獍敮畏灥渨晡汳攩㬊†紻ਠ †⼯⁃汯獥⁭敮甠潮⁥獣慰攠步礊†畳故晦散琨⠩‽㸠笊††捯湳琠桡湤汥䕳捡灥‽ 攩‽㸠笊†††楦 攮步礠㴽㴠❅獣慰攧…☠楳䵥湵佰敮⤠笊††††捬潳敍敮用⤻ਠ††⁽ਠ†⁽㬊††ਠ†⁤潣畭敮琮慤摅癥湴䱩獴敮敲⠧步祤潷渧Ⱐ桡湤汥䕳捡灥⤻ਠ†⁲整畲渠⠩‽㸠摯捵浥湴⹲敭潶故癥湴䱩獴敮敲⠧步祤潷渧Ⱐ桡湤汥䕳捡灥⤻ਠ⁽Ⱐ孩獍敮畏灥湝⤻ਠ †⼯⁃汯獥⁭敮甠睨敮⁣汩捫楮朠潵瑳楤攊†畳故晦散琨⠩‽㸠笊††捯湳琠桡湤汥䍬楣歏畴獩摥‽ 攩‽㸠笊†††楦 楳䵥湵佰敮…☠Ⅵ⹴慲来琮捬潳敳琨✮湡癢慲✩⤠笊††††捬潳敍敮用⤻ਠ††⁽ਠ†⁽㬊††ਠ†⁤潣畭敮琮慤摅癥湴䱩獴敮敲⠧捬楣欧Ⱐ桡湤汥䍬楣歏畴獩摥⤻ਠ†⁲整畲渠⠩‽㸠摯捵浥湴⹲敭潶故癥湴䱩獴敮敲⠧捬楣欧Ⱐ桡湤汥䍬楣歏畴獩摥⤻ਠ⁽Ⱐ孩獍敮畏灥湝⤻ਠ †牥瑵牮 ਠ†‼湡瘠捬慳獎慭攽≮慶扡爢⁲潬攽≮慶楧慴楯渢⁡物愭污扥氽≍慩渠湡癩条瑩潮∾ਠ††‼摩瘠捬慳獎慭攽≮慶扡爭捯湴慩湥爠捯湴慩湥爢㸊††††笯⨠䱯杯 ⁂牡湤‪⽽ਠ†††‼䱩湫 †††††瑯㵻剏啔䕓⹈位䕽ਠ††††⁣污獳乡浥㴢湡癢慲ⵢ牡湤∊†††††潮䍬楣欽筣汯獥䵥湵紊††††㸊†††††㱳灡渠慲楡⵨楤摥渽≴牵攢㻰龚耼⽳灡渾ਠ††††⁗慲灉湳楧桴ਠ†††‼⽌楮款ਠ††† ††††笯⨠䵯扩汥⁍敮甠呯杧汥‪⽽ਠ†††‼扵瑴潮ਠ††††⁣污獳乡浥㴢湡癢慲⵴潧杬攢ਠ††††⁯湃汩捫㵻瑯杧汥䵥湵紊†††††慲楡ⵥ硰慮摥搽筩獍敮畏灥湽ਠ††††⁡物愭捯湴牯汳㴢湡癢慲⵭敮產ਠ††††⁡物愭污扥氽筩獍敮畏灥渠㼠❃汯獥⁭敮甧›‧佰敮⁭敮甧紊††††㸊†††††㱳灡渾㰯獰慮㸊†††††㱳灡渾㰯獰慮㸊†††††㱳灡渾㰯獰慮㸊††††㰯扵瑴潮㸊††††ਠ†††⁻⼪⁎慶楧慴楯渠䱩湫猠⨯紊††††㱵氠ਠ††††⁩搽≮慶扡爭浥湵∊†††††捬慳獎慭攽筠湡癢慲⵮慶․筩獍敮畏灥渠㼠❡捴楶攧›‧❽恽ਠ††††⁲潬攽≭敮畢慲∊††††㸊†††††㱬椠牯汥㴢湯湥∾ਠ†††††‼䱩湫 †††††††瑯㵻剏啔䕓⹓啂千剉偔䥏乓紊†††††††捬慳獎慭攽≮慶扡爭汩湫∊†††††††潮䍬楣欽筣汯獥䵥湵紊†††††††慲楡⵬慢敬㴢噩敷⁳畢獣物灴楯渠灬慮猢ਠ††††††⁲潬攽≭敮畩瑥洢ਠ†††††‾ਠ††††††⁓畢獣物灴楯湳ਠ†††††‼⽌楮款ਠ††††‼⽬椾ਠ†††† †††††㱬椠牯汥㴢湯湥∾ਠ†††††‼䱩湫 †††††††瑯㵻剏啔䕓⹌佇䥎紊†††††††捬慳獎慭攽≮慶扡爭汩湫∊†††††††潮䍬楣欽筣汯獥䵥湵紊†††††††慲楡⵬慢敬㴢䱯朠楮⁴漠祯畲⁗慲灉湳楧桴⁡捣潵湴∊†††††††牯汥㴢浥湵楴敭∊††††††㸊†††††††䱯杩渊††††††㰯䱩湫㸊†††††㰯汩㸊†††††ਠ††††‼汩⁲潬攽≮潮攢㸊††††††㱢畴瑯渊†††††††捬慳獎慭攽≢瑮⁢瑮⵰物浡特⁢瑮⵳洢ਠ††††††⁯湃汩捫㵻⠩‽㸠笊††††††††湡癩条瑥⡒何呅匮䍒䕁呅彁䍃何乔⤻ਠ†††††††⁣汯獥䵥湵⠩㬊†††††††絽ਠ††††††⁡物愭污扥氽≃牥慴攠愠湥眠坡牰䥮獩杨琠慣捯畮琢ਠ††††††⁲潬攽≭敮畩瑥洢ਠ†††††‾ਠ††††††⁃牥慴攠䅣捯畮琊††††††㰯扵瑴潮㸊†††††㰯汩㸊††††㰯畬㸊†††㰯摩瘾ਠ†‼⽮慶㸊†⤻੽㬊੥硰潲琠摥晡畬琠乡療慲㬊ਊ㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽੆䥌䔺⁩湤數⹪獸੐䅔䠺‮⽦牯湴敮搯楮摥砮橳砊呙偅㨠啮歮潷渊卉婅㨠㌱㜠批瑥猊㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽ਊ⌠㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽⁦牯湴敮搯楮摥砮橳砠㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽ਯ⼠楮摥砮橳砠ⴠ坡牰䥮獩杨琠䅰灬楣慴楯渠䕮瑲礠偯楮琊業灯牴⁒敡捴⁦牯洠❲敡捴✻੩浰潲琠剥慣瑄位⁦牯洠❲敡捴ⵤ潭⽣汩敮琧㬊業灯牴⁁灰⁦牯洠✮⽁灰✻ਊ⼯⁇整⁲潯琠敬敭敮琊捯湳琠牯潴‽⁒敡捴䑏䴮捲敡瑥副潴⡤潣畭敮琮来瑅汥浥湴䉹䥤⠧牯潴✩⤻ਊ⼯⁒敮摥爠慰瀊牯潴⹲敮摥爨ਠ‼剥慣琮却物捴䵯摥㸊††㱁灰 㸊†㰯剥慣琮却物捴䵯摥㸊⤻ਊ਽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴊䙉䱅㨠灡捫慧攮橳潮੐䅔䠺‮⽦牯湴敮搯灡捫慧攮橳潮੔奐䔺⁊协上卉婅㨠㠹㘠批瑥猊㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽ਊ⌠㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽⁦牯湴敮搯灡捫慧攮橳潮‽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴊笊†≮慭攢㨠≷慲灩湳楧桴ⵦ牯湴敮搢Ⰺ†≶敲獩潮∺•〮ㄮ〢Ⰺ†≴祰攢㨠≭潤畬攢Ⰺ†≰物癡瑥∺⁴牵攬ਠ•摥獣物灴楯渢㨠≗慲灉湳楧桴‭⁐慧敓灥敤⁁湡汹獩猠偬慴景牭∬ਠ•摥灥湤敮捩敳∺⁻ਠ†•牥慣琢㨠≞ㄸ⸲⸰∬ਠ†•牥慣琭摯洢㨠≞ㄸ⸲⸰∬ਠ†•牥慣琭牯畴敲ⵤ潭∺•帶⸲〮〢Ⰺ††≡硩潳∺•帱⸶⸲∊†紬ਠ•摥癄数敮摥湣楥猢㨠笊††≀癩瑥橳⽰汵杩渭牥慣琢㨠≞㐮㈮ㄢⰊ††≶楴攢㨠≞㔮〮㠢Ⰺ††≥獬楮琢㨠≞㠮㔵⸰∬ਠ†•敳汩湴⵰汵杩渭牥慣琢㨠≞㜮㌳⸲∬ਠ†•敳汩湴⵰汵杩渭橳砭愱ㅹ∺•帶⸸⸰∊†紬ਠ•獣物灴猢㨠笊††≤敶∺•癩瑥∬ਠ†•扵楬搢㨠≶楴攠扵楬搢Ⰺ††≰牥癩敷∺•癩瑥⁰牥癩敷∬ਠ†•汩湴∺•敳汩湴⁳牣‭ⵥ硴⁪猬橳砢Ⰺ††≬楮琺晩砢㨠≥獬楮琠獲挠ⴭ數琠橳ⱪ獸‭ⵦ楸∊†紬ਠ•扲潷獥牳汩獴∺⁻ਠ†•灲潤畣瑩潮∺⁛ਠ††•㸰⸲┢Ⰺ†††≮潴⁤敡搢Ⰺ†††≮潴⁯灟浩湩⁡汬∊††崬ਠ†•摥癥汯灭敮琢㨠嬊†††≬慳琠ㄠ捨牯浥⁶敲獩潮∬ਠ††•污獴‱⁦楲敦潸⁶敲獩潮∬ਠ††•污獴‱⁳慦慲椠癥牳楯渢ਠ†⁝ਠ⁽੽ਊ਽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴊䙉䱅㨠楮摥砮桴浬੐䅔䠺‮⽦牯湴敮搯灵扬楣⽩湤數⹨瑭氊呙偅㨠䡔䵌੓䥚䔺′ⰲ〸⁢祴敳਽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴊ਣ‽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴠晲潮瑥湤⽰畢汩振楮摥砮桴浬‽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴊㰡䑏䍔奐䔠桴浬㸊㱨瑭氠污湧㴢敮∾਼桥慤㸊†㱭整愠捨慲獥琽≕呆ⴸ∾ਠ‼浥瑡⁮慭攽≶楥睰潲琢⁣潮瑥湴㴢睩摴栽摥癩捥⵷楤瑨Ⱐ楮楴楡氭獣慬攽ㄮ〢㸊†㱭整愠湡浥㴢摥獣物灴楯渢⁣潮瑥湴㴢坡牰䥮獩杨琠ⴠ奯畲⁤慴愺⁴桥⁦楮慬⁦牯湴楥爮⁁湡汹穥Ⱐ畮摥牳瑡湤Ⱐ慮搠潰瑩浩穥⁹潵爠獩瑥⁣潮瑥湴⁷楴栠䅉⵰潷敲敤⁩湳楧桴献∾ਠ‼浥瑡⁮慭攽≴桥浥ⵣ潬潲∠捯湴敮琽∣〷ㄱ㈲∾ਠ †㰡ⴭ⁁捣敳獩扩汩瑹‭ⴾਠ‼浥瑡⁮慭攽≣潬潲⵳捨敭攢⁣潮瑥湴㴢摡牫∾ਠ †㰡ⴭ⁏灥渠䝲慰栠⼠卯捩慬⁍敤楡‭ⴾਠ‼浥瑡⁰牯灥牴礽≯机瑹灥∠捯湴敮琽≷敢獩瑥∾ਠ‼浥瑡⁰牯灥牴礽≯机瑩瑬攢⁣潮瑥湴㴢坡牰䥮獩杨琠ⴠ偡来印敥搠䅮慬祳楳⁐污瑦潲洢㸊†㱭整愠灲潰敲瑹㴢潧㩤敳捲楰瑩潮∠捯湴敮琽≅浢慲欠潮⁡⁭楳獩潮⁴漠摩獣潶敲Ⱐ畮摥牳瑡湤Ⱐ慮搠潰瑩浩穥⁹潵爠獩瑥⁣潮瑥湴⁷楴栠䅉⵰潷敲敤⁩湳楧桴献∾ਠ‼浥瑡⁰牯灥牴礽≯机業慧攢⁣潮瑥湴㴢⽯札業慧攮灮朢㸊†ਠ‼ℭⴠ呷楴瑥爠䍡牤‭ⴾਠ‼浥瑡⁮慭攽≴睩瑴敲㩣慲搢⁣潮瑥湴㴢獵浭慲祟污牧敟業慧攢㸊†㱭整愠湡浥㴢瑷楴瑥爺瑩瑬攢⁣潮瑥湴㴢坡牰䥮獩杨琠ⴠ偡来印敥搠䅮慬祳楳⁐污瑦潲洢㸊†㱭整愠湡浥㴢瑷楴瑥爺摥獣物灴楯渢⁣潮瑥湴㴢䅉⵰潷敲敤⁐慧敓灥敤⁡湡汹獩猠睩瑨⁡捣敳獩扩汩瑹ⵦ楲獴⁤敳楧渮∾ਠ †㰡ⴭ⁆慶楣潮‭ⴾਠ‼汩湫⁲敬㴢楣潮∠瑹灥㴢業慧支獶末硭氢⁨牥昽∯晡癩捯渮獶朢㸊†㱬楮欠牥氽≡汴敲湡瑥⁩捯渢⁨牥昽∯晡癩捯渮楣漢㸊†ਠ‼ℭⴠ偲散潮湥捴⁴漠數瑥牮慬⁲敳潵牣敳‭ⴾਠ‼汩湫⁲敬㴢灲散潮湥捴∠桲敦㴢桴瑰猺⼯景湴献杯潧汥慰楳⹣潭∾ਠ‼汩湫⁲敬㴢摮猭灲敦整捨∠桲敦㴢桴瑰猺⼯景湴献杯潧汥慰楳⹣潭∾ਠ †㱴楴汥㹗慲灉湳楧桴‭⁙潵爠䑡瑡㨠周攠䙩湡氠䙲潮瑩敲㰯瑩瑬放਼⽨敡搾਼扯摹㸊†㰡ⴭ⁓歩瀠瑯⁭慩渠捯湴敮琠景爠慣捥獳楢楬楴礠ⴭ㸊†㱡⁨牥昽∣牯潴∠捬慳猽≳歩瀭汩湫∾卫楰⁴漠浡楮⁣潮瑥湴㰯愾ਠ †㰡ⴭ⁒敡捴⁁灰⁒潯琠ⴭ㸊†㱤楶⁩搽≲潯琢㸼⽤楶㸊†ਠ‼ℭⴠ卣牥敮⁒敡摥爠䅮湯畮捥浥湴猠ⴭ㸊†㱤楶 ††楤㴢獣牥敮⵲敡摥爭慮湯畮捥浥湴猢 ††捬慳猽≳爭潮汹∠ਠ†⁲潬攽≳瑡瑵猢 ††慲楡⵬楶攽≰潬楴攢 ††慲楡ⵡ瑯浩挽≴牵攢ਠ‾㰯摩瘾ਠ †㰡ⴭ⁊慶慓捲楰琠䕮瑲礠偯楮琠ⴭ㸊†㱳捲楰琠瑹灥㴢浯摵汥∠獲挽∯獲振楮摥砮橳砢㸼⽳捲楰琾ਠ †㰡ⴭ⁎潳捲楰琠晡汬扡捫‭ⴾਠ‼湯獣物灴㸊††㱤楶⁳瑹汥㴢灡摤楮机′牥活⁴數琭慬楧渺⁣敮瑥爻⁦潮琭晡浩汹㨠獡湳⵳敲楦㬢㸊†††㱨ㄾ䩡癡卣物灴⁒敱畩牥搼⽨ㄾਠ††‼瀾坡牰䥮獩杨琠牥煵楲敳⁊慶慓捲楰琠瑯⁢攠敮慢汥搮⁐汥慳攠敮慢汥⁊慶慓捲楰琠楮⁹潵爠扲潷獥爠獥瑴楮杳⁴漠捯湴楮略⸼⽰㸊††㰯摩瘾ਠ‼⽮潳捲楰琾਼⽢潤社਼⽨瑭氾ਊ਽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴊䙉䱅㨠䅰瀭浩湩浡氮橳砊偁呈㨠ⸯ晲潮瑥湤⽳牣⽁灰⵭楮業慬⹪獸੔奐䔺⁕湫湯睮੓䥚䔺‷㤰⁢祴敳਽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴊ਣ‽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴠晲潮瑥湤⽳牣⽁灰⵭楮業慬⹪獸‽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴊⼯⁁灰⵭楮業慬⹪獸‭⁍楮業慬⁔敳琠噥牳楯渊⼯⁐慴栺⁦牯湴敮搯獲振䅰瀭浩湩浡氮橳砊⼯⁔䕍偏剁剙⁆䥌䔠䙏删䑅䉕䝇䥎䜊੩浰潲琠剥慣琠晲潭‧牥慣琧㬊੦畮捴楯渠䅰瀨⤠笊†牥瑵牮 ਠ†‼摩瘠獴祬攽筻ਠ††⁭楮䡥楧桴㨠✱〰癨✬ਠ††⁢慣歧牯畮摃潬潲㨠✣〷ㄱ㈲✬ਠ††⁣潬潲㨠✣䔶䘰䙆✬ਠ††⁰慤摩湧㨠✲牥洧Ⰺ†††景湴䙡浩汹㨠❳祳瑥洭畩Ⱐ獡湳⵳敲楦✊††絽㸊†††㱨ㄠ獴祬攽筻⁦潮瑓楺攺‧㍲敭✬⁭慲杩湂潴瑯洺‧ㅲ敭✠絽㸊††††蔠坡牰䥮獩杨琠楳⁗潲歩湧ℊ†††㰯栱㸊†††㱰⁳瑹汥㵻笠景湴卩穥㨠✱⸵牥洧⁽紾ਠ†††⁉映祯甠獥攠瑨楳⁭敳獡来Ⱐ剥慣琠楳⁲敮摥物湧⁣潲牥捴汹⸊†††㰯瀾ਠ††‼畬⁳瑹汥㵻笠景湴卩穥㨠✱⸲牥洧Ⱐ浡牧楮呯瀺‧㉲敭✠絽㸊††††㱬椾蔠剥慣琠汯慤敤㰯汩㸊††††㱬椾蔠噩瑥⁷潲歩湧㰯汩㸊††††㱬椾蔠䩡癡卣物灴⁥硥捵瑩湧㰯汩㸊†††㰯畬㸊††㰯摩瘾ਠ 㬊紊੥硰潲琠摥晡畬琠䅰瀻ਊ਽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴊䙉䱅㨠䅰瀮橳砊偁呈㨠ⸯ晲潮瑥湤⽳牣⽁灰⹪獸੔奐䔺⁕湫湯睮੓䥚䔺′ⰲ㤸⁢祴敳਽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴊ਣ‽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴠晲潮瑥湤⽳牣⽁灰⹪獸‽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴊⼯⁁灰⹪獸‭⁗慲灉湳楧桴⁍慩渠䅰灬楣慴楯渠䍯浰潮敮琊業灯牴⁒敡捴⁦牯洠❲敡捴✻੩浰潲琠笠䉲潷獥牒潵瑥爠慳⁒潵瑥爬⁒潵瑥猬⁒潵瑥⁽⁦牯洠❲敡捴⵲潵瑥爭摯洧㬊ਯ⼠䥭灯牴⁐慧敳੩浰潲琠坥汣潭敐慧攠晲潭‧ⸯ灡来猯坥汣潭敐慧攧㬊業灯牴⁒敱略獴䥮景偡来⁦牯洠✮⽰慧敳⽒敱略獴䥮景偡来✻੩浰潲琠剥煵敳瑄敭潐慧攠晲潭‧ⸯ灡来猯剥煵敳瑄敭潐慧攧㬊業灯牴⁓畢獣物灴楯湳偡来⁦牯洠✮⽰慧敳⽓畢獣物灴楯湳偡来✻੩浰潲琠䱯杩湐慧攠晲潭‧ⸯ灡来猯䱯杩湐慧攧㬊業灯牴⁃牥慴敁捣潵湴偡来⁦牯洠✮⽰慧敳⽃牥慴敁捣潵湴偡来✻੩浰潲琠乯瑆潵湤偡来⁦牯洠✮⽰慧敳⽎潴䙯畮摐慧攧㬊ਯ⼠䥭灯牴⁓瑹汥猊業灯牴‧ⸯ獴祬敳⽶慲楡扬敳⹣獳✻੩浰潲琠✮⽳瑹汥猯扡獥⹣獳✻੩浰潲琠✮⽳瑹汥猯捯浰潮敮瑳⹣獳✻੩浰潲琠✮⽳瑹汥猯慣捥獳楢楬楴礮捳猧㬊業灯牴‧ⸯ獴祬敳⽷敬捯浥⹣獳✻ਊ晵湣瑩潮⁁灰⠩⁻ਠ⁲整畲渠⠊††㱒潵瑥爾ਠ††‼摩瘠捬慳獎慭攽≡灰∾ਠ†††‼副畴敳㸊†††††笯⨠偵扬楣⁒潵瑥猠⨯紊†††††㱒潵瑥⁰慴栽∯∠敬敭敮琽笼坥汣潭敐慧攠⼾素⼾ਠ††††‼副畴攠灡瑨㴢⽲敱略獴⵩湦漢⁥汥浥湴㵻㱒敱略獴䥮景偡来 㹽 㸊†††††㱒潵瑥⁰慴栽∯牥煵敳琭摥浯∠敬敭敮琽笼剥煵敳瑄敭潐慧攠⼾素⼾ਠ††††‼副畴攠灡瑨㴢⽳畢獣物灴楯湳∠敬敭敮琽笼卵扳捲楰瑩潮獐慧攠⼾素⼾ਠ††††‼副畴攠灡瑨㴢⽬潧楮∠敬敭敮琽笼䱯杩湐慧攠⼾素⼾ਠ††††‼副畴攠灡瑨㴢⽣牥慴攭慣捯畮琢⁥汥浥湴㵻㱃牥慴敁捣潵湴偡来 㹽 㸊†††††ਠ††††⁻⼪⁐污捥桯汤敲⁲潵瑥猠景爠景潴敲⁬楮歳‪⽽ਠ††††‼副畴攠灡瑨㴢⽰物癡捹∠敬敭敮琽笼偬慣敨潬摥牐慧攠瑩瑬攽≐物癡捹⁐潬楣礢 㹽 㸊†††††㱒潵瑥⁰慴栽∯瑥牭猢⁥汥浥湴㵻㱐污捥桯汤敲偡来⁴楴汥㴢呥牭猠潦⁓敲癩捥∠⼾素⼾ਠ††††‼副畴攠灡瑨㴢⽡捣敳獩扩汩瑹∠敬敭敮琽笼偬慣敨潬摥牐慧攠瑩瑬攽≁捣敳獩扩汩瑹⁓瑡瑥浥湴∠⼾素⼾ਠ††††‼副畴攠灡瑨㴢⽣潮瑡捴∠敬敭敮琽笼偬慣敨潬摥牐慧攠瑩瑬攽≃潮瑡捴⁕猢 㹽 㸊†††††ਠ††††⁻⼪‴〴⁎潴⁆潵湤‪⽽ਠ††††‼副畴攠灡瑨㴢⨢⁥汥浥湴㵻㱎潴䙯畮摐慧攠⼾素⼾ਠ†††‼⽒潵瑥猾ਠ††‼⽤楶㸊††㰯副畴敲㸊†⤻੽ਊ⼯⁔敭灯牡特⁰污捥桯汤敲⁣潭灯湥湴⁦潲⁲潵瑥猠湯琠祥琠業灬敭敮瑥搊捯湳琠偬慣敨潬摥牐慧攠㴠⡻⁴楴汥⁽⤠㴾⁻ਠ⁲整畲渠⠊††㱤楶⁣污獳乡浥㴢捯湴慩湥爢⁳瑹汥㵻笠灡摤楮杔潰㨠❶慲⠭⵳灡捩湧ⴴ硬⤧Ⱐ浩湈敩杨琺‧㄰ぶ栧⁽紾ਠ††‼栱㹻瑩瑬敽㰯栱㸊†††㱰㹔桩猠灡来⁩猠畮摥爠捯湳瑲畣瑩潮⸠偬敡獥⁣桥捫⁢慣欠污瑥爮㰯瀾ਠ††‼愠桲敦㴢⼢⁣污獳乡浥㴢扴渠扴渭灲業慲礢⁳瑹汥㵻笠浡牧楮呯瀺‧癡爨ⴭ獰慣楮札汧⤧⁽紾ਠ†††⁒整畲渠瑯⁈潭攊†††㰯愾ਠ†‼⽤楶㸊†⤻੽㬊੥硰潲琠摥晡畬琠䅰瀻ਊ਽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴊䙉䱅㨠楮摥砮橳砊偁呈㨠ⸯ晲潮瑥湤⽳牣⽩湤數⹪獸੔奐䔺⁕湫湯睮੓䥚䔺‷㈹⁢祴敳਽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴊ਣ‽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴠晲潮瑥湤⽳牣⽩湤數⹪獸‽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴊⼯⁩湤數⹪獸‭⁓業灬楦楥搠䑥扵朠噥牳楯渊⼯⁐慴栺⁦牯湴敮搯獲振楮摥砮橳砊੩浰潲琠剥慣琠晲潭‧牥慣琧㬊業灯牴⁒敡捴䑏䴠晲潭‧牥慣琭摯洯捬楥湴✻ਊ⼯⁓業灬攠瑥獴⁣潭灯湥湴੦畮捴楯渠呥獴䅰瀨⤠笊†牥瑵牮 ਠ†‼摩瘠獴祬攽筻 †††灡摤楮机‧㉲敭✬ †††景湴䙡浩汹㨠❳慮猭獥物昧Ⰺ†††捯汯爺‧睨楴攧Ⰺ†††扡捫杲潵湤䍯汯爺‧⌰㜱ㄲ㈧ਠ†⁽紾ਠ††‼栱㹗慲灉湳楧桴⁔敳琼⽨ㄾਠ††‼瀾䥦⁹潵⁳敥⁴桩猬⁒敡捴⁩猠睯牫楮朡㰯瀾ਠ††‼瀾䍵牲敮琠瑩浥㨠筮敷⁄慴攨⤮瑯䱯捡汥呩浥却物湧⠩紼⽰㸊††㰯摩瘾ਠ 㬊紊ਯ⼠䝥琠牯潴⁥汥浥湴੣潮獴⁲潯琠㴠剥慣瑄位⹣牥慴敒潯琨摯捵浥湴⹧整䕬敭敮瑂祉搨❲潯琧⤩㬊ਯ⼠剥湤敲⁴敳琠慰瀊牯潴⹲敮摥爨ਠ‼剥慣琮却物捴䵯摥㸊††㱔敳瑁灰 㸊†㰯剥慣琮却物捴䵯摥㸊⤻ਊ捯湳潬攮汯木⟢鲅⁩湤數⹪獸⁬潡摥搠獵捣敳獦畬汹✩㬊ਊ㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽੆䥌䔺⁗敬捯浥偡来⹪獸੐䅔䠺‮⽦牯湴敮搯獲振灡来猯坥汣潭敐慧攮橳砊呙偅㨠啮歮潷渊卉婅㨠㈬〴㜠批瑥猊㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽ਊ⌠㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽⁦牯湴敮搯獲振灡来猯坥汣潭敐慧攮橳砠㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽੩浰潲琠剥慣琠晲潭‧牥慣琧㬊業灯牴⁻⁌楮欠素晲潭‧牥慣琭牯畴敲ⵤ潭✻੩浰潲琠✮ⸯ獴祬敳⽷敬捯浥⹣獳✻ਊ數灯牴⁤敦慵汴⁦畮捴楯渠坥汣潭敐慧攨⤠笊†牥瑵牮 ਠ†‼摩瘠捬慳獎慭攽≷敬捯浥⵲潯琢㸊†††㱡⁣污獳乡浥㴢獫楰⵬楮欢⁨牥昽∣浡楮ⵣ潮瑥湴∾卫楰⁴漠浡楮⁣潮瑥湴㰯愾ਊ†††㱨敡摥爠捬慳獎慭攽≨敲漢⁲潬攽≢慮湥爢⁡物愭污扥汬敤批㴢桥牯⵴楴汥∾ਠ†††‼湡瘠捬慳獎慭攽≴潰⵮慶∠慲楡⵬慢敬㴢偲業慲礠湡癩条瑩潮∾ਠ††††‼摩瘠捬慳獎慭攽≢牡湤∾坡牰䥮獩杨琼⽤楶㸊†††††㱤楶⁣污獳乡浥㴢湡瘭汩湫猢㸊††††††㱌楮欠瑯㴢⽳畢獣物灴楯湳∠慲楡⵬慢敬㴢噩敷⁳畢獣物灴楯渠灬慮猢㹓畢獣物灴楯湳㰯䱩湫㸊††††††㱌楮欠瑯㴢⽬潧楮∠慲楡⵬慢敬㴢䱯朠楮⁴漠祯畲⁗慲灉湳楧桴⁡捣潵湴∾䱯杩渼⽌楮款ਠ†††††‼䱩湫⁴漽∯獩杮異∠慲楡⵬慢敬㴢䍲敡瑥⁡⁮敷⁗慲灉湳楧桴⁡捣潵湴∾䍲敡瑥⁡捣潵湴㰯䱩湫㸊†††††㰯摩瘾ਠ†††‼⽮慶㸊ਠ†††‼摩瘠捬慳獎慭攽≨敲漭楮湥爢⁩搽≭慩渭捯湴敮琢㸊†††††㱨ㄠ楤㴢桥牯⵴楴汥∾坡牰䥮獩杨琠鐠奯畲⁤慴愺⁴桥⁦楮慬⁦牯湴楥爮㰯栱㸊†††††㱰⁣污獳乡浥㴢獵扨敡摬楮攢㸊††††††䕭扡牫⁯渠愠浩獳楯渠瑯⁤楳捯癥爬⁵湤敲獴慮搬⁡湤⁯灴業楺攠祯畲⁳楴攠捯湴敮琮ਠ†††††⁆慳琬⁳散畲攬⁡湤⁡捣敳獩扬攠鐠睩瑨⁡渠䅉⁣濢肑灩汯琠扵楬琠景爠祯畲⁤慴愮ਠ††††‼⽰㸊ਠ††††‼摩瘠捬慳獎慭攽≣瑡⵲潷∠牯汥㴢牥杩潮∠慲楡⵬慢敬㴢偲業慲礠慣瑩潮猢㸊††††††㱌楮欠捬慳獎慭攽≢瑮⁰物浡特∠瑯㴢⽲敱略獴ⵤ敭漢⁡物愭污扥氽≏灥渠獣桥摵汥爺⁲敱略獴⁡⁤敭漢㸊†††††††剥煵敳琠愠摥浯ਠ†††††‼⽌楮款ਠ†††††‼䱩湫⁣污獳乡浥㴢扴渠獥捯湤慲礢⁴漽∯牥煵敳琭楮景∠慲楡⵬慢敬㴢佰敮⁦潲洺⁲敱略獴⁭潲攠楮景牭慴楯渢㸊†††††††剥煵敳琠浯牥⁩湦漊††††††㰯䱩湫㸊†††††㰯摩瘾ਊ†††††㱤楶⁣污獳乡浥㴢晥慴畲攭獰潴汩杨琢⁡物愭桩摤敮㴢晡汳攢㸊††††††㱵氾ਠ††††††‼汩㹁湡汹穥⁕剌猬⁳楴敭慰猠潲⁃卖⁵灬潡摳㰯汩㸊†††††††㱬椾䅣捥獳楢汥⁕䤠⡗䍁䜠㈮ㄠ䅁⤼⽬椾ਠ††††††‼汩㹁䤭灯睥牥搠楮獩杨瑳⁡湤⁴牥湤猼⽬椾ਠ†††††‼⽵氾ਠ††††‼⽤楶㸊††††㰯摩瘾ਠ††‼⽨敡摥爾ਊ†††㱭慩渾ਠ†††⁻⼪⁆潲⁡⁳浡汬⁷敬捯浥⁷攠步数⁴桥⁲敳琠浩湩浡氻⁤慳桢潡牤⁩猠扥桩湤⁬潧楮‪⽽ਠ††‼⽭慩渾ਠ†‼⽤楶㸊†⤻੽ਊ਽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴊䙉䱅㨠慣捥獳楢楬楴礮捳猊偁呈㨠ⸯ晲潮瑥湤⽳瑹汥猯慣捥獳楢楬楴礮捳猊呙偅㨠䍓匊卉婅㨠㘬㠶㠠批瑥猊㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽ਊ⌠㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽⁦牯湴敮搯獴祬敳⽡捣敳獩扩汩瑹⹣獳‽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴊⼪‮⽦牯湴敮搯獴祬敳⽡捣敳獩扩汩瑹⹣獳‭⁗慲灉湳楧桴⁁捣敳獩扩汩瑹⁅湨慮捥浥湴猠⨯ਊ⼪‽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴠䙏䍕匠協奌䕓‽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴠⨯ਊ⼪⁅湨慮捥搠景捵猠癩獩扬攠景爠慬氠楮瑥牡捴楶攠敬敭敮瑳‪⼊㩦潣畳⵶楳楢汥⁻ਠ⁯畴汩湥㨠癡爨ⴭ景捵猭潵瑬楮攩㬊†潵瑬楮攭潦晳整㨠癡爨ⴭ景捵猭潵瑬楮攭潦晳整⤻ਠ⁢潲摥爭牡摩畳㨠癡爨ⴭ牡摩畳⵳洩㬊紊ਯ⨠剥浯癥⁤敦慵汴⁯畴汩湥⁦潲⁭潵獥⁵獥牳Ⱐ步数⁦潲⁫敹扯慲搠⨯਺景捵猺湯琨㩦潣畳⵶楳楢汥⤠笊†潵瑬楮攺⁮潮攻੽ਊ⼪⁈楧栠捯湴牡獴⁦潣畳⁦潲⁢畴瑯湳‪⼊扵瑴潮㩦潣畳⵶楳楢汥Ⰺ愺景捵猭癩獩扬攬੩湰畴㩦潣畳⵶楳楢汥Ⰺ瑥硴慲敡㩦潣畳⵶楳楢汥Ⰺ獥汥捴㩦潣畳⵶楳楢汥⁻ਠ⁯畴汩湥㨠㍰砠獯汩搠癡爨ⴭ捯汯爭慣捥湴⵰物浡特⤻ਠ⁯畴汩湥ⵯ晦獥琺′灸㬊紊ਯ⨠㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽⁓䭉倠䱉之匠㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽‪⼊ਮ獫楰⵬楮欠笊†灯獩瑩潮㨠慢獯汵瑥㬊†瑯瀺‭㄰ば砻ਠ⁬敦琺⁶慲⠭⵳灡捩湧⵭搩㬊†扡捫杲潵湤ⵣ潬潲㨠癡爨ⴭ捯汯爭慣捥湴⵰物浡特⤻ਠ⁣潬潲㨠癡爨ⴭ捯汯爭执⵰物浡特⤻ਠ⁰慤摩湧㨠癡爨ⴭ獰慣楮札獭⤠癡爨ⴭ獰慣楮札浤⤻ਠ⁢潲摥爭牡摩畳㨠癡爨ⴭ牡摩畳⵭搩㬊†景湴⵷敩杨琺⁶慲⠭ⵦ潮琭睥楧桴⵳敭楢潬搩㬊†瑥硴ⵤ散潲慴楯渺⁮潮攻ਠ⁺⵩湤數㨠㤹㤹㬊†瑲慮獩瑩潮㨠瑯瀠癡爨ⴭ瑲慮獩瑩潮ⵦ慳琩㬊紊ਮ獫楰⵬楮欺景捵猠笊†瑯瀺⁶慲⠭⵳灡捩湧⵭搩㬊†潵瑬楮攺″灸⁳潬楤⁶慲⠭ⵣ潬潲ⵢ札灲業慲礩㬊†潵瑬楮攭潦晳整㨠㉰砻੽ਊ⼪‽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴠千剅䕎⁒䕁䑅删低䱙‽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴠⨯ਊ⹳爭潮汹⁻ਠ⁰潳楴楯渺⁡扳潬畴攻ਠ⁷楤瑨㨠ㅰ砻ਠ⁨敩杨琺‱灸㬊†灡摤楮机‰㬊†浡牧楮㨠ⴱ灸㬊†潶敲晬潷㨠桩摤敮㬊†捬楰㨠牥捴⠰Ⱐ〬‰Ⱐ〩㬊†睨楴攭獰慣攺⁮潷牡瀻ਠ⁢潲摥爭睩摴栺‰㬊紊ਯ⨠䅬汯眠捯湴敮琠瑯⁢攠景捵獡扬攠睨敮⁮慶楧慴敤⁴漠癩愠步祢潡牤‪⼊⹳爭潮汹ⵦ潣畳慢汥㩦潣畳Ⰺ⹳爭潮汹ⵦ潣畳慢汥㩡捴楶攠笊†灯獩瑩潮㨠獴慴楣㬊†睩摴栺⁡畴漻ਠ⁨敩杨琺⁡畴漻ਠ⁯癥牦汯眺⁶楳楢汥㬊†捬楰㨠慵瑯㬊†睨楴攭獰慣攺⁮潲浡氻੽ਊ⼪‽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴠䅒䥁⁌䥖䔠剅䝉低匠㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽‪⼊ਯ⨠却慴畳⁭敳獡来猠景爠獣牥敮⁲敡摥牳‪⼊孲潬攽≳瑡瑵猢崬ਜ਼牯汥㴢慬敲琢崬ਜ਼慲楡⵬楶敝⁻ਠ⁰潳楴楯渺⁲敬慴楶攻੽ਊ⼪⁅湳畲攠汩癥⁲敧楯湳⁡牥⁮潴⁨楤摥渠⨯ਜ਼慲楡⵬楶攽≰潬楴攢崬ਜ਼慲楡⵬楶攽≡獳敲瑩癥≝⁻ਠ⁰潳楴楯渺⁲敬慴楶攠Ⅹ浰潲瑡湴㬊紊ਯ⨠㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽⁈䥇䠠䍏乔剁協⁍佄䔠㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽‪⼊ੀ浥摩愠⡰牥晥牳ⵣ潮瑲慳琺⁨楧栩⁻ਠ ⨠䥮捲敡獥⁢潲摥爠癩獩扩汩瑹‪⼊†⹣慲搬ਠ‮浯摡氬ਠ⁩湰畴Ⰺ†瑥硴慲敡Ⰺ†獥汥捴Ⰺ†扵瑴潮⁻ਠ†⁢潲摥爭睩摴栺′灸㬊††扯牤敲ⵣ潬潲㨠捵牲敮瑃潬潲㬊†紊†ਠ ⨠䕮桡湣攠景捵猠楮摩捡瑯牳‪⼊†㩦潣畳⵶楳楢汥⁻ਠ†⁯畴汩湥⵷楤瑨㨠㑰砻ਠ†⁯畴汩湥ⵯ晦獥琺″灸㬊†紊†ਠ ⨠䕮獵牥⁴數琠桡猠浡硩浵洠捯湴牡獴‪⼊†扯摹⁻ਠ†⁣潬潲㨠⍆䙆䙆䘻ਠ†⁢慣歧牯畮搭捯汯爺‣〰〰〰㬊†紊紊ਯ⨠㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽⁒䕄啃䕄⁍佔䥏丠㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽‪⼊ੀ浥摩愠⡰牥晥牳⵲敤畣敤⵭潴楯渺⁲敤畣攩⁻ਠ ⨠䑩獡扬攠慬氠慮業慴楯湳‪⼊†⨬ਠ‪㨺扥景牥Ⰺ†⨺㩡晴敲⁻ਠ†⁡湩浡瑩潮ⵤ畲慴楯渺‰⸰ㅭ猠Ⅹ浰潲瑡湴㬊††慮業慴楯渭楴敲慴楯渭捯畮琺‱‡業灯牴慮琻ਠ†⁴牡湳楴楯渭摵牡瑩潮㨠〮〱浳‡業灯牴慮琻ਠ†⁳捲潬氭扥桡癩潲㨠慵瑯‡業灯牴慮琻ਠ⁽ਠ †⼪⁈楤攠摥捯牡瑩癥⁡湩浡瑩潮猠⨯ਠ‮桥牯⵰慲瑩捬敳Ⰺ†⹰慲瑩捬攠笊††摩獰污示⁮潮攻ਠ⁽੽ਊ⼪‽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴠䭅奂佁剄⁎䅖䥇䅔䥏丠㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽‪⼊ਯ⨠噩獩扬攠景捵猠景爠步祢潡牤⁮慶楧慴楯渠⨯ਮ步祢潡牤⵵獥爠⨺景捵猠笊†潵瑬楮攺″灸⁳潬楤⁶慲⠭ⵣ潬潲ⵡ捣敮琭灲業慲礩㬊†潵瑬楮攭潦晳整㨠㉰砻੽ਊ⼪⁔慢⁯牤敲⁩湤楣慴潲猠景爠捯浰汥砠楮瑥牦慣敳‪⼊孴慢楮摥硝㩮潴⡛瑡扩湤數㴢ⴱ≝⤠笊†灯獩瑩潮㨠牥污瑩癥㬊紊ਯ⨠㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽⁁䍃䕓卉䉌䔠䙏前匠㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽‪⼊ਯ⨠剥煵楲敤⁦楥汤⁩湤楣慴潲‪⼊⹲敱畩牥搭楮摩捡瑯爠笊†捯汯爺⁶慲⠭ⵣ潬潲ⵥ牲潲⤻ਠ⁭慲杩渭汥晴㨠癡爨ⴭ獰慣楮札硳⤻੽ਊ⼪⁅牲潲⁳瑡瑥⁳瑹汩湧‪⼊⹦潲洭楮灵瑛慲楡⵩湶慬楤㴢瑲略≝Ⰺ⹦潲洭瑥硴慲敡孡物愭楮癡汩搽≴牵攢崬ਮ景牭⵳敬散瑛慲楡⵩湶慬楤㴢瑲略≝⁻ਠ⁢潲摥爭捯汯爺⁶慲⠭ⵣ潬潲ⵥ牲潲⤻ਠ⁢潲摥爭睩摴栺′灸㬊紊ਮ景牭⵩湰畴孡物愭楮癡汩搽≴牵攢崺景捵猬ਮ景牭⵴數瑡牥慛慲楡⵩湶慬楤㴢瑲略≝㩦潣畳Ⰺ⹦潲洭獥汥捴孡物愭楮癡汩搽≴牵攢崺景捵猠笊†扯砭獨慤潷㨠〠〠〠㍰砠牧扡⠲㔵Ⱐ㄰㜬‱〷Ⱐ〮㈩㬊紊ਯ⨠卵捣敳猠獴慴攠獴祬楮朠⨯ਮ景牭⵩湰畴孡物愭楮癡汩搽≦慬獥≝Ⰺ⹦潲洭瑥硴慲敡孡物愭楮癡汩搽≦慬獥≝Ⰺ⹦潲洭獥汥捴孡物愭楮癡汩搽≦慬獥≝⁻ਠ⁢潲摥爭捯汯爺⁶慲⠭ⵣ潬潲⵳畣捥獳⤻੽ਊ⼪‽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴠䅃䍅卓䥂䱅⁍佄䅌匠㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽‪⼊ਯ⨠偲敶敮琠扡捫杲潵湤⁳捲潬汩湧⁷桥渠浯摡氠楳⁯灥渠⨯੢潤礮浯摡氭潰敮⁻ਠ⁯癥牦汯眺⁨楤摥渻੽ਊ⼪⁆潣畳⁴牡瀠獴祬敳‪⼊⹭潤慬孲潬攽≤楡汯朢崠笊†灯獩瑩潮㨠牥污瑩癥㬊紊ਯ⨠䙩牳琠慮搠污獴⁦潣畳慢汥⁥汥浥湴⁭慲步牳‪⼊⹭潤慬ⵦ潣畳⵳瑡牴Ⰺ⹭潤慬ⵦ潣畳ⵥ湤⁻ਠ⁰潳楴楯渺⁡扳潬畴攻ਠ⁷楤瑨㨠ㅰ砻ਠ⁨敩杨琺‱灸㬊†潰慣楴示‰㬊†灯楮瑥爭敶敮瑳㨠湯湥㬊紊ਯ⨠㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽⁃佌佒⁃低呒䅓吠啔䥌䥔䥅匠㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽‪⼊ਯ⨠䕮獵牥⁭楮業畭⁣潮瑲慳琠牡瑩潳‪⼊⹣潮瑲慳琭桩杨⁻ਠ⁣潬潲㨠⍆䙆䙆䘻ਠ⁢慣歧牯畮搭捯汯爺‣〰〰〰㬊紊ਮ捯湴牡獴ⵥ湨慮捥搠笊†瑥硴⵳桡摯眺‰‰‴灸⁲杢愨〬‰Ⱐ〬‰⸸⤻੽ਊ⼪‽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴠䅃䍅卓䥂䱅⁌佁䑉乇⁓呁呅匠㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽‪⼊ਯ⨠䱯慤楮朠獰楮湥爠睩瑨⁰牯灥爠䅒䥁‪⼊⹬潡摩湧⵳灩湮敲⁻ਠ⁤楳灬慹㨠楮汩湥ⵢ汯捫㬊†睩摴栺′牥活ਠ⁨敩杨琺′牥活ਠ⁢潲摥爺″灸⁳潬楤⁲杢愨㈵㔬′㔵Ⱐ㈵㔬‰⸳⤻ਠ⁢潲摥爭瑯瀭捯汯爺⁶慲⠭ⵣ潬潲ⵡ捣敮琭灲業慲礩㬊†扯牤敲⵲慤極猺‵〥㬊†慮業慴楯渺⁳灩渠〮㡳⁬楮敡爠楮晩湩瑥㬊紊ੀ步祦牡浥猠獰楮⁻ਠ⁴漠笠瑲慮獦潲洺⁲潴慴攨㌶つ敧⤻⁽੽ਊ⼪⁌潡摩湧⁳瑡瑥⁦潲⁢畴瑯湳‪⼊⹢瑮孡物愭扵獹㴢瑲略≝⁻ਠ⁰潳楴楯渺⁲敬慴楶攻ਠ⁣潬潲㨠瑲慮獰慲敮琻ਠ⁰潩湴敲ⵥ癥湴猺⁮潮攻੽ਊ⹢瑮孡物愭扵獹㴢瑲略≝㨺慦瑥爠笊†捯湴敮琺•∻ਠ⁰潳楴楯渺⁡扳潬畴攻ਠ⁴潰㨠㔰┻ਠ⁬敦琺‵〥㬊†瑲慮獦潲洺⁴牡湳污瑥⠭㔰┬‭㔰┩㬊†睩摴栺‱⸲敭㬊†桥楧桴㨠ㄮ㉥活ਠ⁢潲摥爺′灸⁳潬楤⁣畲牥湴䍯汯爻ਠ⁢潲摥爭瑯瀭捯汯爺⁴牡湳灡牥湴㬊†扯牤敲⵲慤極猺‵〥㬊†慮業慴楯渺⁳灩渠〮㡳⁬楮敡爠楮晩湩瑥㬊†捯汯爺⁶慲⠭ⵣ潬潲⵴數琭灲業慲礩㬊紊ਯ⨠㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽⁁䍃䕓卉䉌䔠䱉之匠㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽‪⼊ਯ⨠䕸瑥牮慬⁬楮欠楮摩捡瑯爠⨯੡孴慲来琽≟扬慮欢崺㩡晴敲⁻ਠ⁣潮瑥湴㨠∢㬊†摩獰污示⁩湬楮攭扬潣欻ਠ⁷楤瑨㨠〮㡥活ਠ⁨敩杨琺‰⸸敭㬊†浡牧楮⵬敦琺‰⸲敭㬊†扡捫杲潵湤⵩浡来㨠畲氨≤慴愺業慧支獶末硭氬┳䍳癧⁸浬湳㴧桴瑰㨯⽷睷⹷㌮潲术㈰〰⽳癧✠癩敷䉯砽✰‰′㐠㈴✠晩汬㴧湯湥✠獴牯步㴧┲㌰ぅ㕆䘧⁳瑲潫攭睩摴栽✲✥㍅┳䍰慴栠搽❍ㄸ‱㍶㙡㈠㈠〠〠ㄭ㈠㉈㕡㈠㈠〠〠ㄭ㈭㉖㡡㈠㈠〠〠ㄠ㈭㉨㙍ㄵ″栶瘶䴱〠ㄴ䰲ㄠ㌧⼥㍅┳䌯獶朥㍅∩㬊†扡捫杲潵湤⵳楺攺⁣潮瑡楮㬊†扡捫杲潵湤⵲数敡琺⁮漭牥灥慴㬊紊ਯ⨠㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽⁔何䍈⁔䅒䝅吠卉婅‽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴠⨯ਊ⼪⁅湳畲攠浩湩浵洠瑯畣栠瑡牧整⁳楺攠潦‴㑸㐴灸‪⼊䁭敤楡 灯楮瑥爺⁣潡牳攩⁻ਠ⁢畴瑯測ਠ⁡Ⰺ†楮灵瑛瑹灥㴢捨散止潸≝Ⰺ†楮灵瑛瑹灥㴢牡摩漢崬ਠ⁳敬散琠笊††浩渭睩摴栺‴㑰砻ਠ†⁭楮⵨敩杨琺‴㑰砻ਠ⁽ਠ †⹢瑮⁻ਠ†⁭楮⵨敩杨琺‴㑰砻ਠ†⁰慤摩湧㨠癡爨ⴭ獰慣楮札浤⤠癡爨ⴭ獰慣楮札硬⤻ਠ⁽੽ਊ⼪‽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴠偒䥎吠協奌䕓‽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴠⨯ਊ䁭敤楡⁰物湴⁻ਠ ⨠䡩摥⁩湴敲慣瑩癥⁥汥浥湴猠⨯ਠ‮湡癢慲Ⰺ†⹮慶扡爭瑯杧汥Ⰺ†⹳歩瀭汩湫Ⰺ†⹭潤慬ⵢ慣此牯瀬ਠ⁢畴瑯測ਠ‮桥牯⵰慲瑩捬敳⁻ਠ†⁤楳灬慹㨠湯湥‡業灯牴慮琻ਠ⁽ਠ †⼪⁅湳畲攠牥慤慢汥⁴數琠⨯ਠ⁢潤礠笊††捯汯爺‣〰〰〰㬊††扡捫杲潵湤㨠⍆䙆䙆䘻ਠ⁽ਠ †⼪⁓桯眠汩湫⁕剌猠⨯ਠ⁡孨牥晞㴢桴瑰≝㨺慦瑥爠笊††捯湴敮琺• ∠慴瑲⡨牥昩•⤢㬊††景湴⵳楺攺‰⸸敭㬊††捯汯爺‣㘶㘻ਠ⁽੽ਊ਽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴊䙉䱅㨠扡獥⹣獳੐䅔䠺‮⽦牯湴敮搯獴祬敳⽢慳攮捳猊呙偅㨠䍓匊卉婅㨠㐬㐲㤠批瑥猊㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽ਊ⌠㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽⁦牯湴敮搯獴祬敳⽢慳攮捳猠㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽ਯ⨠⹦牯湴敮搯獹汥猯扡獥⹣獳‭⁗慲灉湳楧桴⁇汯扡氠䉡獥⁓瑹汥猠⨯ਯ⨠偡瑨㨠晲潮瑥湤⽳牣⽳瑹汥猯扡獥⹣獳‪⼊ਯ⨠䍓匠剥獥琠☠䉡獥‪⼊⨬‪㨺扥景牥Ⱐ⨺㩡晴敲⁻ਠ⁢潸⵳楺楮机⁢潲摥爭扯砻ਠ⁭慲杩渺‰㬊†灡摤楮机‰㬊紊੨瑭氠笊†景湴⵳楺攺‱㙰砻ਠ⁳捲潬氭扥桡癩潲㨠獭潯瑨㬊紊ੀ浥摩愠⡰牥晥牳⵲敤畣敤⵭潴楯渺⁲敤畣攩⁻ਠ⁨瑭氠笊††獣牯汬ⵢ敨慶楯爺⁡畴漻ਠ⁽੽ਊ扯摹⁻ਠ⁦潮琭晡浩汹㨠癡爨ⴭ景湴ⵦ慭楬礭灲業慲礩㬊†景湴⵳楺攺⁶慲⠭ⵦ潮琭獩穥ⵢ慳攩㬊†汩湥⵨敩杨琺⁶慲⠭⵬楮攭桥楧桴⵮潲浡氩㬊†捯汯爺⁶慲⠭ⵣ潬潲⵴數琭灲業慲礩㬊†扡捫杲潵湤ⵣ潬潲㨠癡爨ⴭ捯汯爭执⵰物浡特⤻ਠ⁢慣歧牯畮搭業慧攺 ††牡摩慬ⵧ牡摩敮琨捩牣汥⁡琠㈰┠㔰┬⁲杢愨ㄲ㐬‷㜬′㔵Ⱐ〮ㄩ‰┬⁴牡湳灡牥湴‵〥⤬ਠ†⁲慤楡氭杲慤楥湴⡣楲捬攠慴‸〥‸〥Ⱐ牧扡⠰Ⱐ㈲㤬′㔵Ⱐ〮ㄩ‰┬⁴牡湳灡牥湴‵〥⤻ਠ⁢慣歧牯畮搭慴瑡捨浥湴㨠晩硥搻ਠ⁭楮⵨敩杨琺‱〰癨㬊†⵷敢歩琭景湴⵳浯潴桩湧㨠慮瑩慬楡獥搻ਠ‭浯稭潳砭景湴⵳浯潴桩湧㨠杲慹獣慬攻੽ਊ⼪⁔祰潧牡灨礠䉡獥‪⼊栱Ⱐ栲Ⱐ栳Ⱐ栴Ⱐ栵Ⱐ栶⁻ਠ⁦潮琭晡浩汹㨠癡爨ⴭ景湴ⵦ慭楬礭桥慤楮朩㬊†景湴⵷敩杨琺⁶慲⠭ⵦ潮琭睥楧桴ⵢ潬搩㬊†汩湥⵨敩杨琺⁶慲⠭⵬楮攭桥楧桴⵴楧桴⤻ਠ⁣潬潲㨠癡爨ⴭ捯汯爭瑥硴⵰物浡特⤻ਠ⁭慲杩渭扯瑴潭㨠癡爨ⴭ獰慣楮札浤⤻੽ਊ栱⁻ਠ⁦潮琭獩穥㨠癡爨ⴭ景湴⵳楺攭㕸氩㬊紊੨㈠笊†景湴⵳楺攺⁶慲⠭ⵦ潮琭獩穥ⴴ硬⤻੽ਊ栳⁻ਠ⁦潮琭獩穥㨠癡爨ⴭ景湴⵳楺攭㍸氩㬊紊੨㐠笊†景湴⵳楺攺⁶慲⠭ⵦ潮琭獩穥ⴲ硬⤻੽ਊ栵⁻ਠ⁦潮琭獩穥㨠癡爨ⴭ景湴⵳楺攭硬⤻੽ਊ栶⁻ਠ⁦潮琭獩穥㨠癡爨ⴭ景湴⵳楺攭汧⤻੽ਊ瀠笊†浡牧楮ⵢ潴瑯洺⁶慲⠭⵳灡捩湧⵭搩㬊紊੡⁻ਠ⁣潬潲㨠癡爨ⴭ捯汯爭慣捥湴⵰物浡特⤻ਠ⁴數琭摥捯牡瑩潮㨠湯湥㬊†瑲慮獩瑩潮㨠捯汯爠癡爨ⴭ瑲慮獩瑩潮ⵦ慳琩㬊紊੡㩨潶敲⁻ਠ⁣潬潲㨠癡爨ⴭ捯汯爭慣捥湴⵰物浡特⵨潶敲⤻੽ਊ愺景捵猠笊†潵瑬楮攺⁶慲⠭ⵦ潣畳ⵯ畴汩湥⤻ਠ⁯畴汩湥ⵯ晦獥琺⁶慲⠭ⵦ潣畳ⵯ畴汩湥ⵯ晦獥琩㬊紊ਯ⨠䱩獴猠⨯ੵ氬⁯氠笊†汩獴⵳瑹汥⵰潳楴楯渺⁩湳楤攻ਠ⁭慲杩渭扯瑴潭㨠癡爨ⴭ獰慣楮札浤⤻੽ਊ⼪⁉浡来猠⨯੩浧⁻ਠ⁭慸⵷楤瑨㨠㄰〥㬊†桥楧桴㨠慵瑯㬊†摩獰污示⁢汯捫㬊紊ਯ⨠䉵瑴潮猠䉡獥‪⼊扵瑴潮⁻ਠ⁦潮琭晡浩汹㨠楮桥物琻ਠ⁦潮琭獩穥㨠楮桥物琻ਠ⁣畲獯爺⁰潩湴敲㬊†扯牤敲㨠湯湥㬊†扡捫杲潵湤㨠湯湥㬊†捯汯爺⁩湨敲楴㬊紊੢畴瑯渺景捵猠笊†潵瑬楮攺⁶慲⠭ⵦ潣畳ⵯ畴汩湥⤻ਠ⁯畴汩湥ⵯ晦獥琺⁶慲⠭ⵦ潣畳ⵯ畴汩湥ⵯ晦獥琩㬊紊੢畴瑯渺摩獡扬敤⁻ਠ⁣畲獯爺⁮潴ⵡ汬潷敤㬊†潰慣楴示‰⸶㬊紊ਯ⨠䙯牭⁅汥浥湴猠䉡獥‪⼊楮灵琬⁴數瑡牥愬⁳敬散琠笊†景湴ⵦ慭楬示⁩湨敲楴㬊†景湴⵳楺攺⁶慲⠭ⵦ潮琭獩穥ⵢ慳攩㬊†捯汯爺⁶慲⠭ⵣ潬潲⵴數琭灲業慲礩㬊†扡捫杲潵湤ⵣ潬潲㨠癡爨ⴭ捯汯爭执ⵥ汥癡瑥搩㬊†扯牤敲㨠ㅰ砠獯汩搠牧扡⠲㔵Ⱐ㈵㔬′㔵Ⱐ〮ㄩ㬊†扯牤敲⵲慤極猺⁶慲⠭⵲慤極猭浤⤻ਠ⁰慤摩湧㨠癡爨ⴭ獰慣楮札獭⤠癡爨ⴭ獰慣楮札浤⤻ਠ⁷楤瑨㨠㄰〥㬊†瑲慮獩瑩潮㨠扯牤敲ⵣ潬潲⁶慲⠭⵴牡湳楴楯渭晡獴⤬⁢潸⵳桡摯眠癡爨ⴭ瑲慮獩瑩潮ⵦ慳琩㬊紊੩湰畴㩦潣畳Ⱐ瑥硴慲敡㩦潣畳Ⱐ獥汥捴㩦潣畳⁻ਠ⁯畴汩湥㨠湯湥㬊†扯牤敲ⵣ潬潲㨠癡爨ⴭ捯汯爭慣捥湴⵰物浡特⤻ਠ⁢潸⵳桡摯眺‰‰‰″灸⁲杢愨〬′㈹Ⱐ㈵㔬‰⸲⤻੽ਊ楮灵琺㩰污捥桯汤敲Ⱐ瑥硴慲敡㨺灬慣敨潬摥爠笊†捯汯爺⁶慲⠭ⵣ潬潲⵴數琭浵瑥搩㬊紊੬慢敬⁻ਠ⁤楳灬慹㨠扬潣欻ਠ⁦潮琭睥楧桴㨠癡爨ⴭ景湴⵷敩杨琭浥摩畭⤻ਠ⁭慲杩渭扯瑴潭㨠癡爨ⴭ獰慣楮札硳⤻ਠ⁣潬潲㨠癡爨ⴭ捯汯爭瑥硴⵳散潮摡特⤻੽ਊ⼪⁃潮瑡楮敲‪⼊⹣潮瑡楮敲⁻ਠ⁷楤瑨㨠㄰〥㬊†浡砭睩摴栺⁶慲⠭ⵣ潮瑡楮敲⵭慸⵷楤瑨⤻ਠ⁭慲杩渭汥晴㨠慵瑯㬊†浡牧楮⵲楧桴㨠慵瑯㬊†灡摤楮札汥晴㨠癡爨ⴭ獰慣楮札汧⤻ਠ⁰慤摩湧⵲楧桴㨠癡爨ⴭ獰慣楮札汧⤻੽ਊ⼪⁕瑩汩瑹⁃污獳敳‪⼊⹳爭潮汹⁻ਠ⁰潳楴楯渺⁡扳潬畴攻ਠ⁷楤瑨㨠ㅰ砻ਠ⁨敩杨琺‱灸㬊†灡摤楮机‰㬊†浡牧楮㨠ⴱ灸㬊†潶敲晬潷㨠桩摤敮㬊†捬楰㨠牥捴⠰Ⱐ〬‰Ⱐ〩㬊†睨楴攭獰慣攺⁮潷牡瀻ਠ⁢潲摥爭睩摴栺‰㬊紊ਮ獫楰⵬楮欠笊†灯獩瑩潮㨠慢獯汵瑥㬊†瑯瀺‭㐰灸㬊†汥晴㨠〻ਠ⁢慣歧牯畮携⁶慲⠭ⵣ潬潲ⵡ捣敮琭灲業慲礩㬊†捯汯爺⁶慲⠭ⵣ潬潲ⵢ札灲業慲礩㬊†灡摤楮机⁶慲⠭⵳灡捩湧⵳洩⁶慲⠭⵳灡捩湧⵭搩㬊†扯牤敲⵲慤極猺⁶慲⠭⵲慤極猭浤⤻ਠ⁦潮琭睥楧桴㨠癡爨ⴭ景湴⵷敩杨琭獥浩扯汤⤻ਠ⁺⵩湤數㨠㤹㤹㬊紊ਮ獫楰⵬楮欺景捵猠笊†瑯瀺⁶慲⠭⵳灡捩湧⵭搩㬊†汥晴㨠癡爨ⴭ獰慣楮札浤⤻੽ਊ⹴數琭捥湴敲⁻ਠ⁴數琭慬楧渺⁣敮瑥爻੽ਊ⹴數琭浵瑥搠笊†捯汯爺⁶慲⠭ⵣ潬潲⵴數琭浵瑥搩㬊紊ਯ⨠䙯捵猠癩獩扬攠灯汹晩汬⁦潲⁫敹扯慲搠畳敲猠⨯ਮ橳ⵦ潣畳⵶楳楢汥›景捵猺湯琨⹦潣畳⵶楳楢汥⤠笊†潵瑬楮攺⁮潮攻੽ਊ⼪⁌潡摩湧⁓瑡瑥‪⼊⹬潡摩湧⁻ਠ⁤楳灬慹㨠楮汩湥ⵢ汯捫㬊†睩摴栺‱敭㬊†桥楧桴㨠ㅥ活ਠ⁢潲摥爺′灸⁳潬楤⁶慲⠭ⵣ潬潲ⵡ捣敮琭灲業慲礩㬊†扯牤敲⵲慤極猺‵〥㬊†扯牤敲⵴潰ⵣ潬潲㨠瑲慮獰慲敮琻ਠ⁡湩浡瑩潮㨠獰楮‰⸸猠汩湥慲⁩湦楮楴攻੽ਊ䁫敹晲慭敳⁳灩渠笊†瑯⁻⁴牡湳景牭㨠牯瑡瑥⠳㘰摥朩㬠紊紊ਯ⨠剥獰潮獩癥⁔祰潧牡灨礠⨯ੀ浥摩愠⡭慸⵷楤瑨㨠㜶㡰砩⁻ਠ⁨瑭氠笊††景湴⵳楺攺‱㑰砻ਠ⁽ਠ †栱⁻ਠ†⁦潮琭獩穥㨠癡爨ⴭ景湴⵳楺攭㑸氩㬊†紊†ਠ⁨㈠笊††景湴⵳楺攺⁶慲⠭ⵦ潮琭獩穥ⴳ硬⤻ਠ⁽੽ਊ਽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴊䙉䱅㨠捯浰潮敮瑳⹣獳੐䅔䠺‮⽦牯湴敮搯獴祬敳⽣潭灯湥湴献捳猊呙偅㨠䍓匊卉婅㨠ㄳⰹ㘶⁢祴敳਽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴊ਣ‽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴠晲潮瑥湤⽳瑹汥猯捯浰潮敮瑳⹣獳‽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴊⼪⁣潭灯湥湴献捳猠ⴠ坡牰䥮獩杨琠剥畳慢汥⁃潭灯湥湴猠⨯ਯ⨠偡瑨㨠晲潮瑥湤⽳牣⽳瑹汥猯捯浰潮敮瑳⹣獳‪⼊ਯ⨠㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽⁂啔呏乓‽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴠⨯ਊ⼪⁂慳攠䉵瑴潮⁓瑹汥猠⨯ਮ扴渠笊†摩獰污示⁩湬楮攭晬數㬊†慬楧渭楴敭猺⁣敮瑥爻ਠ⁪畳瑩晹ⵣ潮瑥湴㨠捥湴敲㬊†条瀺⁶慲⠭⵳灡捩湧⵳洩㬊†灡摤楮机⁶慲⠭⵳灡捩湧⵭搩⁶慲⠭⵳灡捩湧⵸氩㬊†景湴⵳楺攺⁶慲⠭ⵦ潮琭獩穥ⵢ慳攩㬊†景湴⵷敩杨琺⁶慲⠭ⵦ潮琭睥楧桴⵳敭楢潬搩㬊†汩湥⵨敩杨琺‱㬊†扯牤敲⵲慤極猺⁶慲⠭⵲慤極猭汧⤻ਠ⁴牡湳楴楯渺⁡汬⁶慲⠭⵴牡湳楴楯渭扡獥⤻ਠ⁴數琭摥捯牡瑩潮㨠湯湥㬊†扯牤敲㨠湯湥㬊†捵牳潲㨠灯楮瑥爻ਠ⁷桩瑥⵳灡捥㨠湯睲慰㬊紊ਮ扴渺摩獡扬敤⁻ਠ⁣畲獯爺⁮潴ⵡ汬潷敤㬊†潰慣楴示‰⸵㬊紊ਯ⨠偲業慲礠䉵瑴潮‪⼊⹢瑮⵰物浡特⁻ਠ⁢慣歧牯畮携⁬楮敡爭杲慤楥湴⠱㌵摥本⁶慲⠭ⵣ潬潲ⵡ捣敮琭灲業慲礩‰┬⁶慲⠭ⵣ潬潲ⵡ捣敮琭獥捯湤慲礩‱〰┩㬊†捯汯爺⁶慲⠭ⵣ潬潲ⵢ札灲業慲礩㬊†扯砭獨慤潷㨠癡爨ⴭ獨慤潷ⵧ汯眩㬊紊ਮ扴渭灲業慲示桯癥爺湯琨㩤楳慢汥搩⁻ਠ⁴牡湳景牭㨠瑲慮獬慴教⠭㉰砩㬊†扯砭獨慤潷㨠〠〠㌰灸⁲杢愨〬′㈹Ⱐ㈵㔬‰⸵⤻੽ਊ⹢瑮⵰物浡特㩡捴楶攺湯琨㩤楳慢汥搩⁻ਠ⁴牡湳景牭㨠瑲慮獬慴教⠰⤻੽ਊ⼪⁓散潮摡特⁂畴瑯渠⨯ਮ扴渭獥捯湤慲礠笊†扡捫杲潵湤ⵣ潬潲㨠瑲慮獰慲敮琻ਠ⁣潬潲㨠癡爨ⴭ捯汯爭慣捥湴⵰物浡特⤻ਠ⁢潲摥爺′灸⁳潬楤⁶慲⠭ⵣ潬潲ⵡ捣敮琭灲業慲礩㬊紊ਮ扴渭獥捯湤慲示桯癥爺湯琨㩤楳慢汥搩⁻ਠ⁢慣歧牯畮搭捯汯爺⁲杢愨〬′㈹Ⱐ㈵㔬‰⸱⤻ਠ⁢潲摥爭捯汯爺⁶慲⠭ⵣ潬潲ⵡ捣敮琭灲業慲礭桯癥爩㬊†捯汯爺⁶慲⠭ⵣ潬潲ⵡ捣敮琭灲業慲礭桯癥爩㬊紊ਯ⨠䝨潳琠䉵瑴潮‪⼊⹢瑮ⵧ桯獴⁻ਠ⁢慣歧牯畮搭捯汯爺⁴牡湳灡牥湴㬊†捯汯爺⁶慲⠭ⵣ潬潲⵴數琭獥捯湤慲礩㬊†灡摤楮机⁶慲⠭⵳灡捩湧⵳洩⁶慲⠭⵳灡捩湧⵭搩㬊紊ਮ扴渭杨潳琺桯癥爺湯琨㩤楳慢汥搩⁻ਠ⁣潬潲㨠癡爨ⴭ捯汯爭慣捥湴⵰物浡特⤻ਠ⁢慣歧牯畮搭捯汯爺⁲杢愨〬′㈹Ⱐ㈵㔬‰⸰㔩㬊紊ਯ⨠䑡湧敲⁂畴瑯渠⨯ਮ扴渭摡湧敲⁻ਠ⁢慣歧牯畮携⁬楮敡爭杲慤楥湴⠱㌵摥本‣䙆㙂㙂‰┬‣䕅㕁㙆‱〰┩㬊†捯汯爺⁷桩瑥㬊紊ਮ扴渭摡湧敲㩨潶敲㩮潴⠺摩獡扬敤⤠笊†瑲慮獦潲洺⁴牡湳污瑥夨ⴲ灸⤻ਠ⁢潸⵳桡摯眺‰‰′ば砠牧扡⠲㔵Ⱐ㄰㜬‱〷Ⱐ〮㐩㬊紊ਯ⨠卵捣敳猠䉵瑴潮‪⼊⹢瑮⵳畣捥獳⁻ਠ⁢慣歧牯畮携⁬楮敡爭杲慤楥湴⠱㌵摥本‣〰䔶㜶‰┬‣〰䌸㔳‱〰┩㬊†捯汯爺⁶慲⠭ⵣ潬潲ⵢ札灲業慲礩㬊紊ਮ扴渭獵捣敳猺桯癥爺湯琨㩤楳慢汥搩⁻ਠ⁴牡湳景牭㨠瑲慮獬慴教⠭㉰砩㬊†扯砭獨慤潷㨠〠〠㈰灸⁲杢愨〬′㌰Ⱐㄱ㠬‰⸴⤻੽ਊ⼪⁂畴瑯渠卩穥猠⨯ਮ扴渭獭⁻ਠ⁰慤摩湧㨠癡爨ⴭ獰慣楮札獭⤠癡爨ⴭ獰慣楮札浤⤻ਠ⁦潮琭獩穥㨠癡爨ⴭ景湴⵳楺攭獭⤻੽ਊ⹢瑮⵬朠笊†灡摤楮机⁶慲⠭⵳灡捩湧⵬朩⁶慲⠭⵳灡捩湧ⴲ硬⤻ਠ⁦潮琭獩穥㨠癡爨ⴭ景湴⵳楺攭汧⤻੽ਊ⼪⁂畴瑯渠晵汬⁷楤瑨‪⼊⹢瑮ⵢ汯捫⁻ਠ⁷楤瑨㨠㄰〥㬊紊ਯ⨠㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽⁎䅖䉁删㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽‪⼊ਮ湡癢慲⁻ਠ⁰潳楴楯渺⁦楸敤㬊†瑯瀺‰㬊†汥晴㨠〻ਠ⁲楧桴㨠〻ਠ⁨敩杨琺⁶慲⠭⵨敡摥爭桥楧桴⤻ਠ⁢慣歧牯畮搭捯汯爺⁲杢愨㜬‱㜬″㐬‰⸹⤻ਠ⁢慣此牯瀭晩汴敲㨠扬畲⠱ば砩㬊†扯牤敲ⵢ潴瑯洺‱灸⁳潬楤⁲杢愨㈵㔬′㔵Ⱐ㈵㔬‰⸰㔩㬊†稭楮摥砺⁶慲⠭⵺⵳瑩捫礩㬊紊ਮ湡癢慲ⵣ潮瑡楮敲⁻ਠ⁤楳灬慹㨠晬數㬊†慬楧渭楴敭猺⁣敮瑥爻ਠ⁪畳瑩晹ⵣ潮瑥湴㨠獰慣攭扥瑷敥渻ਠ⁨敩杨琺‱〰┻੽ਊ⹮慶扡爭扲慮搠笊†摩獰污示⁦汥砻ਠ⁡汩杮⵩瑥浳㨠捥湴敲㬊†条瀺⁶慲⠭⵳灡捩湧⵳洩㬊†景湴⵳楺攺⁶慲⠭ⵦ潮琭獩穥⵸氩㬊†景湴⵷敩杨琺⁶慲⠭ⵦ潮琭睥楧桴ⵢ潬搩㬊†捯汯爺⁶慲⠭ⵣ潬潲⵴數琭灲業慲礩㬊†瑥硴ⵤ散潲慴楯渺⁮潮攻੽ਊ⹮慶扡爭扲慮携桯癥爠笊†捯汯爺⁶慲⠭ⵣ潬潲ⵡ捣敮琭灲業慲礩㬊紊ਮ湡癢慲⵮慶⁻ਠ⁤楳灬慹㨠晬數㬊†慬楧渭楴敭猺⁣敮瑥爻ਠ⁧慰㨠癡爨ⴭ獰慣楮札汧⤻ਠ⁬楳琭獴祬攺⁮潮攻ਠ⁭慲杩渺‰㬊紊ਮ湡癢慲⵬楮欠笊†捯汯爺⁶慲⠭ⵣ潬潲⵴數琭獥捯湤慲礩㬊†景湴⵷敩杨琺⁶慲⠭ⵦ潮琭睥楧桴⵭敤極洩㬊†瑲慮獩瑩潮㨠捯汯爠癡爨ⴭ瑲慮獩瑩潮ⵦ慳琩㬊†灡摤楮机⁶慲⠭⵳灡捩湧⵳洩⁶慲⠭⵳灡捩湧⵭搩㬊†扯牤敲⵲慤極猺⁶慲⠭⵲慤極猭浤⤻੽ਊ⹮慶扡爭汩湫㩨潶敲⁻ਠ⁣潬潲㨠癡爨ⴭ捯汯爭慣捥湴⵰物浡特⤻ਠ⁢慣歧牯畮搭捯汯爺⁲杢愨〬′㈹Ⱐ㈵㔬‰⸰㔩㬊紊ਯ⨠䵯扩汥⁍敮甠呯杧汥‪⼊⹮慶扡爭瑯杧汥⁻ਠ⁤楳灬慹㨠湯湥㬊†晬數ⵤ楲散瑩潮㨠捯汵浮㬊†条瀺‴灸㬊†灡摤楮机⁶慲⠭⵳灡捩湧⵳洩㬊†扡捫杲潵湤㨠瑲慮獰慲敮琻ਠ⁢潲摥爺⁮潮攻ਠ⁣畲獯爺⁰潩湴敲㬊紊ਮ湡癢慲⵴潧杬攠獰慮⁻ਠ⁤楳灬慹㨠扬潣欻ਠ⁷楤瑨㨠㈴灸㬊†桥楧桴㨠㉰砻ਠ⁢慣歧牯畮搭捯汯爺⁶慲⠭ⵣ潬潲⵴數琭灲業慲礩㬊†瑲慮獩瑩潮㨠慬氠癡爨ⴭ瑲慮獩瑩潮ⵦ慳琩㬊紊ੀ浥摩愠⡭慸⵷楤瑨㨠㜶㡰砩⁻ਠ‮湡癢慲⵮慶⁻ਠ†⁰潳楴楯渺⁦楸敤㬊††瑯瀺⁶慲⠭⵨敡摥爭桥楧桴⤻ਠ†⁬敦琺‰㬊††物杨琺‰㬊††晬數ⵤ楲散瑩潮㨠捯汵浮㬊††扡捫杲潵湤ⵣ潬潲㨠癡爨ⴭ捯汯爭执⵳散潮摡特⤻ਠ†⁰慤摩湧㨠癡爨ⴭ獰慣楮札汧⤻ਠ†⁧慰㨠癡爨ⴭ獰慣楮札浤⤻ਠ†⁴牡湳景牭㨠瑲慮獬慴教⠭㄰〥⤻ਠ†⁯灡捩瑹㨠〻ਠ†⁶楳楢楬楴示⁨楤摥渻ਠ†⁴牡湳楴楯渺⁡汬⁶慲⠭⵴牡湳楴楯渭扡獥⤻ਠ⁽ਠ †⹮慶扡爭湡瘮慣瑩癥⁻ਠ†⁴牡湳景牭㨠瑲慮獬慴教⠰⤻ਠ†⁯灡捩瑹㨠ㄻਠ†⁶楳楢楬楴示⁶楳楢汥㬊†紊†ਠ‮湡癢慲⵴潧杬攠笊††摩獰污示⁦汥砻ਠ⁽੽ਊ⼪‽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴠䡅剏⁓䕃呉低‽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴠⨯ਊ⹨敲漠笊†浩渭桥楧桴㨠㄰ぶ栻ਠ⁤楳灬慹㨠晬數㬊†慬楧渭楴敭猺⁣敮瑥爻ਠ⁪畳瑩晹ⵣ潮瑥湴㨠捥湴敲㬊†瑥硴ⵡ汩杮㨠捥湴敲㬊†灡摤楮机⁶慲⠭⵳灡捩湧ⴴ硬⤠癡爨ⴭ獰慣楮札汧⤻ਠ⁰潳楴楯渺⁲敬慴楶攻ਠ⁯癥牦汯眺⁨楤摥渻੽ਊ⹨敲漭捯湴敮琠笊†灯獩瑩潮㨠牥污瑩癥㬊†稭楮摥砺⁶慲⠭⵺ⵢ慳攩㬊†浡砭睩摴栺‹〰灸㬊紊ਮ桥牯⵨敡摬楮攠笊†景湴⵳楺攺⁶慲⠭ⵦ潮琭獩穥ⴵ硬⤻ਠ⁭慲杩渭扯瑴潭㨠癡爨ⴭ獰慣楮札汧⤻ਠ⁢慣歧牯畮携⁬楮敡爭杲慤楥湴⠱㌵摥本⁶慲⠭ⵣ潬潲⵴數琭灲業慲礩‰┬⁶慲⠭ⵣ潬潲ⵡ捣敮琭灲業慲礩‱〰┩㬊†⵷敢歩琭扡捫杲潵湤ⵣ汩瀺⁴數琻ਠ‭睥扫楴⵴數琭晩汬ⵣ潬潲㨠瑲慮獰慲敮琻ਠ⁢慣歧牯畮搭捬楰㨠瑥硴㬊紊ਮ桥牯⵳畢桥慤汩湥⁻ਠ⁦潮琭獩穥㨠癡爨ⴭ景湴⵳楺攭硬⤻ਠ⁣潬潲㨠癡爨ⴭ捯汯爭瑥硴⵳散潮摡特⤻ਠ⁭慲杩渭扯瑴潭㨠癡爨ⴭ獰慣楮札㉸氩㬊†汩湥⵨敩杨琺⁶慲⠭⵬楮攭桥楧桴⵲敬慸敤⤻੽ਊ⹨敲漭捴愠笊†摩獰污示⁦汥砻ਠ⁧慰㨠癡爨ⴭ獰慣楮札汧⤻ਠ⁪畳瑩晹ⵣ潮瑥湴㨠捥湴敲㬊†晬數⵷牡瀺⁷牡瀻੽ਊ⼪⁁湩浡瑥搠䉡捫杲潵湤⁐慲瑩捬敳‪⼊⹨敲漭灡牴楣汥猠笊†灯獩瑩潮㨠慢獯汵瑥㬊†瑯瀺‰㬊†汥晴㨠〻ਠ⁷楤瑨㨠㄰〥㬊†桥楧桴㨠㄰〥㬊†灯楮瑥爭敶敮瑳㨠湯湥㬊†潶敲晬潷㨠桩摤敮㬊紊ਮ灡牴楣汥⁻ਠ⁰潳楴楯渺⁡扳潬畴攻ਠ⁷楤瑨㨠㉰砻ਠ⁨敩杨琺′灸㬊†扡捫杲潵湤ⵣ潬潲㨠癡爨ⴭ捯汯爭慣捥湴⵰物浡特⤻ਠ⁢潲摥爭牡摩畳㨠㔰┻ਠ⁯灡捩瑹㨠〮㌻ਠ⁡湩浡瑩潮㨠晬潡琠㈰猠楮晩湩瑥⁥慳攭楮ⵯ畴㬊紊ੀ步祦牡浥猠晬潡琠笊†〥Ⱐ㄰〥⁻ਠ†⁴牡湳景牭㨠瑲慮獬慴攨〬‰⤻ਠ⁽ਠ′㔥⁻ਠ†⁴牡湳景牭㨠瑲慮獬慴攨㈰灸Ⱐⴲば砩㬊†紊†㔰┠笊††瑲慮獦潲洺⁴牡湳污瑥⠭㈰灸Ⱐ㈰灸⤻ਠ⁽ਠ‷㔥⁻ਠ†⁴牡湳景牭㨠瑲慮獬慴攨㈰灸Ⱐ㈰灸⤻ਠ⁽੽ਊ䁭敤楡 浡砭睩摴栺‷㘸灸⤠笊†⹨敲漭桥慤汩湥⁻ਠ†⁦潮琭獩穥㨠癡爨ⴭ景湴⵳楺攭㑸氩㬊†紊†ਠ‮桥牯⵳畢桥慤汩湥⁻ਠ†⁦潮琭獩穥㨠癡爨ⴭ景湴⵳楺攭汧⤻ਠ⁽ਠ †⹨敲漭捴愠笊††晬數ⵤ楲散瑩潮㨠捯汵浮㬊†紊紊ਯ⨠㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽⁆佒䵓‽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴠⨯ਊ⹦潲洭杲潵瀠笊†浡牧楮ⵢ潴瑯洺⁶慲⠭⵳灡捩湧⵬朩㬊紊ਮ景牭⵬慢敬⁻ਠ⁤楳灬慹㨠扬潣欻ਠ⁦潮琭睥楧桴㨠癡爨ⴭ景湴⵷敩杨琭浥摩畭⤻ਠ⁭慲杩渭扯瑴潭㨠癡爨ⴭ獰慣楮札硳⤻ਠ⁣潬潲㨠癡爨ⴭ捯汯爭瑥硴⵳散潮摡特⤻੽ਊ⹦潲洭楮灵琬ਮ景牭⵴數瑡牥愬ਮ景牭⵳敬散琠笊†睩摴栺‱〰┻ਠ⁰慤摩湧㨠癡爨ⴭ獰慣楮札浤⤻ਠ⁢慣歧牯畮搭捯汯爺⁶慲⠭ⵣ潬潲ⵢ札敬敶慴敤⤻ਠ⁢潲摥爺‱灸⁳潬楤⁲杢愨㈵㔬′㔵Ⱐ㈵㔬‰⸱⤻ਠ⁢潲摥爭牡摩畳㨠癡爨ⴭ牡摩畳⵭搩㬊†捯汯爺⁶慲⠭ⵣ潬潲⵴數琭灲業慲礩㬊†景湴⵳楺攺⁶慲⠭ⵦ潮琭獩穥ⵢ慳攩㬊†瑲慮獩瑩潮㨠慬氠癡爨ⴭ瑲慮獩瑩潮ⵦ慳琩㬊紊ਮ景牭⵩湰畴㩦潣畳Ⰺ⹦潲洭瑥硴慲敡㩦潣畳Ⰺ⹦潲洭獥汥捴㩦潣畳⁻ਠ⁢潲摥爭捯汯爺⁶慲⠭ⵣ潬潲ⵡ捣敮琭灲業慲礩㬊†扯砭獨慤潷㨠〠〠〠㍰砠牧扡⠰Ⱐ㈲㤬′㔵Ⱐ〮㈩㬊†潵瑬楮攺⁮潮攻੽ਊ⹦潲洭瑥硴慲敡⁻ਠ⁭楮⵨敩杨琺‱㈰灸㬊†牥獩穥㨠癥牴楣慬㬊紊ਮ景牭ⵥ牲潲⁻ਠ⁣潬潲㨠癡爨ⴭ捯汯爭敲牯爩㬊†景湴⵳楺攺⁶慲⠭ⵦ潮琭獩穥⵳洩㬊†浡牧楮⵴潰㨠癡爨ⴭ獰慣楮札硳⤻ਠ⁤楳灬慹㨠晬數㬊†慬楧渭楴敭猺⁣敮瑥爻ਠ⁧慰㨠癡爨ⴭ獰慣楮札硳⤻੽ਊ⹦潲洭桥汰⁻ਠ⁣潬潲㨠癡爨ⴭ捯汯爭瑥硴⵭畴敤⤻ਠ⁦潮琭獩穥㨠癡爨ⴭ景湴⵳楺攭獭⤻ਠ⁭慲杩渭瑯瀺⁶慲⠭⵳灡捩湧⵸猩㬊紊ਮ景牭ⵣ桥捫扯砬ਮ景牭⵲慤楯⁻ਠ⁤楳灬慹㨠晬數㬊†慬楧渭楴敭猺⁣敮瑥爻ਠ⁧慰㨠癡爨ⴭ獰慣楮札獭⤻ਠ⁣畲獯爺⁰潩湴敲㬊紊ਮ景牭ⵣ桥捫扯砠楮灵琬ਮ景牭⵲慤楯⁩湰畴⁻ਠ⁷楤瑨㨠慵瑯㬊†捵牳潲㨠灯楮瑥爻੽ਊ⼪⁉湶慬楤⁳瑡瑥‪⼊⹦潲洭楮灵琮楮癡汩搬ਮ景牭⵴數瑡牥愮楮癡汩搬ਮ景牭⵳敬散琮楮癡汩搠笊†扯牤敲ⵣ潬潲㨠癡爨ⴭ捯汯爭敲牯爩㬊†扯牤敲⵷楤瑨㨠㉰砻੽ਊ⹦潲洭楮灵琮楮癡汩携景捵猬ਮ景牭⵴數瑡牥愮楮癡汩携景捵猬ਮ景牭⵳敬散琮楮癡汩携景捵猠笊†扯砭獨慤潷㨠〠〠〠㍰砠牧扡⠲㔵Ⱐ㄰㜬‱〷Ⱐ〮㈩㬊紊ਯ⨠噡汩搠獴慴攠⨯ਮ景牭⵩湰畴⹶慬楤Ⰺ⹦潲洭瑥硴慲敡⹶慬楤Ⰺ⹦潲洭獥汥捴⹶慬楤⁻ਠ⁢潲摥爭捯汯爺⁶慲⠭ⵣ潬潲⵳畣捥獳⤻੽ਊ⼪‽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴠䍁剄匠㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽‪⼊ਮ捡牤⁻ਠ⁢慣歧牯畮搭捯汯爺⁶慲⠭ⵣ潬潲ⵢ札敬敶慴敤⤻ਠ⁢潲摥爺‱灸⁳潬楤⁲杢愨㈵㔬′㔵Ⱐ㈵㔬‰⸰㔩㬊†扯牤敲⵲慤極猺⁶慲⠭⵲慤極猭硬⤻ਠ⁰慤摩湧㨠癡爨ⴭ獰慣楮札硬⤻ਠ⁢潸⵳桡摯眺⁶慲⠭⵳桡摯眭汧⤻੽ਊ⹣慲搭桥慤敲⁻ਠ⁭慲杩渭扯瑴潭㨠癡爨ⴭ獰慣楮札汧⤻ਠ⁰慤摩湧ⵢ潴瑯洺⁶慲⠭⵳灡捩湧⵬朩㬊†扯牤敲ⵢ潴瑯洺‱灸⁳潬楤⁲杢愨㈵㔬′㔵Ⱐ㈵㔬‰⸰㔩㬊紊ਮ捡牤⵴楴汥⁻ਠ⁦潮琭獩穥㨠癡爨ⴭ景湴⵳楺攭㉸氩㬊†景湴⵷敩杨琺⁶慲⠭ⵦ潮琭睥楧桴ⵢ潬搩㬊†捯汯爺⁶慲⠭ⵣ潬潲⵴數琭灲業慲礩㬊†浡牧楮ⵢ潴瑯洺‰㬊紊ਮ捡牤ⵢ潤礠笊†捯汯爺⁶慲⠭ⵣ潬潲⵴數琭獥捯湤慲礩㬊紊ਮ捡牤ⵦ潯瑥爠笊†浡牧楮⵴潰㨠癡爨ⴭ獰慣楮札汧⤻ਠ⁰慤摩湧⵴潰㨠癡爨ⴭ獰慣楮札汧⤻ਠ⁢潲摥爭瑯瀺‱灸⁳潬楤⁲杢愨㈵㔬′㔵Ⱐ㈵㔬‰⸰㔩㬊紊ਯ⨠㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽⁍佄䅌匠㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽‪⼊ਮ浯摡氭扡捫摲潰⁻ਠ⁰潳楴楯渺⁦楸敤㬊†瑯瀺‰㬊†汥晴㨠〻ਠ⁲楧桴㨠〻ਠ⁢潴瑯洺‰㬊†扡捫杲潵湤ⵣ潬潲㨠牧扡⠰Ⱐ〬‰Ⱐ〮㠩㬊†扡捫摲潰ⵦ楬瑥爺⁢汵爨㑰砩㬊†稭楮摥砺⁶慲⠭⵺⵭潤慬ⵢ慣此牯瀩㬊†摩獰污示⁦汥砻ਠ⁡汩杮⵩瑥浳㨠捥湴敲㬊†橵獴楦礭捯湴敮琺⁣敮瑥爻ਠ⁰慤摩湧㨠癡爨ⴭ獰慣楮札汧⤻ਠ⁡湩浡瑩潮㨠晡摥䥮‰⸲猠敡獥ⵯ畴㬊紊ੀ步祦牡浥猠晡摥䥮⁻ਠ⁦牯洠笊††潰慣楴示‰㬊†紊†瑯⁻ਠ†⁯灡捩瑹㨠ㄻਠ⁽੽ਊ⹭潤慬⁻ਠ⁢慣歧牯畮搭捯汯爺⁶慲⠭ⵣ潬潲ⵢ札敬敶慴敤⤻ਠ⁢潲摥爺‱灸⁳潬楤⁲杢愨㈵㔬′㔵Ⱐ㈵㔬‰⸱⤻ਠ⁢潲摥爭牡摩畳㨠癡爨ⴭ牡摩畳⵸氩㬊†浡砭睩摴栺‶〰灸㬊†睩摴栺‱〰┻ਠ⁭慸⵨敩杨琺‹ぶ栻ਠ⁯癥牦汯眭示⁡畴漻ਠ⁢潸⵳桡摯眺⁶慲⠭⵳桡摯眭硬⤻ਠ⁰潳楴楯渺⁲敬慴楶攻ਠ⁺⵩湤數㨠癡爨ⴭ稭浯摡氩㬊†慮業慴楯渺⁳汩摥啰‰⸳猠敡獥ⵯ畴㬊紊ੀ步祦牡浥猠獬楤敕瀠笊†晲潭⁻ਠ†⁯灡捩瑹㨠〻ਠ†⁴牡湳景牭㨠瑲慮獬慴教⠲ば砩㬊†紊†瑯⁻ਠ†⁯灡捩瑹㨠ㄻਠ†⁴牡湳景牭㨠瑲慮獬慴教⠰⤻ਠ⁽੽ਊ⹭潤慬⵳洠笊†浡砭睩摴栺‴〰灸㬊紊ਮ浯摡氭汧⁻ਠ⁭慸⵷楤瑨㨠㠰ば砻੽ਊ⹭潤慬⵸氠笊†浡砭睩摴栺‱㈰ば砻੽ਊ⹭潤慬⵨敡摥爠笊†灡摤楮机⁶慲⠭⵳灡捩湧⵸氩㬊†扯牤敲ⵢ潴瑯洺‱灸⁳潬楤⁲杢愨㈵㔬′㔵Ⱐ㈵㔬‰⸰㔩㬊†摩獰污示⁦汥砻ਠ⁡汩杮⵩瑥浳㨠捥湴敲㬊†橵獴楦礭捯湴敮琺⁳灡捥ⵢ整睥敮㬊紊ਮ浯摡氭瑩瑬攠笊†景湴⵳楺攺⁶慲⠭ⵦ潮琭獩穥ⴲ硬⤻ਠ⁦潮琭睥楧桴㨠癡爨ⴭ景湴⵷敩杨琭扯汤⤻ਠ⁭慲杩渺‰㬊紊ਮ浯摡氭捬潳攠笊†扡捫杲潵湤㨠瑲慮獰慲敮琻ਠ⁢潲摥爺⁮潮攻ਠ⁣潬潲㨠癡爨ⴭ捯汯爭瑥硴⵭畴敤⤻ਠ⁣畲獯爺⁰潩湴敲㬊†景湴⵳楺攺⁶慲⠭ⵦ潮琭獩穥ⴲ硬⤻ਠ⁬楮攭桥楧桴㨠ㄻਠ⁰慤摩湧㨠癡爨ⴭ獰慣楮札硳⤻ਠ⁴牡湳楴楯渺⁣潬潲⁶慲⠭⵴牡湳楴楯渭晡獴⤻੽ਊ⹭潤慬ⵣ汯獥㩨潶敲⁻ਠ⁣潬潲㨠癡爨ⴭ捯汯爭瑥硴⵰物浡特⤻੽ਊ⹭潤慬ⵢ潤礠笊†灡摤楮机⁶慲⠭⵳灡捩湧⵸氩㬊紊ਮ浯摡氭景潴敲⁻ਠ⁰慤摩湧㨠癡爨ⴭ獰慣楮札硬⤻ਠ⁢潲摥爭瑯瀺‱灸⁳潬楤⁲杢愨㈵㔬′㔵Ⱐ㈵㔬‰⸰㔩㬊†摩獰污示⁦汥砻ਠ⁪畳瑩晹ⵣ潮瑥湴㨠晬數ⵥ湤㬊†条瀺⁶慲⠭⵳灡捩湧⵭搩㬊紊ਯ⨠㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽⁔佁協匠⼠協䅔啓⁂䅎久剓‽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴠⨯ਊ⹴潡獴ⵣ潮瑡楮敲⁻ਠ⁰潳楴楯渺⁦楸敤㬊†扯瑴潭㨠癡爨ⴭ獰慣楮札汧⤻ਠ⁲楧桴㨠癡爨ⴭ獰慣楮札汧⤻ਠ⁺⵩湤數㨠癡爨ⴭ稭瑯慳琩㬊†摩獰污示⁦汥砻ਠ⁦汥砭摩牥捴楯渺⁣潬畭渻ਠ⁧慰㨠癡爨ⴭ獰慣楮札浤⤻ਠ⁰潩湴敲ⵥ癥湴猺⁮潮攻੽ਊ⹴潡獴⁻ਠ⁢慣歧牯畮搭捯汯爺⁶慲⠭ⵣ潬潲ⵢ札敬敶慴敤⤻ਠ⁢潲摥爺‱灸⁳潬楤⁲杢愨㈵㔬′㔵Ⱐ㈵㔬‰⸱⤻ਠ⁢潲摥爭牡摩畳㨠癡爨ⴭ牡摩畳⵬朩㬊†灡摤楮机⁶慲⠭⵳灡捩湧⵭搩⁶慲⠭⵳灡捩湧⵬朩㬊†扯砭獨慤潷㨠癡爨ⴭ獨慤潷⵸氩㬊†浩渭睩摴栺″〰灸㬊†浡砭睩摴栺‴〰灸㬊†慮業慴楯渺⁳汩摥䥮‰⸳猠敡獥ⵯ畴㬊†灯楮瑥爭敶敮瑳㨠慬氻ਠ⁤楳灬慹㨠晬數㬊†慬楧渭楴敭猺⁦汥砭獴慲琻ਠ⁧慰㨠癡爨ⴭ獰慣楮札浤⤻੽ਊ䁫敹晲慭敳⁳汩摥䥮⁻ਠ⁦牯洠笊††瑲慮獦潲洺⁴牡湳污瑥堨㐰ば砩㬊††潰慣楴示‰㬊†紊†瑯⁻ਠ†⁴牡湳景牭㨠瑲慮獬慴敘⠰⤻ਠ†⁯灡捩瑹㨠ㄻਠ⁽੽ਊ⹴潡獴⹴潡獴ⵥ硩琠笊†慮業慴楯渺⁳汩摥併琠〮㍳⁥慳攭潵琠景牷慲摳㬊紊ੀ步祦牡浥猠獬楤敏畴⁻ਠ⁦牯洠笊††瑲慮獦潲洺⁴牡湳污瑥堨〩㬊††潰慣楴示‱㬊†紊†瑯⁻ਠ†⁴牡湳景牭㨠瑲慮獬慴敘⠴〰灸⤻ਠ†⁯灡捩瑹㨠〻ਠ⁽੽ਊ⹴潡獴⵳畣捥獳⁻ਠ⁢潲摥爭汥晴㨠㑰砠獯汩搠癡爨ⴭ捯汯爭獵捣敳猩㬊紊ਮ瑯慳琭敲牯爠笊†扯牤敲⵬敦琺‴灸⁳潬楤⁶慲⠭ⵣ潬潲ⵥ牲潲⤻੽ਊ⹴潡獴⵷慲湩湧⁻ਠ⁢潲摥爭汥晴㨠㑰砠獯汩搠癡爨ⴭ捯汯爭睡牮楮朩㬊紊ਮ瑯慳琭楮景⁻ਠ⁢潲摥爭汥晴㨠㑰砠獯汩搠癡爨ⴭ捯汯爭慣捥湴⵰物浡特⤻੽ਊ⹴潡獴ⵣ潮瑥湴⁻ਠ⁦汥砺‱㬊紊ਮ瑯慳琭瑩瑬攠笊†景湴⵷敩杨琺⁶慲⠭ⵦ潮琭睥楧桴⵳敭楢潬搩㬊†浡牧楮ⵢ潴瑯洺⁶慲⠭⵳灡捩湧⵸猩㬊†捯汯爺⁶慲⠭ⵣ潬潲⵴數琭灲業慲礩㬊紊ਮ瑯慳琭浥獳慧攠笊†捯汯爺⁶慲⠭ⵣ潬潲⵴數琭獥捯湤慲礩㬊†景湴⵳楺攺⁶慲⠭ⵦ潮琭獩穥⵳洩㬊紊ਮ瑯慳琭捬潳攠笊†扡捫杲潵湤㨠瑲慮獰慲敮琻ਠ⁢潲摥爺⁮潮攻ਠ⁣潬潲㨠癡爨ⴭ捯汯爭瑥硴⵭畴敤⤻ਠ⁣畲獯爺⁰潩湴敲㬊†灡摤楮机‰㬊†景湴⵳楺攺⁶慲⠭ⵦ潮琭獩穥⵬朩㬊†汩湥⵨敩杨琺‱㬊†瑲慮獩瑩潮㨠捯汯爠癡爨ⴭ瑲慮獩瑩潮ⵦ慳琩㬊紊ਮ瑯慳琭捬潳攺桯癥爠笊†捯汯爺⁶慲⠭ⵣ潬潲⵴數琭灲業慲礩㬊紊ਯ⨠㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽⁓偉乎䕒 ⁌佁䑅删㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽‪⼊ਮ獰楮湥爠笊†摩獰污示⁩湬楮攭扬潣欻ਠ⁷楤瑨㨠㉲敭㬊†桥楧桴㨠㉲敭㬊†扯牤敲㨠㍰砠獯汩搠牧扡⠲㔵Ⱐ㈵㔬′㔵Ⱐ〮㌩㬊†扯牤敲⵴潰ⵣ潬潲㨠癡爨ⴭ捯汯爭慣捥湴⵰物浡特⤻ਠ⁢潲摥爭牡摩畳㨠㔰┻ਠ⁡湩浡瑩潮㨠獰楮‰⸸猠汩湥慲⁩湦楮楴攻੽ਊ⹳灩湮敲⵳洠笊†睩摴栺‱牥活ਠ⁨敩杨琺‱牥活ਠ⁢潲摥爭睩摴栺′灸㬊紊ਮ獰楮湥爭汧⁻ਠ⁷楤瑨㨠㍲敭㬊†桥楧桴㨠㍲敭㬊†扯牤敲⵷楤瑨㨠㑰砻੽ਊ䁫敹晲慭敳⁳灩渠笊†瑯⁻⁴牡湳景牭㨠牯瑡瑥⠳㘰摥朩㬠紊紊ਯ⨠䍥湴敲⁳灩湮敲‪⼊⹳灩湮敲ⵣ敮瑥爠笊†摩獰污示⁦汥砻ਠ⁡汩杮⵩瑥浳㨠捥湴敲㬊†橵獴楦礭捯湴敮琺⁣敮瑥爻ਠ⁭楮⵨敩杨琺′〰灸㬊紊ਯ⨠㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽⁆住呅删㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽‪⼊ਮ景潴敲⁻ਠ⁢慣歧牯畮搭捯汯爺⁶慲⠭ⵣ潬潲ⵢ札獥捯湤慲礩㬊†扯牤敲⵴潰㨠ㅰ砠獯汩搠牧扡⠲㔵Ⱐ㈵㔬′㔵Ⱐ〮〵⤻ਠ⁰慤摩湧㨠癡爨ⴭ獰慣楮札㉸氩‰㬊†浡牧楮⵴潰㨠癡爨ⴭ獰慣楮札㑸氩㬊紊ਮ景潴敲ⵣ潮瑥湴⁻ਠ⁤楳灬慹㨠晬數㬊†橵獴楦礭捯湴敮琺⁳灡捥ⵢ整睥敮㬊†慬楧渭楴敭猺⁣敮瑥爻ਠ⁦汥砭睲慰㨠睲慰㬊†条瀺⁶慲⠭⵳灡捩湧⵬朩㬊紊ਮ景潴敲⵴數琠笊†捯汯爺⁶慲⠭ⵣ潬潲⵴數琭浵瑥搩㬊†景湴⵳楺攺⁶慲⠭ⵦ潮琭獩穥⵳洩㬊紊ਮ景潴敲⵴數琠瀠笊†浡牧楮㨠〻੽ਊ⹦潯瑥爭汩湫猠笊†摩獰污示⁦汥砻ਠ⁧慰㨠癡爨ⴭ獰慣楮札汧⤻ਠ⁬楳琭獴祬攺⁮潮攻ਠ⁭慲杩渺‰㬊紊ਮ景潴敲⵬楮欠笊†捯汯爺⁶慲⠭ⵣ潬潲⵴數琭浵瑥搩㬊†景湴⵳楺攺⁶慲⠭ⵦ潮琭獩穥⵳洩㬊†瑲慮獩瑩潮㨠捯汯爠癡爨ⴭ瑲慮獩瑩潮ⵦ慳琩㬊紊ਮ景潴敲⵬楮欺桯癥爠笊†捯汯爺⁶慲⠭ⵣ潬潲ⵡ捣敮琭灲業慲礩㬊紊ੀ浥摩愠⡭慸⵷楤瑨㨠㜶㡰砩⁻ਠ‮景潴敲ⵣ潮瑥湴⁻ਠ†⁦汥砭摩牥捴楯渺⁣潬畭渻ਠ†⁴數琭慬楧渺⁣敮瑥爻ਠ⁽ਠ †⹦潯瑥爭汩湫猠笊††晬數ⵤ楲散瑩潮㨠捯汵浮㬊††慬楧渭楴敭猺⁣敮瑥爻ਠ†⁧慰㨠癡爨ⴭ獰慣楮札浤⤻ਠ⁽੽ਊ਽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴊䙉䱅㨠癡物慢汥献捳猊偁呈㨠ⸯ晲潮瑥湤⽳瑹汥猯癡物慢汥献捳猊呙偅㨠䍓匊卉婅㨠㌬ㄶㄠ批瑥猊㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽ਊ⌠㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽⁦牯湴敮搯獴祬敳⽶慲楡扬敳⹣獳‽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴊⼪‮⽦牯湴敮搯獴祬敳⽶慲楡扬敳⹣獳‭⁗慲灉湳楧桴⁄敳楧渠呯步湳‪⼊਺牯潴⁻ਠ ⨠䍯汯牳‭⁆畴畲楳瑩挠䑡牫⁔桥浥‪⼊†ⴭ捯汯爭执⵰物浡特㨠⌰㜱ㄲ㈻ਠ‭ⵣ潬潲ⵢ札獥捯湤慲示‣ちㄹ㈹㬊†ⴭ捯汯爭执ⵥ汥癡瑥携‣つ㈱㌸㬊†ਠ‭ⵣ潬潲ⵡ捣敮琭灲業慲示‣〰䔵䙆㬊†ⴭ捯汯爭慣捥湴⵰物浡特⵨潶敲㨠⌰あ㑄㠻ਠ‭ⵣ潬潲ⵡ捣敮琭獥捯湤慲示‣㝃㑄䙆㬊†ⴭ捯汯爭慣捥湴⵳散潮摡特⵨潶敲㨠⌶䄳䑅㠻ਠ †ⴭ捯汯爭瑥硴⵰物浡特㨠⍅㙆う䘻ਠ‭ⵣ潬潲⵴數琭獥捯湤慲示‣䄰䈴䐰㬊†ⴭ捯汯爭瑥硴⵭畴敤㨠⌶䈸〹㤻ਠ †ⴭ捯汯爭敲牯爺‣䙆㙂㙂㬊†ⴭ捯汯爭獵捣敳猺‣〰䔶㜶㬊†ⴭ捯汯爭睡牮楮机‣䙆䈷㑄㬊†ਠ ⨠呹灯杲慰桹‪⼊†ⴭ景湴ⵦ慭楬礭灲業慲示‭慰灬攭獹獴敭Ⱐ䉬楮歍慣卹獴敭䙯湴Ⱐ❓敧潥⁕䤧Ⱐ❒潢潴漧Ⱐ❏硹来渧Ⱐ❕扵湴甧Ⱐ❃慮瑡牥汬✬⁳慮猭獥物昻ਠ‭ⵦ潮琭晡浩汹⵨敡摩湧㨠❉湴敲✬⁶慲⠭ⵦ潮琭晡浩汹⵰物浡特⤻ਠ †ⴭ景湴⵳楺攭硳㨠〮㜵牥活††⼪‱㉰砠⨯ਠ‭ⵦ潮琭獩穥⵳洺‰⸸㜵牥活† ⨠ㄴ灸‪⼊†ⴭ景湴⵳楺攭扡獥㨠ㅲ敭㬠††⼪‱㙰砠⨯ਠ‭ⵦ潮琭獩穥⵬机‱⸱㈵牥活† ⨠ㄸ灸‪⼊†ⴭ景湴⵳楺攭硬㨠ㄮ㈵牥活††⼪′ば砠⨯ਠ‭ⵦ潮琭獩穥ⴲ硬㨠ㄮ㕲敭㬠† ⨠㈴灸‪⼊†ⴭ景湴⵳楺攭㍸氺‱⸸㜵牥活†⼪″ば砠⨯ਠ‭ⵦ潮琭獩穥ⴴ硬㨠㈮㈵牥活† ⨠㌶灸‪⼊†ⴭ景湴⵳楺攭㕸氺″牥活†††⼪‴㡰砠⨯ਠ †ⴭ景湴⵷敩杨琭湯牭慬㨠㐰〻ਠ‭ⵦ潮琭睥楧桴⵭敤極洺‵〰㬊†ⴭ景湴⵷敩杨琭獥浩扯汤㨠㘰〻ਠ‭ⵦ潮琭睥楧桴ⵢ潬携‷〰㬊†ਠ‭⵬楮攭桥楧桴⵴楧桴㨠ㄮ㈵㬊†ⴭ汩湥⵨敩杨琭湯牭慬㨠ㄮ㔻ਠ‭⵬楮攭桥楧桴⵲敬慸敤㨠ㄮ㜵㬊†ਠ ⨠印慣楮朠⨯ਠ‭⵳灡捩湧⵸猺‰⸲㕲敭㬠†⼪‴灸‪⼊†ⴭ獰慣楮札獭㨠〮㕲敭㬠† ⨠㡰砠⨯ਠ‭⵳灡捩湧⵭携‱牥活†††⼪‱㙰砠⨯ਠ‭⵳灡捩湧⵬机‱⸵牥活††⼪′㑰砠⨯ਠ‭⵳灡捩湧⵸氺′牥活†††⼪″㉰砠⨯ਠ‭⵳灡捩湧ⴲ硬㨠㍲敭㬠††⼪‴㡰砠⨯ਠ‭⵳灡捩湧ⴳ硬㨠㑲敭㬠††⼪‶㑰砠⨯ਠ‭⵳灡捩湧ⴴ硬㨠㙲敭㬠††⼪‹㙰砠⨯ਠ †⼪⁂潲摥爠剡摩畳‪⼊†ⴭ牡摩畳⵳洺‰⸲㕲敭㬠† ⨠㑰砠⨯ਠ‭⵲慤極猭浤㨠〮㕲敭㬠††⼪‸灸‪⼊†ⴭ牡摩畳⵬机‰⸷㕲敭㬠† ⨠ㄲ灸‪⼊†ⴭ牡摩畳⵸氺‱牥活††† ⨠ㄶ灸‪⼊†ⴭ牡摩畳ⵦ畬氺‹㤹㥰砻ਠ †⼪⁓桡摯睳‪⼊†ⴭ獨慤潷⵳洺‰‱灸′灸‰⁲杢愨〬‰Ⱐ〬‰⸳⤻ਠ‭⵳桡摯眭浤㨠〠㑰砠㙰砠ⴱ灸⁲杢愨〬‰Ⱐ〬‰⸴⤻ਠ‭⵳桡摯眭汧㨠〠㄰灸‱㕰砠ⴳ灸⁲杢愨〬‰Ⱐ〬‰⸵⤻ਠ‭⵳桡摯眭硬㨠〠㈰灸′㕰砠ⴵ灸⁲杢愨〬‰Ⱐ〬‰⸶⤻ਠ‭⵳桡摯眭杬潷㨠〠〠㈰灸⁲杢愨〬′㈹Ⱐ㈵㔬‰⸳⤻ਠ †⼪⁔牡湳楴楯湳‪⼊†ⴭ瑲慮獩瑩潮ⵦ慳琺‱㔰浳⁥慳攭楮ⵯ畴㬊†ⴭ瑲慮獩瑩潮ⵢ慳攺′〰浳⁥慳攭楮ⵯ畴㬊†ⴭ瑲慮獩瑩潮⵳汯眺″〰浳⁥慳攭楮ⵯ畴㬊†ਠ ⨠娭楮摥砠污祥牳‪⼊†ⴭ稭扡獥㨠ㄻਠ‭⵺ⵤ牯灤潷渺‱〰〻ਠ‭⵺⵳瑩捫示‱㄰〻ਠ‭⵺⵭潤慬ⵢ慣此牯瀺‱㈰〻ਠ‭⵺⵭潤慬㨠ㄳ〰㬊†ⴭ稭瑯慳琺‱㐰〻ਠ †⼪⁌慹潵琠⨯ਠ‭ⵣ潮瑡楮敲⵭慸⵷楤瑨㨠ㄲ㠰灸㬊†ⴭ桥慤敲⵨敩杨琺‴牥活ਠ †⼪⁆潣畳⁯畴汩湥‪⼊†ⴭ景捵猭潵瑬楮攺′灸⁳潬楤⁶慲⠭ⵣ潬潲ⵡ捣敮琭灲業慲礩㬊†ⴭ景捵猭潵瑬楮攭潦晳整㨠㉰砻੽ਊ⼪⁒敤畣敤⁭潴楯渠灲敦敲敮捥猠⨯ੀ浥摩愠⡰牥晥牳⵲敤畣敤⵭潴楯渺⁲敤畣攩⁻ਠ›牯潴⁻ਠ†‭⵴牡湳楴楯渭晡獴㨠ね猻ਠ†‭⵴牡湳楴楯渭扡獥㨠ね猻ਠ†‭⵴牡湳楴楯渭獬潷㨠ね猻ਠ⁽ਠ †⨠笊††慮業慴楯渭摵牡瑩潮㨠〮〱浳‡業灯牴慮琻ਠ†⁡湩浡瑩潮⵩瑥牡瑩潮ⵣ潵湴㨠ㄠⅩ浰潲瑡湴㬊††瑲慮獩瑩潮ⵤ畲慴楯渺‰⸰ㅭ猠Ⅹ浰潲瑡湴㬊†紊紊ਯ⨠䡩杨⁣潮瑲慳琠浯摥⁡摪畳瑭敮瑳‪⼊䁭敤楡 灲敦敲猭捯湴牡獴㨠桩杨⤠笊†㩲潯琠笊††ⴭ捯汯爭瑥硴⵰物浡特㨠⍆䙆䙆䘻ਠ†‭ⵣ潬潲ⵢ札灲業慲示‣〰〰〰㬊††ⴭ景捵猭潵瑬楮攺″灸⁳潬楤⁶慲⠭ⵣ潬潲ⵡ捣敮琭灲業慲礩㬊†紊紊ਊ㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽੆䥌䔺⁷敬捯浥⹣獳੐䅔䠺‮⽦牯湴敮搯獴祬敳⽷敬捯浥⹣獳੔奐䔺⁃卓੓䥚䔺‴ⰳ㌷⁢祴敳਽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴊ਣ‽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴠晲潮瑥湤⽳瑹汥猯睥汣潭攮捳猠㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽ਯ⨠ⸯ晲潮瑥湤⽳瑹汥猯睥汣潭攮捳猠ⴠ坡牰䥮獩杨琠坥汣潭攠偡来⁓灥捩晩挠却祬敳‪⼊ਯ⨠㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽⁆䕁呕剅匠卅䍔䥏丠㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽‪⼊ਮ晥慴畲敳⵳散瑩潮⁻ਠ⁰慤摩湧㨠癡爨ⴭ獰慣楮札㑸氩‰㬊†扡捫杲潵湤㨠汩湥慲ⵧ牡摩敮琨ㄸつ敧Ⱐ瑲慮獰慲敮琠〥Ⱐ癡爨ⴭ捯汯爭执⵳散潮摡特⤠㄰〥⤻੽ਊ⹦敡瑵牥猭獥捴楯渠栲⁻ਠ⁭慲杩渭扯瑴潭㨠癡爨ⴭ獰慣楮札㍸氩㬊†景湴⵳楺攺⁶慲⠭ⵦ潮琭獩穥ⴴ硬⤻ਠ⁢慣歧牯畮携⁬楮敡爭杲慤楥湴⠱㌵摥本⁶慲⠭ⵣ潬潲⵴數琭灲業慲礩‰┬⁶慲⠭ⵣ潬潲ⵡ捣敮琭灲業慲礩‱〰┩㬊†⵷敢歩琭扡捫杲潵湤ⵣ汩瀺⁴數琻ਠ‭睥扫楴⵴數琭晩汬ⵣ潬潲㨠瑲慮獰慲敮琻ਠ⁢慣歧牯畮搭捬楰㨠瑥硴㬊紊ਮ晥慴畲敳ⵧ物搠笊†摩獰污示⁧物搻ਠ⁧物搭瑥浰污瑥ⵣ潬畭湳㨠牥灥慴⡡畴漭晩琬⁭楮浡砨㌰ば砬‱晲⤩㬊†条瀺⁶慲⠭⵳灡捩湧⵸氩㬊†浡牧楮⵴潰㨠癡爨ⴭ獰慣楮札㍸氩㬊紊ਮ晥慴畲攭捡牤⁻ਠ⁴數琭慬楧渺⁣敮瑥爻ਠ⁴牡湳楴楯渺⁴牡湳景牭⁶慲⠭⵴牡湳楴楯渭扡獥⤬⁢潸⵳桡摯眠癡爨ⴭ瑲慮獩瑩潮ⵢ慳攩㬊†扯牤敲㨠ㅰ砠獯汩搠牧扡⠲㔵Ⱐ㈵㔬′㔵Ⱐ〮〵⤻੽ਊ⹦敡瑵牥ⵣ慲携桯癥爠笊†瑲慮獦潲洺⁴牡湳污瑥夨ⴴ灸⤻ਠ⁢潸⵳桡摯眺⁶慲⠭⵳桡摯眭杬潷⤻ਠ⁢潲摥爭捯汯爺⁲杢愨〬′㈹Ⱐ㈵㔬‰⸲⤻੽ਊ⹦敡瑵牥⵩捯渠笊†景湴⵳楺攺″牥活ਠ⁭慲杩渭扯瑴潭㨠癡爨ⴭ獰慣楮札汧⤻ਠ⁤楳灬慹㨠扬潣欻੽ਊ⹦敡瑵牥⵴楴汥⁻ਠ⁦潮琭獩穥㨠癡爨ⴭ景湴⵳楺攭硬⤻ਠ⁭慲杩渭扯瑴潭㨠癡爨ⴭ獰慣楮札浤⤻ਠ⁣潬潲㨠癡爨ⴭ捯汯爭瑥硴⵰物浡特⤻੽ਊ⹦敡瑵牥ⵤ敳捲楰瑩潮⁻ਠ⁣潬潲㨠癡爨ⴭ捯汯爭瑥硴⵳散潮摡特⤻ਠ⁬楮攭桥楧桴㨠癡爨ⴭ汩湥⵨敩杨琭牥污硥搩㬊†浡牧楮ⵢ潴瑯洺‰㬊紊ਯ⨠㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽⁓佃䥁䰠偒住䘠卅䍔䥏丠㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽‪⼊ਮ獯捩慬⵰牯潦⵳散瑩潮⁻ਠ⁰慤摩湧㨠癡爨ⴭ獰慣楮札㑸氩‰㬊†扡捫杲潵湤ⵣ潬潲㨠癡爨ⴭ捯汯爭执⵳散潮摡特⤻੽ਊ⹳潣楡氭灲潯昭獥捴楯渠栲⁻ਠ⁭慲杩渭扯瑴潭㨠癡爨ⴭ獰慣楮札㍸氩㬊†景湴⵳楺攺⁶慲⠭ⵦ潮琭獩穥ⴴ硬⤻੽ਊ⹴敳瑩浯湩慬猭杲楤⁻ਠ⁤楳灬慹㨠杲楤㬊†杲楤⵴敭灬慴攭捯汵浮猺⁲数敡琨慵瑯ⵦ楴Ⱐ浩湭慸⠳〰灸Ⱐㅦ爩⤻ਠ⁧慰㨠癡爨ⴭ獰慣楮札硬⤻ਠ⁭慲杩渭瑯瀺⁶慲⠭⵳灡捩湧ⴳ硬⤻੽ਊ⹴敳瑩浯湩慬ⵣ慲搠笊†摩獰污示⁦汥砻ਠ⁦汥砭摩牥捴楯渺⁣潬畭渻ਠ⁧慰㨠癡爨ⴭ獰慣楮札汧⤻ਠ⁢潲摥爭汥晴㨠㍰砠獯汩搠癡爨ⴭ捯汯爭慣捥湴⵰物浡特⤻੽ਊ⹴敳瑩浯湩慬⵱畯瑥⁻ਠ⁦潮琭獩穥㨠癡爨ⴭ景湴⵳楺攭汧⤻ਠ⁦潮琭獴祬攺⁩瑡汩挻ਠ⁣潬潲㨠癡爨ⴭ捯汯爭瑥硴⵳散潮摡特⤻ਠ⁬楮攭桥楧桴㨠癡爨ⴭ汩湥⵨敩杨琭牥污硥搩㬊†浡牧楮㨠〻੽ਊ⹴敳瑩浯湩慬⵱畯瑥⁰⁻ਠ⁭慲杩渺‰㬊紊ਮ瑥獴業潮楡氭慵瑨潲⁻ਠ⁤楳灬慹㨠晬數㬊†晬數ⵤ楲散瑩潮㨠捯汵浮㬊†条瀺⁶慲⠭⵳灡捩湧⵸猩㬊紊ਮ瑥獴業潮楡氭慵瑨潲⁣楴攠笊†景湴⵳瑹汥㨠湯牭慬㬊紊ਮ瑥獴業潮楡氭慵瑨潲⁳瑲潮朠笊†捯汯爺⁶慲⠭ⵣ潬潲⵴數琭灲業慲礩㬊†景湴⵷敩杨琺⁶慲⠭ⵦ潮琭睥楧桴⵳敭楢潬搩㬊†摩獰污示⁢汯捫㬊紊ਮ瑥獴業潮楡氭牯汥⁻ਠ⁣潬潲㨠癡爨ⴭ捯汯爭瑥硴⵭畴敤⤻ਠ⁦潮琭獩穥㨠癡爨ⴭ景湴⵳楺攭獭⤻ਠ⁤楳灬慹㨠扬潣欻੽ਊ⼪‽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴠䍔䄠卅䍔䥏丠㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽‪⼊ਮ捴愭獥捴楯渠笊†灡摤楮机⁶慲⠭⵳灡捩湧ⴴ硬⤠〻ਠ⁢慣歧牯畮携⁲慤楡氭杲慤楥湴⡣楲捬攠慴⁣敮瑥爬⁲杢愨〬′㈹Ⱐ㈵㔬‰⸰㔩‰┬⁴牡湳灡牥湴‷〥⤻੽ਊ⹣瑡⵳散瑩潮⁨㈠笊†景湴⵳楺攺⁶慲⠭ⵦ潮琭獩穥ⴴ硬⤻ਠ⁭慲杩渭扯瑴潭㨠癡爨ⴭ獰慣楮札汧⤻੽ਊ⹣瑡ⵤ敳捲楰瑩潮⁻ਠ⁦潮琭獩穥㨠癡爨ⴭ景湴⵳楺攭硬⤻ਠ⁣潬潲㨠癡爨ⴭ捯汯爭瑥硴⵳散潮摡特⤻ਠ⁭慲杩渭扯瑴潭㨠癡爨ⴭ獰慣楮札㉸氩㬊†浡砭睩摴栺‶〰灸㬊†浡牧楮⵬敦琺⁡畴漻ਠ⁭慲杩渭物杨琺⁡畴漻੽ਊ⹣瑡ⵢ畴瑯湳⁻ਠ⁤楳灬慹㨠晬數㬊†条瀺⁶慲⠭⵳灡捩湧⵬朩㬊†橵獴楦礭捯湴敮琺⁣敮瑥爻ਠ⁦汥砭睲慰㨠睲慰㬊紊ਯ⨠㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽⁒䕓偏乓䥖䔠䅄䩕協䵅乔匠㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽‪⼊ੀ浥摩愠⡭慸⵷楤瑨㨠㜶㡰砩⁻ਠ‮晥慴畲敳⵳散瑩潮Ⰺ†⹳潣楡氭灲潯昭獥捴楯測ਠ‮捴愭獥捴楯渠笊††灡摤楮机⁶慲⠭⵳灡捩湧ⴳ硬⤠〻ਠ⁽ਠ †⹦敡瑵牥猭獥捴楯渠栲Ⰺ†⹳潣楡氭灲潯昭獥捴楯渠栲Ⰺ†⹣瑡⵳散瑩潮⁨㈠笊††景湴⵳楺攺⁶慲⠭ⵦ潮琭獩穥ⴳ硬⤻ਠ⁽ਠ †⹦敡瑵牥猭杲楤Ⰺ†⹴敳瑩浯湩慬猭杲楤⁻ਠ†⁧物搭瑥浰污瑥ⵣ潬畭湳㨠ㅦ爻ਠ†⁧慰㨠癡爨ⴭ獰慣楮札汧⤻ਠ⁽ਠ †⹣瑡ⵤ敳捲楰瑩潮⁻ਠ†⁦潮琭獩穥㨠癡爨ⴭ景湴⵳楺攭汧⤻ਠ⁽ਠ †⹣瑡ⵢ畴瑯湳⁻ਠ†⁦汥砭摩牥捴楯渺⁣潬畭渻ਠ†⁷楤瑨㨠㄰〥㬊†紊†ਠ‮捴愭扵瑴潮猠⹢瑮⁻ਠ†⁷楤瑨㨠㄰〥㬊†紊紊ਯ⨠㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽⁁义䵁呉低匠㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽‪⼊ੀ步祦牡浥猠晡摥䥮啰⁻ਠ⁦牯洠笊††潰慣楴示‰㬊††瑲慮獦潲洺⁴牡湳污瑥夨㌰灸⤻ਠ⁽ਠ⁴漠笊††潰慣楴示‱㬊††瑲慮獦潲洺⁴牡湳污瑥夨〩㬊†紊紊ਯ⨠䅤搠晡摥⵩渠慮業慴楯渠瑯⁳散瑩潮猠睨敮⁴桥礠捯浥⁩湴漠癩敷‪⼊⹦敡瑵牥猭獥捴楯測ਮ獯捩慬⵰牯潦⵳散瑩潮Ⰺ⹣瑡⵳散瑩潮⁻ਠ⁡湩浡瑩潮㨠晡摥䥮啰‰⸶猠敡獥ⵯ畴㬊紊ੀ浥摩愠⡰牥晥牳⵲敤畣敤⵭潴楯渺⁲敤畣攩⁻ਠ‮晥慴畲敳⵳散瑩潮Ⰺ†⹳潣楡氭灲潯昭獥捴楯測ਠ‮捴愭獥捴楯渠笊††慮業慴楯渺⁮潮攻ਠ⁽ਠ †⹦敡瑵牥ⵣ慲携桯癥爠笊††瑲慮獦潲洺⁮潮攻ਠ⁽੽ਊ਽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴊䙉䱅㨠愱ㅹ⹪獸੐䅔䠺‮⽦牯湴敮搯畴楬猯愱ㅹ⹪獸੔奐䔺⁕湫湯睮੓䥚䔺‶ⰰ㠰⁢祴敳਽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴊ਣ‽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴠晲潮瑥湤⽵瑩汳⽡ㄱ礮橳砠㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽ਯ⼠⹦牯湴敮搯畴楬猯愱ㅹ⹪猠ⴠ坡牰䥮獩杨琠䅣捥獳楢楬楴礠啴楬楴楥猊ਯ⨪ਠ⨠䅮湯畮捥⁭敳獡来⁴漠獣牥敮⁲敡摥牳⁵獩湧⁡物愭汩癥⁲敧楯渊‪⁀灡牡洠筳瑲楮杽⁭敳獡来‭⁍敳獡来⁴漠慮湯畮捥ਠ⨠䁰慲慭⁻獴物湧素灲楯物瑹‭‧灯汩瑥✠潲‧慳獥牴楶攧ਠ⨯੥硰潲琠晵湣瑩潮⁡湮潵湣敔潓捲敥湒敡摥爨浥獳慧攬⁰物潲楴礠㴠❰潬楴攧⤠笊†捯湳琠慮湯畮捥浥湴‽⁤潣畭敮琮来瑅汥浥湴䉹䥤⠧獣牥敮⵲敡摥爭慮湯畮捥浥湴猧⤻ਠ⁩映⠡慮湯畮捥浥湴⤠笊††捯湳潬攮睡牮⠧卣牥敮⁲敡摥爠慮湯畮捥浥湴⁲敧楯渠湯琠景畮搧⤻ਠ†⁲整畲渻ਠ⁽ਠ †慮湯畮捥浥湴⹳整䅴瑲楢畴攨❡物愭汩癥✬⁰物潲楴礩㬊†慮湯畮捥浥湴⹴數瑃潮瑥湴‽⁭敳獡来㬊†ਠ ⼠䍬敡爠慦瑥爠慮湯畮捥浥湴ਠ⁳整呩浥潵琨⠩‽㸠笊††慮湯畮捥浥湴⹴數瑃潮瑥湴‽‧✻ਠ⁽Ⱐ㄰〰⤻੽ਊ⼪⨊‪⁔牡瀠景捵猠睩瑨楮⁡⁣潮瑡楮敲 景爠浯摡汳⤊‪⁀灡牡洠筈呍䱅汥浥湴素捯湴慩湥爠ⴠ䍯湴慩湥爠敬敭敮琊‪⁀牥瑵牮猠筆畮捴楯湽⁃汥慮異⁦畮捴楯渊‪⼊數灯牴⁦畮捴楯渠瑲慰䙯捵猨捯湴慩湥爩⁻ਠ⁣潮獴⁦潣畳慢汥䕬敭敮瑳‽⁣潮瑡楮敲⹱略特卥汥捴潲䅬氨ਠ†‧慛桲敦崬⁢畴瑯渺湯琨孤楳慢汥摝⤬⁴數瑡牥愺湯琨孤楳慢汥摝⤬⁩湰畴㩮潴⡛摩獡扬敤崩Ⱐ獥汥捴㩮潴⡛摩獡扬敤崩Ⱐ孴慢楮摥硝㩮潴⡛瑡扩湤數㴢ⴱ≝⤧ਠ 㬊†ਠ⁣潮獴⁦楲獴䙯捵獡扬攠㴠景捵獡扬故汥浥湴獛そ㬊†捯湳琠污獴䙯捵獡扬攠㴠景捵獡扬故汥浥湴獛景捵獡扬故汥浥湴献汥湧瑨‭‱崻ਠ †晵湣瑩潮⁨慮摬敔慢䭥礨攩⁻ਠ†⁩映⡥⹫敹‡㴽‧呡戧⤠牥瑵牮㬊††ਠ†⁩映⡥⹳桩晴䭥礩⁻ਠ†† ⼠卨楦琠⬠呡戊†††楦 摯捵浥湴⹡捴楶故汥浥湴‽㴽⁦楲獴䙯捵獡扬攩⁻ਠ†††⁥⹰牥癥湴䑥晡畬琨⤻ਠ†††⁬慳瑆潣畳慢汥⹦潣畳⠩㬊†††紊††素敬獥⁻ਠ†† ⼠呡戊†††楦 摯捵浥湴⹡捴楶故汥浥湴‽㴽⁬慳瑆潣畳慢汥⤠笊††††攮灲敶敮瑄敦慵汴⠩㬊††††晩牳瑆潣畳慢汥⹦潣畳⠩㬊†††紊††紊†紊†ਠ⁣潮瑡楮敲⹡摤䕶敮瑌楳瑥湥爨❫敹摯睮✬⁨慮摬敔慢䭥礩㬊†ਠ ⼠䙯捵猠晩牳琠敬敭敮琊†楦 晩牳瑆潣畳慢汥⤠笊††晩牳瑆潣畳慢汥⹦潣畳⠩㬊†紊†ਠ ⼠剥瑵牮⁣汥慮異⁦畮捴楯渊†牥瑵牮 ⤠㴾⁻ਠ†⁣潮瑡楮敲⹲敭潶故癥湴䱩獴敮敲⠧步祤潷渧Ⱐ桡湤汥呡手敹⤻ਠ⁽㬊紊ਯ⨪ਠ⨠䵡湡来⁦潣畳⁷桥渠潰敮楮术捬潳楮朠浯摡汳ਠ⨠䁰慲慭⁻䡔䵌䕬敭敮瑽⁭潤慬‭⁍潤慬⁥汥浥湴ਠ⨠䁰慲慭⁻䡔䵌䕬敭敮瑽⁴物杧敲‭⁅汥浥湴⁴桡琠瑲楧来牥搠浯摡氊‪⼊數灯牴⁦畮捴楯渠浡湡来䙯捵猨浯摡氬⁴物杧敲⤠笊†捯湳琠灲敶楯畳汹䙯捵獥搠㴠瑲楧来爠籼⁤潣畭敮琮慣瑩癥䕬敭敮琻ਠ †⼯⁆潣畳⁭潤慬ਠ⁭潤慬⹦潣畳⠩㬊†ਠ ⼠剥瑵牮⁦潣畳⁷桥渠浯摡氠捬潳敳ਠ⁲整畲渠⠩‽㸠笊††楦 灲敶楯畳汹䙯捵獥搠☦⁰牥癩潵獬祆潣畳敤⹦潣畳⤠笊†††灲敶楯畳汹䙯捵獥搮景捵猨⤻ਠ†⁽ਠ⁽㬊紊ਯ⨪ਠ⨠䑥瑥捴⁩映畳敲⁩猠湡癩条瑩湧⁷楴栠步祢潡牤ਠ⨠䅤摳‧步祢潡牤⵵獥爧⁣污獳⁴漠扯摹ਠ⨯੥硰潲琠晵湣瑩潮⁤整散瑋敹扯慲摕獥爨⤠笊†汥琠楳䭥祢潡牤啳敲‽⁦慬獥㬊†ਠ⁦畮捴楯渠桡湤汥䙩牳瑔慢⡥⤠笊††楦 攮步礠㴽㴠❔慢✩⁻ਠ††⁩獋敹扯慲摕獥爠㴠瑲略㬊†††摯捵浥湴⹢潤礮捬慳獌楳琮慤搨❫敹扯慲搭畳敲✩㬊†††睩湤潷⹲敭潶故癥湴䱩獴敮敲⠧步祤潷渧Ⱐ桡湤汥䙩牳瑔慢⤻ਠ††⁷楮摯眮慤摅癥湴䱩獴敮敲⠧浯畳敤潷渧Ⱐ桡湤汥䵯畳敄潷温㬊††紊†紊†ਠ⁦畮捴楯渠桡湤汥䵯畳敄潷渨⤠笊††楳䭥祢潡牤啳敲‽⁦慬獥㬊††摯捵浥湴⹢潤礮捬慳獌楳琮牥浯癥⠧步祢潡牤⵵獥爧⤻ਠ†⁷楮摯眮牥浯癥䕶敮瑌楳瑥湥爨❭潵獥摯睮✬⁨慮摬敍潵獥䑯睮⤻ਠ†⁷楮摯眮慤摅癥湴䱩獴敮敲⠧步祤潷渧Ⱐ桡湤汥䙩牳瑔慢⤻ਠ⁽ਠ †睩湤潷⹡摤䕶敮瑌楳瑥湥爨❫敹摯睮✬⁨慮摬敆楲獴呡戩㬊紊ਯ⨪ਠ⨠䍲敡瑥⁡捣敳獩扬攠瑯潬瑩瀊‪⁀灡牡洠筈呍䱅汥浥湴素瑲楧来爠ⴠ䕬敭敮琠瑨慴⁴物杧敲猠瑯潬瑩瀊‪⁀灡牡洠筳瑲楮杽⁣潮瑥湴‭⁔潯汴楰⁣潮瑥湴ਠ⨯੥硰潲琠晵湣瑩潮⁣牥慴敔潯汴楰⡴物杧敲Ⱐ捯湴敮琩⁻ਠ⁣潮獴⁴潯汴楰䥤‽⁠瑯潬瑩瀭⑻䵡瑨⹲慮摯洨⤮瑯却物湧⠳㘩⹳畢獴爨㈬‹⥽总ਠ †捯湳琠瑯潬瑩瀠㴠摯捵浥湴⹣牥慴故汥浥湴⠧摩瘧⤻ਠ⁴潯汴楰⹩搠㴠瑯潬瑩灉搻ਠ⁴潯汴楰⹣污獳乡浥‽‧瑯潬瑩瀧㬊†瑯潬瑩瀮獥瑁瑴物扵瑥⠧牯汥✬‧瑯潬瑩瀧⤻ਠ⁴潯汴楰⹴數瑃潮瑥湴‽⁣潮瑥湴㬊†瑯潬瑩瀮獴祬攮摩獰污礠㴠❮潮攧㬊†ਠ⁤潣畭敮琮扯摹⹡灰敮摃桩汤⡴潯汴楰⤻ਠ⁴物杧敲⹳整䅴瑲楢畴攨❡物愭摥獣物扥摢礧Ⱐ瑯潬瑩灉搩㬊†ਠ⁦畮捴楯渠獨潷⠩⁻ਠ†⁴潯汴楰⹳瑹汥⹤楳灬慹‽‧扬潣欧㬊††捯湳琠瑲楧来牒散琠㴠瑲楧来爮来瑂潵湤楮权汩敮瑒散琨⤻ਠ†⁴潯汴楰⹳瑹汥⹬敦琠㴠怤筴物杧敲剥捴⹬敦琠⬠瑲楧来牒散琮睩摴栠⼠㉽灸总ਠ†⁴潯汴楰⹳瑹汥⹴潰‽⁠⑻瑲楧来牒散琮瑯瀠ⴠ瑯潬瑩瀮潦晳整䡥楧桴‭‸絰硠㬊†紊†ਠ⁦畮捴楯渠桩摥⠩⁻ਠ†⁴潯汴楰⹳瑹汥⹤楳灬慹‽‧湯湥✻ਠ⁽ਠ †瑲楧来爮慤摅癥湴䱩獴敮敲⠧浯畳敥湴敲✬⁳桯眩㬊†瑲楧来爮慤摅癥湴䱩獴敮敲⠧浯畳敬敡癥✬⁨楤攩㬊†瑲楧来爮慤摅癥湴䱩獴敮敲⠧景捵猧Ⱐ獨潷⤻ਠ⁴物杧敲⹡摤䕶敮瑌楳瑥湥爨❢汵爧Ⱐ桩摥⤻ਠ †牥瑵牮 ⤠㴾⁻ਠ†⁴物杧敲⹲敭潶故癥湴䱩獴敮敲⠧浯畳敥湴敲✬⁳桯眩㬊††瑲楧来爮牥浯癥䕶敮瑌楳瑥湥爨❭潵獥汥慶攧Ⱐ桩摥⤻ਠ†⁴物杧敲⹲敭潶故癥湴䱩獴敮敲⠧景捵猧Ⱐ獨潷⤻ਠ†⁴物杧敲⹲敭潶故癥湴䱩獴敮敲⠧扬畲✬⁨楤攩㬊††瑯潬瑩瀮牥浯癥⠩㬊†紻੽ਊ⼪⨊‪⁃桥捫⁩映灲敦敲猭牥摵捥搭浯瑩潮⁩猠敮慢汥搊‪⁀牥瑵牮猠筢潯汥慮紊‪⼊數灯牴⁦畮捴楯渠灲敦敲獒敤畣敤䵯瑩潮⠩⁻ਠ⁲整畲渠睩湤潷⹭慴捨䵥摩愨✨灲敦敲猭牥摵捥搭浯瑩潮㨠牥摵捥⤧⤮浡瑣桥猻੽ਊ⼪⨊‪⁃桥捫⁩映灲敦敲猭桩杨ⵣ潮瑲慳琠楳⁥湡扬敤ਠ⨠䁲整畲湳⁻扯潬敡湽ਠ⨯੥硰潲琠晵湣瑩潮⁰牥晥牳䡩杨䍯湴牡獴⠩⁻ਠ⁲整畲渠睩湤潷⹭慴捨䵥摩愨✨灲敦敲猭捯湴牡獴㨠桩杨⤧⤮浡瑣桥猻੽ਊ⼪⨊‪⁉湩瑩慬楺攠獣牥敮⁲敡摥爠慮湯畮捥浥湴⁲敧楯渊‪⼊數灯牴⁦畮捴楯渠楮楴楡汩穥䄱ㅹ䅮湯畮捥浥湴猨⤠笊†楦 摯捵浥湴⹧整䕬敭敮瑂祉搨❳捲敥渭牥慤敲ⵡ湮潵湣敭敮瑳✩⤠笊††牥瑵牮㬠⼯⁁汲敡摹⁥硩獴猊†紊†ਠ⁣潮獴⁡湮潵湣敲‽⁤潣畭敮琮捲敡瑥䕬敭敮琨❤楶✩㬊†慮湯畮捥爮楤‽‧獣牥敮⵲敡摥爭慮湯畮捥浥湴猧㬊†慮湯畮捥爮捬慳獎慭攠㴠❳爭潮汹✻ਠ⁡湮潵湣敲⹳整䅴瑲楢畴攨❡物愭汩癥✬‧灯汩瑥✩㬊†慮湯畮捥爮獥瑁瑴物扵瑥⠧慲楡ⵡ瑯浩挧Ⱐ❴牵攧⤻ਠ †摯捵浥湴⹢潤礮慰灥湤䍨楬搨慮湯畮捥爩㬊紊ਯ⨪ਠ⨠䡡湤汥⁥獣慰攠步礠瑯⁣汯獥⁭潤慬猊‪⁀灡牡洠筆畮捴楯湽⁣汯獥䍡汬扡捫‭⁆畮捴楯渠瑯⁣慬氠睨敮⁥獣慰攠楳⁰牥獳敤ਠ⨠䁲整畲湳⁻䙵湣瑩潮素䍬敡湵瀠晵湣瑩潮ਠ⨯੥硰潲琠晵湣瑩潮⁨慮摬故獣慰敋敹⡣汯獥䍡汬扡捫⤠笊†晵湣瑩潮⁨慮摬敋敹䑯睮⡥⤠笊††楦 攮步礠㴽㴠❅獣慰攧⤠笊†††捬潳敃慬汢慣欨⤻ਠ†⁽ਠ⁽ਠ †摯捵浥湴⹡摤䕶敮瑌楳瑥湥爨❫敹摯睮✬⁨慮摬敋敹䑯睮⤻ਠ †牥瑵牮 ⤠㴾⁻ਠ†⁤潣畭敮琮牥浯癥䕶敮瑌楳瑥湥爨❫敹摯睮✬⁨慮摬敋敹䑯睮⤻ਠ⁽㬊紊ਯ⨪ਠ⨠䕮獵牥⁥汥浥湴⁩猠癩獩扬攠楮⁶楥睰潲琊‪⁀灡牡洠筈呍䱅汥浥湴素敬敭敮琠ⴠ䕬敭敮琠瑯⁳捲潬氠楮瑯⁶楥眊‪⼊數灯牴⁦畮捴楯渠敮獵牥噩獩扬攨敬敭敮琩⁻ਠ⁩映⠡敬敭敮琩⁲整畲渻ਠ †捯湳琠獨潵汤剥摵捥䵯瑩潮‽⁰牥晥牳剥摵捥摍潴楯渨⤻ਠ⁥汥浥湴⹳捲潬汉湴潖楥眨笊††扥桡癩潲㨠獨潵汤剥摵捥䵯瑩潮‿‧慵瑯✠㨠❳浯潴栧Ⰺ††扬潣欺‧湥慲敳琧Ⰺ††楮汩湥㨠❮敡牥獴✊†紩㬊紊ਊ㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽੆䥌䔺⁶楴攮捯湦楧⹪猊偁呈㨠ⸯ晲潮瑥湤⽶楴攮捯湦楧⹪猊呙偅㨠䩡癡卣物灴੓䥚䔺‱ⰲ㔱⁢祴敳਽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴊ਣ‽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴠晲潮瑥湤⽶楴攮捯湦楧⹪猠㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽ਯ⼠癩瑥⹣潮晩朮橳‭⁖楴攠䍯湦楧畲慴楯渠景爠坡牰䥮獩杨琠⡅匠䵯摵汥⤊⼯⁐慴栺⁦牯湴敮搯癩瑥⹣潮晩朮橳ਊ業灯牴⁻⁤敦楮敃潮晩朠素晲潭‧癩瑥✻੩浰潲琠牥慣琠晲潭‧䁶楴敪猯灬畧楮⵲敡捴✻੩浰潲琠笠晩汥啒䱔潐慴栠素晲潭‧畲氧㬊業灯牴⁻⁤楲湡浥Ⱐ牥獯汶攠素晲潭‧灡瑨✻ਊ捯湳琠彟晩汥湡浥‽⁦楬敕剌呯偡瑨⡩浰潲琮浥瑡⹵牬⤻੣潮獴 彤楲湡浥‽⁤楲湡浥⡟彦楬敮慭攩㬊੥硰潲琠摥晡畬琠摥晩湥䍯湦楧⡻ਠ⁰汵杩湳㨠孲敡捴⠩崬ਠ⁳敲癥爺⁻ਠ†⁰潲琺″〰〬ਠ†⁯灥渺⁴牵攬ਠ†⁰牯硹㨠笊†††✯慰椧㨠笊††††瑡牧整㨠❨瑴瀺⼯汯捡汨潳琺㠰〰✬ਠ†††⁣桡湧敏物杩渺⁴牵攬ਠ†††⁳散畲攺⁦慬獥Ⰺ†††紊††紊†紬ਠ⁢畩汤㨠笊††潵瑄楲㨠❤楳琧Ⰺ††獯畲捥浡瀺⁴牵攬ਠ†⁲潬汵灏灴楯湳㨠笊†††潵瑰畴㨠笊††††浡湵慬䍨畮歳㨠笊†††††癥湤潲㨠嬧牥慣琧Ⱐ❲敡捴ⵤ潭✬‧牥慣琭牯畴敲ⵤ潭❝Ⰺ††††紊†††紊††紊†紬ਠ⁲敳潬癥㨠笊††慬楡猺⁻ਠ††‧䀧㨠牥獯汶攨彟摩牮慭攬‧ⸯ獲挧⤬ਠ††‧䁣潭灯湥湴猧㨠牥獯汶攨彟摩牮慭攬‧ⸯ獲振捯浰潮敮瑳✩Ⰺ†††❀灡来猧㨠牥獯汶攨彟摩牮慭攬‧ⸯ獲振灡来猧⤬ਠ††‧䁵瑩汳✺⁲敳潬癥⡟彤楲湡浥Ⱐ✮⽳牣⽵瑩汳✩Ⰺ†††❀獴祬敳✺⁲敳潬癥⡟彤楲湡浥Ⱐ✮⽳牣⽳瑹汥猧⤬ਠ††‧䁳敲癩捥猧㨠牥獯汶攨彟摩牮慭攬‧ⸯ獲振獥牶楣敳✩Ⰺ†††❀捯湳瑡湴猧㨠牥獯汶攨彟摩牮慭攬‧ⸯ獲振捯湳瑡湴猧⤬ਠ††‧䁨潯歳✺⁲敳潬癥⡟彤楲湡浥Ⱐ✮⽳牣⽨潯歳✩ਠ†⁽ਠ⁽੽⤻ਊ਽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴊䙉䱅㨠牥煵楲敭敮瑳ⵤ敶⹴硴੐䅔䠺‮⽢慣步湤⽲敱畩牥浥湴猭摥瘮瑸琊呙偅㨠呥硴੓䥚䔺″㤴⁢祴敳਽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴊ਣ‽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴠扡捫敮搯牥煵楲敭敮瑳ⵤ敶⹴硴‽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴊⌠牥煵楲敭敮瑳ⵤ敶⹴硴‭⁗慲灉湳楧桴⁄敶敬潰浥湴⁄数敮摥湣楥猊⌠偡瑨㨠睡牰楮獩杨琯扡捫敮搯牥煵楲敭敮瑳ⵤ敶⹴硴ਊ⌠䥮捬畤攠灲潤畣瑩潮⁲敱畩牥浥湴猊⵲⁲敱畩牥浥湴献瑸琊ਣ⁔敳瑩湧ੰ祴敳琊灹瑥獴ⵡ獹湣楯ੰ祴敳琭捯瘊灹瑥獴⵭潣權桴瑰砊ਣ⁃潤攠兵慬楴礊扬慣權晬慫攸੭祰礊灹汩湴੩獯牴ਊ⌠䑯捵浥湴慴楯渊浫摯捳੭此潣猭浡瑥物慬ਊ⌠䑥扵杧楮朊楰祴桯渊楰摢ਊ⌠䑡瑡扡獥⁴潯汳੭潮杯浯捫ਊ⌠䱯慤⁴敳瑩湧੬潣畳瑵瘠ਊ਽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴊䙉䱅㨠牥煵楲敭敮瑳⹴硴੐䅔䠺‮⽢慣步湤⽲敱畩牥浥湴献瑸琊呙偅㨠呥硴੓䥚䔺‷㐴⁢祴敳਽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴊ਣ‽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴠扡捫敮搯牥煵楲敭敮瑳⹴硴‽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴊⌠牥煵楲敭敮瑳⹴硴‭⁗慲灉湳楧桴⁂慣步湤⁐祴桯渠䑥灥湤敮捩敳ਣ⁐慴栺⁷慲灩湳楧桴⽢慣步湤⽲敱畩牥浥湴献瑸琊ਣ⁗敢⁆牡浥睯牫੦慳瑡灩ੵ癩捯牮孳瑡湤慲摝ਊ⌠䑡瑡扡獥੭潴潲ੰ祭潮杯ਊ⌠䅵瑨敮瑩捡瑩潮…⁓散畲楴礊灹瑨潮⵪潳敛捲祰瑯杲慰桹崊灡獳汩扛扣特灴崊灹瑨潮⵭畬瑩灡牴ਊ⌠䕮癩牯湭敮琠噡物慢汥猊灹瑨潮ⵤ潴敮瘊ਣ⁅浡楬੡楯獭瑰汩戊ਣ⁒敤楳⁦潲⁃慣桩湧…⁓敳獩潮猊牥摩猊ਣ⁔慳欠兵敵攠⡦潲⁢慣歧牯畮搠橯扳⤊捥汥特ਊ⌠䡔呐⁃汩敮琊桴瑰砊ਣ⁖慬楤慴楯渠☠卥瑴楮杳ੰ祤慮瑩挊灹摡湴楣⵳整瑩湧猊ਣ⁃佒匠䵩摤汥睡牥 楮捬畤敤⁷楴栠䙡獴䅐䤠扵琠數灬楣楴⤊⌠晡獴慰椠慬牥慤礠楮捬畤敳⁴桩猊ਣ⁔敳瑩湧 潰瑩潮慬‭⁦潲⁤敶敬潰浥湴⤊灹瑥獴ੰ祴敳琭慳祮捩漊灹瑥獴ⵣ潶ਊ⌠䍯摥⁑畡汩瑹 潰瑩潮慬‭⁦潲⁤敶敬潰浥湴⤊扬慣權晬慫攸੭祰礊ਣ⁁摤楴楯湡氠畴楬楴楥猊灹瑨潮ⵤ慴敵瑩氊灹瑺ਊ਽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴊䙉䱅㨠坡牰䥮獩杨琠ⴠㄠⴠ䅰瀠印散楦楣慴楯渠景爠卵扳捲楰瑩潮ⵂ慳敤⁐慧攠䅮慬祳楳⁓敲癩捥⹭搊偁呈㨠ⸯ摯捳⽗慲灉湳楧桴‭‱‭⁁灰⁓灥捩晩捡瑩潮⁦潲⁓畢獣物灴楯渭䉡獥搠偡来⁁湡汹獩猠卥牶楣攮浤੔奐䔺⁍慲此潷渊卉婅㨠ㄸⰵ㤸⁢祴敳਽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴊ਣ‽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴠摯捳⽗慲灉湳楧桴‭‱‭⁁灰⁓灥捩晩捡瑩潮⁦潲⁓畢獣物灴楯渭䉡獥搠偡来⁁湡汹獩猠卥牶楣攮浤‽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴊⌠䅰瀠印散楦楣慴楯渠景爠卵扳捲楰瑩潮ⵂ慳敤⁐慧攠䅮慬祳楳⁓敲癩捥ਊ⌣⁏癥牶楥眊周楳⁡灰⁡汬潷猠畳敲猠瑯⁳畢獣物扥⁴漠愠獥牶楣攠瑨慴⁡湡汹穥猠睥戠灡来猠畳楮朠偡来印敥搠䥮獩杨瑳⁁偉⁢礠啒䰬⁳楴敭慰Ⱐ潲⁃卖⁵灬潡搠潦⁕剌献⁔桥⁡湡汹獩猠畳敳⁐慧攠䥮獩杨琠潲⁳業楬慲⁴潯汳⸠剥獵汴猠慲攠獴潲敤⁩渠愠䵯湧潄䈠摡瑡扡獥⁷楴栠灲潰敲⁵獥爠楳潬慴楯渮⁕獥牳⁣慮⁴桥渠楮瑥牡捴⁷楴栠瑨敩爠摡瑡⁴桲潵杨⁡⁣畳瑯浩穥搠䅉⵰潷敲敤⁣桡琠楮瑥牦慣攮ਊ⌣⁔散桮潬潧礠却慣權ⴠ⨪䙲潮瑥湤⨪㨠剥慣琠⡭潤敲測⁦畴畲楳瑩挬⁳業灬攬⁡捣敳獩扬攩ਭ‪⩂慣步湤⨪㨠偹瑨潮 䙡獴䅐䤠牥捯浭敮摥搠景爠慳祮挠獵灰潲琩ਭ‪⩄慴慢慳攪⨺⁍潮杯䑂 獩湧汥⁣潬汥捴楯湳⁷楴栠畳敲䥤⁩湤數楮朠景爠浵汴椭瑥湡湣礩ਭ‪⩃慣桥⁌慹敲⨪㨠剥摩猠⡳敳獩潮⁳瑯牡来Ⱐ牡瑥⁬業楴楮本⁡湡汹獩猠捡捨楮朩ਭ‪⩁湡汹獩猠呯潬⨪㨠偡来印敥搠䥮獩杨瑳⁁偉⁯爠敱畩癡汥湴ਭ‪⩃桡琯䅉⨪㨠佰敮䅉⁁偉 ⁁湴桲潰楣⁃污畤攠⡣潮晩杵牡扬攩ਭ‪⩖散瑯爠却潲攪⨺⁐楮散潮支坥慶楡瑥 景爠獥浡湴楣⁳敡牣栠潶敲⁡湡汹獩猠牥獵汴猩ਭ‪⩑略略⁓祳瑥洪⨺⁃敬敲礠⬠剥摩猠潲⁒儠⡢慣歧牯畮搠橯戠灲潣敳獩湧⤊ⴠ⨪䅵瑨敮瑩捡瑩潮⨪㨠䩗吭扡獥搠睩瑨⁭畬瑩ⵦ慣瑯爠潰瑩潮猊ⴠ⨪䅣捥獳楢楬楴礪⨺⁗䍁䜠㈮ㄠ䅁⁣潭灬楡湣攠浩湩浵洊ਣ⌠䑥癥汯灭敮琠偨慳敳ਊ⌣⌠偨慳攠ㄺ⁍噐 坥敫猠ㄭ㐩ਭ⁂慳楣⁡畴桥湴楣慴楯渠⡥浡楬⽰慳獷潲搩ਭ⁓楮杬攠啒䰠慮慬祳楳ਭ⁓業灬攠牥獵汴猠摡獨扯慲搊ⴠ佮攠獵扳捲楰瑩潮⁴楥爊ⴠ䵡湵慬⁰慹浥湴 癡汩摡瑥⁭慲步琠晩琩ਊ⌣⌠偨慳攠㈺⁃潲攠䙥慴畲敳 坥敫猠㔭㠩ਭ⁃卖⁵灬潡搠⡢慴捨⁰牯捥獳楮朩ਭ⁓楴敭慰⁡湡汹獩猊ⴠ䉡捫杲潵湤⁪潢⁰牯捥獳楮朊ⴠ偲潧牥獳⁴牡捫楮朊ⴠ䉡獩挠獵扳捲楰瑩潮⁭慮慧敭敮琊ਣ⌣⁐桡獥″㨠䅤癡湣敤⁆敡瑵牥猠⡗敥歳‹ⴱ㈩ਭ⁁䤠捨慴⁩湴敲晡捥⁷楴栠剁䜊ⴠ䵵汴楰汥′䙁⁭整桯摳ਭ⁒敭敭扥爠摥癩捥⁦畮捴楯湡汩瑹ਭ⁁摶慮捥搠獵扳捲楰瑩潮⁴楥牳ਊ⌣⌠偨慳攠㐺⁅湴敲灲楳攠䙥慴畲敳 坥敫猠ㄳ⬩ਭ⁔敡洠慣捯畮瑳ਭ⁁偉⁡捣敳猊ⴠ坨楴攭污扥氠潰瑩潮猊ⴠ䅤癡湣敤⁡湡汹瑩捳ਊ⌣⁆牯湴敮搠剥煵楲敭敮瑳ਊ⌣⌠䝥湥牡氊ⴠ䵯摥牮Ⱐ晵瑵物獴楣Ⱐ扵琠獩浰汥⁕䤠摥獩杮ਭ⁗䍁䜠㈮ㄠ䅁⁡捣敳獩扩汩瑹⁳瑡湤慲摳⁭楮業畭ਭ⁋敹扯慲搠湡癩条瑩潮⁦潲⁡汬⁩湴敲慣瑩癥⁥汥浥湴猊ⴠ卣牥敮⁲敡摥爠獵灰潲琠睩瑨⁰牯灥爠䅒䥁⁬慢敬猊ⴠ䍯汯爠捯湴牡獴⁲慴楯猠浥整楮朠慣捥獳楢楬楴礠杵楤敬楮敳ਭ⁒敳灯湳楶攠摥獩杮⁦潲⁤敳歴潰Ⱐ瑡扬整Ⱐ慮搠浯扩汥ਭ⁐牯杲敳獩癥⁗敢⁁灰 偗䄩⁣潮獩摥牡瑩潮猊ਣ⌣⁐慧敳⁡湤⁆敡瑵牥猊ਣ⌣⌠ㄮ⁗敬捯浥⁐慧攊ⴠ䡥牯⁳散瑩潮⁷楴栠癡汵攠灲潰潳楴楯渊ⴠ䉵瑴潮猠景爺ਠ‭⁒敱略獴⁍潲攠䥮景牭慴楯渊†ⴠ剥煵敳琠愠䑥浯ਠ‭⁖楥眠卵扳捲楰瑩潮猊†ⴠ䱯杩渊†ⴠ䍲敡瑥⁡渠䅣捯畮琊ⴠ䙥慴畲攠桩杨汩杨瑳⁷楴栠慣捥獳楢楬楴礭晲楥湤汹⁩捯湳ਭ⁓潣楡氠灲潯映⼠瑥獴業潮楡汳⁳散瑩潮ਊ⌣⌣′⸠剥煵敳琠䵯牥⁉湦潲浡瑩潮⁐慧攊ⴠ䙯牭⁴漠捯汬散琠畳敲⁣潮瑡捴⁩湦漠慮搠楮煵楲礠摥瑡楬猊ⴠ䙩敬摳㨠乡浥Ⱐ䕭慩氬⁃潭灡湹 潰瑩潮慬⤬⁍敳獡来ਭ⁓畢浩琠扵瑴潮⁷楴栠汯慤楮朠獴慴攊ⴠ卵捣敳猠捯湦楲浡瑩潮⁷楴栠瑯慳琠湯瑩晩捡瑩潮ਭ⁅牲潲⁨慮摬楮朠睩瑨⁤敳捲楰瑩癥⁭敳獡来猊ਣ⌣⌠㌮⁒敱略獴⁡⁄敭漠偡来ਭ⁆潲洠瑯⁳捨敤畬攠潲⁲敱略獴⁡⁤敭漊ⴠ䙩敬摳㨠乡浥Ⱐ䕭慩氬⁃潭灡湹Ⱐ偲敦敲牥搠䑡瑥⽔業攬⁕獥⁃慳攊ⴠ䍡汥湤慲⁰楣步爠⡡捣敳獩扬攩ਭ⁓畢浩琠扵瑴潮⁷楴栠捯湦楲浡瑩潮⁭敳獡来ਭ⁏灴楯渠景爠業浥摩慴攠獡湤扯砠慣捥獳 偨慳攠㈫⤊ਣ⌣⌠㐮⁓畢獣物灴楯湳⁐慧攊ⴠ⨪卵扳捲楰瑩潮⁔楥牳㨪⨊†ⴠ⨪却慲瑥爪⨺‱〰⁕剌⁡湡汹獥猯浯湴栬‷ⵤ慹⁤慴愠牥瑥湴楯測⁥浡楬⁳異灯牴ਠ‭‪⩐牯晥獳楯湡氪⨺‱ⰰ〰⁕剌⁡湡汹獥猯浯湴栬″〭摡礠牥瑥湴楯測⁣桡琠獵灰潲琬⁃卖⁵灬潡搊†ⴠ⨪䕮瑥牰物獥⨪㨠啮汩浩瑥搠慮慬祳敳Ⱐㄭ祥慲⁲整敮瑩潮Ⱐ灲楯物瑹⁳異灯牴Ⱐ䅐䤠慣捥獳Ⱐ瑥慭⁡捣潵湴猊ⴠ噩獵慬⁣潭灡物獯渠瑡扬攠⡡捣敳獩扬攩ਭ⁓瑲楰攠楮瑥杲慴楯渠景爠灡祭敮琊ⴠ啰杲慤支摯睮杲慤攠晬潷猊ⴠ啳慧攠浯湩瑯物湧⁤慳桢潡牤ਊ⌣⌣‵⸠䱯杩渠偡来ਭ⁕獥爠汯杩渠景牭 敭慩氬⁰慳獷潲搩ਭ•剥浥浢敲⁴桩猠摥癩捥∠捨散止潸 偨慳攠㌩ਭ⁆潲杯琠灡獳睯牤⁬楮權ⴠ㉆䄠捨慬汥湧攠晬潷 偨慳攠㌩ਭ⁓潣楡氠汯杩渠潰瑩潮猠⡯灴楯湡氬⁐桡獥‴⤊ਣ⌣⌠㘮⁃牥慴攠䅣捯畮琠偡来ਭ⁕獥爠牥杩獴牡瑩潮⁦潲洠⡮慭攬⁥浡楬Ⱐ灡獳睯牤Ⱐ捯湦楲洠灡獳睯牤⤊ⴠ偡獳睯牤⁳瑲敮杴栠楮摩捡瑯爊ⴠ呥牭猠潦⁳敲癩捥⁡捣数瑡湣攊ⴠ䕭慩氠癥物晩捡瑩潮⁦汯眊ⴠ噡汩摡瑩潮⁡湤⁥牲潲⁨慮摬楮朊ⴠ佰瑩潮慬㨠䍯浰慮礠楮景牭慴楯渠景爠瑲楡氠瑩敲ⁱ畡汩晩捡瑩潮ਊ⌣⌣‷⸠䑡獨扯慲搠⡐潳琭汯杩温ਭ‪⩁湡汹獩猠卵扭楳獩潮㨪⨊†ⴠ卩湧汥⁕剌⁩湰畴⁷楴栠癡汩摡瑩潮ਠ‭⁃卖⁵灬潡搠⡭慸‱〬〰〠啒䱳Ⱐ⹣獶⁦潲浡琩ਠ‭⁓楴敭慰⁕剌⁩湰畴⁷楴栠慵瑯ⵤ楳捯癥特ਭ‪⩊潢⁑略略⁄楳灬慹㨪⨊†ⴠ䅣瑩癥⁡湡汹獥猠睩瑨⁰牯杲敳猠扡牳ਠ‭⁅獴業慴敤⁣潭灬整楯渠瑩浥ਠ‭⁐慵獥⽲敳畭支捡湣敬⁣潮瑲潬猊ⴠ⨪剥獵汴猠卵浭慲示⨪ਠ‭⁒散敮琠慮慬祳敳⁷楴栠步礠浥瑲楣猊†ⴠ䙩汴敲慢汥⽳潲瑡扬攠瑡扬攊†ⴠ䕸灯牴⁯灴楯湳 䍓嘬⁐䑆⤊†ⴠ䡩獴潲楣慬⁴牥湤⁣桡牴猊ⴠ⨪啳慧攠却慴楳瑩捳㨪⨊†ⴠ䍵牲敮琠浯湴栠畳慧攠癳⸠汩浩琊†ⴠ䡩獴潲楣慬⁵獡来⁧牡灨ਠ‭⁕灧牡摥⁰牯浰瑳⁷桥渠湥慲楮朠汩浩瑳ਊ⌣⌣‸⸠䍵獴潭楺敤⁃桡琠䥮瑥牦慣攠⡐桡獥″⤊ⴠ䍨慴⁕䤠瑯⁩湴敲慣琠睩瑨⁡湡汹穥搠摡瑡ਭ‪⩁䤠䥮瑥杲慴楯渺⨪ਠ‭⁒䅇 剥瑲楥癡氠䅵杭敮瑥搠䝥湥牡瑩潮⤠慰灲潡捨ਠ‭⁓敭慮瑩挠獥慲捨⁯癥爠畳敲❳⁡湡汹獩猠牥獵汴猊†ⴠ䍯湴數琭慷慲攠牥獰潮獥猠睩瑨⁣楴慴楯湳⁴漠獰散楦楣⁡湡汹獥猊ⴠ⨪䙥慴畲敳㨪⨊†ⴠ䍯湶敲獡瑩潮⁨楳瑯特ਠ‭⁓畧来獴敤ⁱ略獴楯湳⽰牯浰瑳ਠ‭⁃潰礯數灯牴⁣桡琠牥獰潮獥猊†ⴠ䅣捥獳楢楬楴示⁫敹扯慲搠湡癩条瑩潮Ⱐ獣牥敮⁲敡摥爠慮湯畮捥浥湴猊ⴠ⨪䕸慭灬攠兵敲楥猺⨪ਠ‭•坨慴⁡牥⁭礠獬潷敳琠灡来猿∊†ⴠ≓桯眠瑲敮摳⁩渠䍯牥⁗敢⁖楴慬猠潶敲⁴桥⁬慳琠浯湴栢ਠ‭•坨楣栠灡来猠桡癥⁡捣敳獩扩汩瑹⁩獳略猿∊ਣ⌣⌠㤮⁓整瑩湧猠偡来 偨慳攠㌩ਭ⁁捣潵湴⁩湦潲浡瑩潮⁭慮慧敭敮琊ⴠ㉆䄠敮牯汬浥湴⽭慮慧敭敮琊ⴠ剥浥浢敲敤⁤敶楣敳⁬楳琠睩瑨⁲敶潣慴楯渊ⴠ䅐䤠步礠来湥牡瑩潮 䕮瑥牰物獥⁴楥爩ਭ⁎潴楦楣慴楯渠灲敦敲敮捥猊ⴠ䑡瑡⁥硰潲琯摥汥瑩潮⁲敱略獴猠⡇䑐删捯浰汩慮捥⤊ਣ⌠䉡捫敮搠剥煵楲敭敮瑳ਊ⌣⌠䅐䤠䕮摰潩湴猊ਣ⌣⌠䅵瑨敮瑩捡瑩潮ਭ⁠偏協 慰椯慵瑨⽲敧楳瑥牠‭⁃牥慴攠湥眠慣捯畮琠睩瑨⁥浡楬⁶敲楦楣慴楯渊ⴠ恐体吠⽡灩⽡畴栯汯杩湠‭⁌潧楮⁷楴栠敭慩氯灡獳睯牤ਭ⁠偏協 慰椯慵瑨⽬潧潵瑠‭⁉湶慬楤慴攠獥獳楯渊ⴠ恐体吠⽡灩⽡畴栯景牧潴⵰慳獷潲摠‭⁉湩瑩慴攠灡獳睯牤⁲敳整ਭ⁠偏協 慰椯慵瑨⽲敳整⵰慳獷潲摠‭⁃潭灬整攠灡獳睯牤⁲敳整ਭ⁠偏協 慰椯慵瑨⽶敲楦礭敭慩池‭⁃潮晩牭⁥浡楬⁡摤牥獳ਭ⁠偏協 慰椯慵瑨⼲晡⽥湲潬池‭⁅湡扬攠㉆䄠⡔佔倯卍匯䕭慩氩ਭ⁠偏協 慰椯慵瑨⼲晡⽶敲楦祠‭⁖敲楦礠㉆䄠捯摥ਭ⁠偏協 慰椯慵瑨⼲晡⽤楳慢汥怠ⴠ䑩獡扬攠㉆䄊ⴠ恐体吠⽡灩⽡畴栯扡捫異ⵣ潤敳⽧敮敲慴敠‭⁇敮敲慴攠扡捫異⁣潤敳ਭ⁠偏協 慰椯慵瑨⽤敶楣支牥浥浢敲怠ⴠ剥浥浢敲⁤敶楣攠瑯步渊ⴠ恄䕌䕔䔠⽡灩⽡畴栯摥癩捥⼺摥癩捥䥤怠ⴠ䙯牧整⁤敶楣攊ਣ⌣⌠啳敲⁄慴愠䵡湡来浥湴ਭ⁠䝅吠⽡灩⽵獥爯灲潦楬敠‭⁆整捨⁵獥爠灲潦楬攊ⴠ恐啔 慰椯畳敲⽰牯晩汥怠ⴠ啰摡瑥⁵獥爠灲潦楬攊ⴠ恇䕔 慰椯畳敲⽵獡来怠ⴠ䝥琠捵牲敮琠畳慧攠獴慴楳瑩捳ਭ⁠䝅吠⽡灩⽵獥爯慮慬祳敳怠ⴠ䱩獴⁵獥爧猠慮慬祳楳⁲敳畬瑳 灡杩湡瑥搬⁦楬瑥牥搩ਭ⁠䝅吠⽡灩⽵獥爯慮慬祳敳⼺楤怠ⴠ䝥琠獰散楦楣⁡湡汹獩猠摥瑡楬猊ⴠ恄䕌䕔䔠⽡灩⽵獥爯慮慬祳敳⼺楤怠ⴠ䑥汥瑥⁡湡汹獩猠牥獵汴ਭ⁠偏協 慰椯畳敲⽥硰潲瑠‭⁒敱略獴⁤慴愠數灯牴ਊ⌣⌣⁁湡汹獩猠偲潣敳獩湧ਭ⁠偏協 慰椯慮慬祳楳⽵牬怠ⴠ卵扭楴⁳楮杬攠啒䰠景爠慮慬祳楳ਭ⁠偏協 慰椯慮慬祳楳⽣獶怠ⴠ啰汯慤⁃卖⁦潲⁢慴捨⁡湡汹獩猊ⴠ恐体吠⽡灩⽡湡汹獩猯獩瑥浡灠‭⁓畢浩琠獩瑥浡瀠啒䰠景爠慮慬祳楳ਭ⁠䝅吠⽡灩⽡湡汹獩猯橯扳怠ⴠ䱩獴⁡捴楶攠慮搠捯浰汥瑥搠橯扳ਭ⁠䝅吠⽡灩⽡湡汹獩猯橯扳⼺橯扉摠‭⁇整⁪潢⁳瑡瑵猠慮搠灲潧牥獳ਭ⁠偏協 慰椯慮慬祳楳⽪潢猯㩪潢䥤⽰慵獥怠ⴠ偡畳攠橯戊ⴠ恐体吠⽡灩⽡湡汹獩猯橯扳⼺橯扉搯牥獵浥怠ⴠ剥獵浥⁪潢ਭ⁠䑅䱅呅 慰椯慮慬祳楳⽪潢猯㩪潢䥤怠ⴠ䍡湣敬⁪潢ਊ⌣⌣⁓畢獣物灴楯湳ਭ⁠䝅吠⽡灩⽳畢獣物灴楯湳⽰污湳怠ⴠ䱩獴⁡癡楬慢汥⁰污湳ਭ⁠偏協 慰椯獵扳捲楰瑩潮猯獵扳捲楢敠‭⁃牥慴攠獵扳捲楰瑩潮ਭ⁠偕吠⽡灩⽳畢獣物灴楯湳⽣桡湧攭灬慮怠ⴠ啰杲慤支摯睮杲慤攊ⴠ恄䕌䕔䔠⽡灩⽳畢獣物灴楯湳⽣慮捥池‭⁃慮捥氠獵扳捲楰瑩潮ਭ⁠䝅吠⽡灩⽳畢獣物灴楯湳⽣畲牥湴怠ⴠ䝥琠捵牲敮琠獵扳捲楰瑩潮⁤整慩汳ਭ⁠偏協 慰椯獵扳捲楰瑩潮猯睥扨潯歠‭⁓瑲楰攠睥扨潯欠桡湤汥爊ਣ⌣⌠䍨慴⁉湴敲晡捥 偨慳攠㌩ਭ⁠偏協 慰椯捨慴⽭敳獡来怠ⴠ卥湤⁭敳獡来Ⱐ牥捥楶攠䅉⁲敳灯湳攊ⴠ恇䕔 慰椯捨慴⽨楳瑯特怠ⴠ剥瑲楥癥⁣潮癥牳慴楯渠桩獴潲礊ⴠ恄䕌䕔䔠⽡灩⽣桡琯桩獴潲祠‭⁃汥慲⁣潮癥牳慴楯渠桩獴潲礊ⴠ恇䕔 慰椯捨慴⽳畧来獴楯湳怠ⴠ䝥琠獵杧敳瑥搠煵敳瑩潮猠扡獥搠潮⁵獥爠摡瑡ਊ⌣⌣⁐畢汩挠䕮摰潩湴猊ⴠ恐体吠⽡灩⽰畢汩振牥煵敳琭楮景怠ⴠ卵扭楴⁩湦潲浡瑩潮⁲敱略獴ਭ⁠偏協 慰椯灵扬楣⽲敱略獴ⵤ敭潠‭⁓畢浩琠摥浯⁲敱略獴ਭ⁠䝅吠⽡灩⽰畢汩振桥慬瑨怠ⴠ䡥慬瑨⁣桥捫⁥湤灯楮琊ਣ⌣⁄慴愠却潲慧攊ਣ⌣⌠䵯湧潄䈠䍯汬散瑩潮猊⨪畳敲猪⨊恠恪慶慳捲楰琊笊†彩携⁏扪散瑉搬ਠ⁥浡楬㨠却物湧 畮楱略Ⱐ楮摥硥搩Ⰺ†灡獳睯牤䡡獨㨠却物湧Ⰺ†湡浥㨠却物湧Ⰺ†捯浰慮示⁓瑲楮本ਠ⁥浡楬噥物晩敤㨠䉯潬敡測ਠ⁣牥慴敤䅴㨠䑡瑥Ⰺ†異摡瑥摁琺⁄慴攬ਠ ⼠㉆䄠晩敬摳 偨慳攠㌩ਠ⁴潴灓散牥琺⁓瑲楮朠⡥湣特灴敤⤬ਠ⁰桯湥㨠却物湧Ⰺ†浦慍整桯摳㨠䅲牡礼却物湧㸬 ⼠嬧瑯瑰✬‧敭慩氧Ⱐ❳浳❝ਠ⁢慣歵灃潤敳㨠䅲牡礼却物湧㸠⡨慳桥搩Ⰺ†牥浥浢敲䑥癩捥猺⁁牲慹㱻ਠ†⁤敶楣敉携⁓瑲楮本ਠ†⁤敶楣敎慭攺⁓瑲楮本ਠ†⁣牥慴敤䅴㨠䑡瑥Ⰺ††污獴啳敤㨠䑡瑥Ⰺ††瑯步渺⁓瑲楮朠⡨慳桥搩ਠ⁽㸊紊恠怊ਪ⩡湡汹獩獟牥獵汴猪⨠⡳楮杬攠捯汬散瑩潮Ⱐ乏吠灥爭畳敲⤊恠恪慶慳捲楰琊笊†彩携⁏扪散瑉搬ਠ⁵獥牉携⁏扪散瑉搠⡩湤數敤⤬ਠ⁵牬㨠却物湧 楮摥硥搩Ⰺ†橯扉携⁓瑲楮朠⡩湤數敤⤬ਠ⁴業敳瑡浰㨠䑡瑥 楮摥硥搩Ⰺ†浥瑲楣猺⁻ਠ†⁰敲景牭慮捥卣潲攺⁎畭扥爬ਠ†⁡捣敳獩扩汩瑹卣潲攺⁎畭扥爬ਠ†⁢敳瑐牡捴楣敳卣潲攺⁎畭扥爬ਠ†⁳敯卣潲攺⁎畭扥爬ਠ†⁬捰㨠乵浢敲Ⱐ⼯⁌慲来獴⁃潮瑥湴晵氠偡楮琊††晩携⁎畭扥爬 ⼠䙩牳琠䥮灵琠䑥污礊††捬猺⁎畭扥爬 ⼠䍵浵污瑩癥⁌慹潵琠卨楦琊††晣瀺⁎畭扥爬 ⼠䙩牳琠䍯湴敮瑦畬⁐慩湴ਠ†⁴瑩㨠乵浢敲Ⱐ⼯⁔業攠瑯⁉湴敲慣瑩癥ਠ† ⼠⸮⸠慤摩瑩潮慬⁐慧敓灥敤⁭整物捳ਠ⁽Ⰺ†楳獵敳㨠䅲牡礼笊††捡瑥杯特㨠却物湧Ⰺ††獥癥物瑹㨠却物湧Ⰺ††摥獣物灴楯渺⁓瑲楮本ਠ†⁲散潭浥湤慴楯渺⁓瑲楮朊†紾Ⰺ†浥瑡摡瑡㨠笊††摥癩捥㨠却物湧Ⱐ⼯‧浯扩汥✠簠❤敳歴潰✊††捯湮散瑩潮㨠却物湧Ⰺ††慮慬祳楳噥牳楯渺⁓瑲楮朊†紬ਠ⁲慷䑡瑡㨠佢橥捴Ⱐ⼯⁆畬氠偡来印敥搠牥獰潮獥 景爠捨慴⁣潮瑥硴⤊†敭扥摤楮杳㨠䅲牡礼乵浢敲㸠⼯⁖散瑯爠敭扥摤楮杳⁦潲⁳敭慮瑩挠獥慲捨 偨慳攠㌩੽੠恠ਊ⨪慮慬祳楳彪潢猪⨊恠恪慶慳捲楰琊笊†彩携⁏扪散瑉搬ਠ⁵獥牉携⁏扪散瑉搠⡩湤數敤⤬ਠ⁪潢䥤㨠却物湧 畮楱略Ⱐ楮摥硥搩Ⰺ†瑹灥㨠却物湧Ⱐ⼯‧獩湧汥彵牬✬‧捳瘧Ⱐ❳楴敭慰✊†獴慴畳㨠却物湧Ⱐ⼯‧煵敵敤✬‧灲潣敳獩湧✬‧灡畳敤✬‧捯浰汥瑥搧Ⱐ❦慩汥搧ਠ⁰牯杲敳猺⁻ਠ†⁴潴慬㨠乵浢敲Ⰺ††捯浰汥瑥携⁎畭扥爬ਠ†⁦慩汥携⁎畭扥爬ਠ†⁣畲牥湴啲氺⁓瑲楮朊†紬ਠ⁵牬猺⁁牲慹㱓瑲楮朾Ⱐ⼯⁕剌猠瑯⁰牯捥獳ਠ⁲敳畬瑳㨠䅲牡礼佢橥捴䥤㸬 ⼠剥晥牥湣敳⁴漠慮慬祳楳彲敳畬瑳ਠ⁣牥慴敤䅴㨠䑡瑥Ⰺ†獴慲瑥摁琺⁄慴攬ਠ⁣潭灬整敤䅴㨠䑡瑥Ⰺ†敳瑩浡瑥摃潭灬整楯湔業攺⁄慴攬ਠ⁥牲潲猺⁁牲慹㱻ਠ†⁵牬㨠却物湧Ⰺ††敲牯爺⁓瑲楮本ਠ†⁴業敳瑡浰㨠䑡瑥ਠ⁽㸊紊恠怊ਪ⩳畢獣物灴楯湳⨪੠恠橡癡獣物灴੻ਠ 楤㨠佢橥捴䥤Ⰺ†畳敲䥤㨠佢橥捴䥤 畮楱略Ⱐ楮摥硥搩Ⰺ†灬慮䥤㨠却物湧Ⱐ⼯‧獴慲瑥爧Ⱐ❰牯晥獳楯湡氧Ⱐ❥湴敲灲楳攧ਠ⁳瑡瑵猺⁓瑲楮本 ⼠❡捴楶攧Ⱐ❰慳瑟摵攧Ⱐ❣慮捥汥搧Ⱐ❴物慬楮朧ਠ⁳瑲楰敃畳瑯浥牉携⁓瑲楮本ਠ⁳瑲楰敓畢獣物灴楯湉携⁓瑲楮本ਠ⁣畲牥湴健物潤却慲琺⁄慴攬ਠ⁣畲牥湴健物潤䕮携⁄慴攬ਠ⁵獡来㨠笊††捵牲敮瑍潮瑨㨠乵浢敲Ⰺ††汩浩琺⁎畭扥爬ਠ†⁲敳整䑡瑥㨠䑡瑥ਠ⁽Ⰺ†灡祭敮瑍整桯携⁏扪散琬ਠ⁣慮捥汁瑐敲楯摅湤㨠䉯潬敡測ਠ⁣牥慴敤䅴㨠䑡瑥Ⰺ†異摡瑥摁琺⁄慴攊紊恠怊ਪ⩲敱略獴猪⨠⡩湦漯摥浯⁲敱略獴猩੠恠橡癡獣物灴੻ਠ 楤㨠佢橥捴䥤Ⰺ†瑹灥㨠却物湧Ⱐ⼯‧楮景✠簠❤敭漧ਠ⁮慭攺⁓瑲楮本ਠ⁥浡楬㨠却物湧Ⰺ†捯浰慮示⁓瑲楮本ਠ⁭敳獡来㨠却物湧Ⰺ†灲敦敲牥摄慴攺⁄慴攬 ⼠景爠摥浯⁲敱略獴猊†獴慴畳㨠却物湧Ⱐ⼯‧湥眧Ⱐ❣潮瑡捴敤✬‧捯湶敲瑥搧Ⱐ❣汯獥搧ਠ⁣牥慴敤䅴㨠䑡瑥੽੠恠ਊ⨪捨慴彣潮癥牳慴楯湳⨪ 偨慳攠㌩੠恠橡癡獣物灴੻ਠ 楤㨠佢橥捴䥤Ⰺ†畳敲䥤㨠佢橥捴䥤 楮摥硥搩Ⰺ†浥獳慧敳㨠䅲牡礼笊††牯汥㨠却物湧Ⱐ⼯‧畳敲✠簠❡獳楳瑡湴✊††捯湴敮琺⁓瑲楮本ਠ†⁴業敳瑡浰㨠䑡瑥Ⰺ††獯畲捥猺⁁牲慹㱏扪散瑉搾 ⼠剥晥牥湣敳⁴漠慮慬祳楳彲敳畬瑳⁵獥搊†紾Ⰺ†捲敡瑥摁琺⁄慴攬ਠ⁵灤慴敤䅴㨠䑡瑥੽੠恠ਊ⌣⌠䉡捫杲潵湤⁊潢⁐牯捥獳楮朊ਣ⌣⌠䅮慬祳楳⁗潲步爠䅲捨楴散瑵牥ਭ‪⩑略略⁓祳瑥洪⨺⁃敬敲礠⬠剥摩猠潲⁒儊ⴠ⨪䩯戠䍨畮歩湧⨪㨠偲潣敳猠啒䱳⁩渠扡瑣桥猠潦‱〭㔰ਭ‪⩒慴攠䱩浩瑩湧⨪㨠ਠ‭⁐慧敓灥敤⁉湳楧桴猠䅐䤺′㔬〰〠牥煵敳瑳⽤慹⁰敲⁰牯橥捴ਠ‭⁉浰汥浥湴⁥硰潮敮瑩慬⁢慣歯晦⁦潲⁲慴攠汩浩琠敲牯牳ਠ‭⁑略略⁭慮慧敭敮琠景爠捯湣畲牥湴⁵獥牳ਭ‪⩐牯杲敳猠呲慣歩湧⨪㨠ਠ‭⁒敡氭瑩浥⁵灤慴敳⁶楡⁗敢卯捫整ਠ‭⁉湣牥浥湴慬⁲敳畬瑳⁤楳灬慹ਠ‭⁐慵獥⽲敳畭攠捡灡扩汩瑹ਭ‪⩅牲潲⁈慮摬楮未⨺ਠ‭⁒整特⁬潧楣⁦潲⁴牡湳楥湴⁦慩汵牥猠⠳⁡瑴敭灴猩ਠ‭⁓歩瀠慮搠汯朠灥牭慮敮琠晡楬畲敳ਠ‭⁃潮瑩湵攠灲潣敳獩湧⁲敭慩湩湧⁕剌猊ⴠ⨪䍡捨楮朠却牡瑥杹⨪㨊†ⴠ䍡捨攠偡来印敥搠牥獵汴猠景爠㈴⁨潵牳⁰敲⁕剌ਠ‭⁒敤畣攠䅐䤠捡汬猠景爠摵灬楣慴攠啒䱳ਠ‭⁒敤楳⁦潲⁣慣桥⁳瑯牡来ਊ⌣⌠卥捵物瑹ਊ⌣⌣⁁畴桥湴楣慴楯渠☠䅵瑨潲楺慴楯渊ⴠ䩗吠瑯步湳⁷楴栠獨潲琠數灩牡瑩潮 ㄵ⁭楮畴敳⤊ⴠ剥晲敳栠瑯步渠牯瑡瑩潮ਭ⁈瑴灏湬礬⁓散畲攬⁓慭敓楴攠捯潫楥猊ⴠ䍓剆⁰牯瑥捴楯渊ⴠ剡瑥⁬業楴楮朠潮⁡畴桥湴楣慴楯渠敮摰潩湴猠⠵⁡瑴敭灴猠灥爠ㄵ⁭楮畴敳⤊ਣ⌣⌠䑡瑡⁐牯瑥捴楯渊ⴠ偡獳睯牤猠桡獨敤⁷楴栠扣特灴 捯獴⁦慣瑯爠ㄲ⤊ⴠ卥湳楴楶攠摡瑡⁥湣特灴敤⁡琠牥獴 䅅匭㈵㘩ਭ⁔䱓‱⸳⁦潲⁤慴愠楮⁴牡湳楴ਭ⁁偉⁫敹⁭慮慧敭敮琠⡅湴敲灲楳攠瑩敲⤊ⴠ䥮灵琠癡汩摡瑩潮⁡湤⁳慮楴楺慴楯渠潮⁡汬⁥湤灯楮瑳ਭ⁓兌⁩湪散瑩潮⁰牥癥湴楯渠⡰慲慭整敲楺敤ⁱ略物敳⤊ⴠ塓匠灲潴散瑩潮 䍯湴敮琠卥捵物瑹⁐潬楣礩ਊ⌣⌣⁐物癡捹…⁃潭灬楡湣攊ⴠ䝄偒⁣潭灬楡湣攺ਠ‭⁄慴愠數灯牴⁦畮捴楯湡汩瑹ਠ‭⁒楧桴⁴漠摥汥瑩潮ਠ‭⁃潮獥湴⁭慮慧敭敮琊ⴠ䑡瑡⁲整敮瑩潮⁰潬楣楥猠灥爠獵扳捲楰瑩潮⁴楥爊ⴠ䅵摩琠汯杧楮朠景爠獥湳楴楶攠潰敲慴楯湳ਊ⌣⌠剡瑥⁌業楴楮朠却牡瑥杹ਭ‪⩁畴桥湴楣慴楯渪⨺‵⁡瑴敭灴猠灥爠ㄵ⁭楮畴敳⁰敲⁉倊ⴠ⨪䅐䤠䕮摰潩湴猪⨺ †ⴠ却慲瑥爺‱〰⁲敱略獴猯桯畲ਠ‭⁐牯晥獳楯湡氺‱ⰰ〰⁲敱略獴猯桯畲ਠ‭⁅湴敲灲楳攺‱〬〰〠牥煵敳瑳⽨潵爊ⴠ⨪䅮慬祳楳⁓畢浩獳楯渪⨺⁂慳敤⁯渠獵扳捲楰瑩潮⁴楥爠汩浩瑳ਭ‪⩃桡琠䥮瑥牦慣攪⨺‵〠浥獳慧敳⽨潵爠⡰牥癥湴⁡扵獥⤊ਣ⌣⁍潮楴潲楮朠☠佢獥牶慢楬楴礊ⴠ却牵捴畲敤⁬潧杩湧 䩓低⁦潲浡琩ਭ⁒敱略獴⁴牡捩湧⁷楴栠捯牲敬慴楯渠䥄猊ⴠ䕲牯爠瑲慣歩湧 卥湴特⁯爠獩浩污爩ਭ⁐敲景牭慮捥⁭潮楴潲楮朠⡁偍⤊ⴠ䭥礠浥瑲楣猺ਠ‭⁁偉⁲敳灯湳攠瑩浥猊†ⴠ偡来印敥搠䅐䤠煵潴愠畳慧攊†ⴠ䩯戠煵敵攠汥湧瑨⁡湤⁰牯捥獳楮朠瑩浥ਠ‭⁃慣桥⁨楴⁲慴敳ਠ‭⁁畴桥湴楣慴楯渠獵捣敳猯晡楬畲攠牡瑥猊†ⴠ卵扳捲楰瑩潮⁣潮癥牳楯渠晵湮敬ਊ⌣⁁䤠䍨慴⁉湴敲晡捥 偨慳攠㌩ਊ⌣⌠䅲捨楴散瑵牥ਭ‪⩌䱍⁐牯癩摥爪⨺⁏灥湁䤠䝐吭㐠潲⁁湴桲潰楣⁃污畤攠⡣潮晩杵牡扬攩ਭ‪⩒䅇⁉浰汥浥湴慴楯渪⨺ਠ‭⁖散瑯爠敭扥摤楮杳⁯映慮慬祳楳⁲敳畬瑳ਠ‭⁓敭慮瑩挠獥慲捨⁵獩湧⁐楮散潮支坥慶楡瑥ਠ‭⁃潮瑥硴⁩湪散瑩潮⁷楴栠瑯瀭欠牥汥癡湴⁡湡汹獥猊†ⴠ䍩瑡瑩潮⁯映獯畲捥猠楮⁲敳灯湳敳ਊ⌣⌠䑡瑡⁐牥灡牡瑩潮ਭ⁇敮敲慴攠敭扥摤楮杳⁦潲⁥慣栠慮慬祳楳⁲敳畬琊ⴠ䥮摥砠批⁵獥牉搠景爠敦晩捩敮琠牥瑲楥癡氊ⴠ啰摡瑥⁥浢敤摩湧猠潮⁮敷⁡湡汹獥猊ⴠ健物潤楣⁲攭楮摥硩湧⁦潲⁳捨敭愠捨慮来猊ਣ⌣⁐牯浰琠䕮杩湥敲楮朊ⴠ卹獴敭⁰牯浰琠睩瑨⁲潬攠摥晩湩瑩潮ਭ⁃潮瑥硴⁩湪散瑩潮⁷楴栠牥汥癡湴⁡湡汹獩猠摡瑡ਭ⁕獥爠楮瑥湴⁣污獳楦楣慴楯渊ⴠ剥獰潮獥⁦潲浡瑴楮朠杵楤敬楮敳ਭ⁓慦整礠杵慲摲慩汳ਊ⌣⌠䙥慴畲敳ਭ⁎慴畲慬⁬慮杵慧攠煵敲楥猠慢潵琠偡来印敥搠摡瑡ਭ⁔牥湤⁡湡汹獩猠潶敲⁴業攠灥物潤猊ⴠ䍯浰慲慴楶攠慮慬祳楳⁡捲潳猠灡来猊ⴠ䅣瑩潮慢汥⁲散潭浥湤慴楯湳ਭ⁅硰潲琠楮獩杨瑳⁴漠牥灯牴猊ਣ⌠䅣捥獳楢楬楴礠䍯湳楤敲慴楯湳ਊ⌣⌠坃䅇′⸱⁁䄠䍯浰汩慮捥ਭ⁓敭慮瑩挠䡔䵌㔠敬敭敮瑳ਭ⁁剉䄠污扥汳⁡湤⁲潬敳⁷桥牥⁮敥摥搊ⴠ䭥祢潡牤⁮慶楧慴楯渠⡔慢Ⱐ䕮瑥爬⁅獣慰攬⁁牲潷⁫敹猩ਭ⁆潣畳⁭慮慧敭敮琠⡶楳楢汥⁦潣畳⁩湤楣慴潲猬⁦潣畳⁴牡灰楮朠楮⁭潤慬猩ਭ⁓歩瀠汩湫猠景爠浡楮⁣潮瑥湴ਭ⁃潬潲⁣潮瑲慳琠牡瑩漠ꔠ㐮㔺ㄠ景爠湯牭慬⁴數琬⃢覥″㨱⁦潲⁬慲来⁴數琊ⴠ呥硴⁡汴敲湡瑩癥猠景爠業慧敳⁡湤⁩捯湳ਭ⁃慰瑩潮猯瑲慮獣物灴猠景爠浥摩愠⡩映慰灬楣慢汥⤊ⴠ剥獰潮獩癥⁴數琠獩穩湧 獵灰潲琠扲潷獥爠穯潭⁵瀠瑯′〰┩ਭ⁎漠牥汩慮捥⁯渠捯汯爠慬潮攠景爠楮景牭慴楯渊ਣ⌣⁓捲敥渠剥慤敲⁓異灯牴ਭ⁄敳捲楰瑩癥⁬楮欠瑥硴 慶潩搠≣汩捫⁨敲攢⤊ⴠ䙯牭⁬慢敬猠灲潰敲汹⁡獳潣楡瑥搊ⴠ䕲牯爠浥獳慧敳⁡湮潵湣敤⁶楡⁡物愭汩癥⁲敧楯湳ਭ⁓瑡瑵猠異摡瑥猠慮搠湯瑩晩捡瑩潮猠慮湯畮捥搊ⴠ呡扬攠桥慤敲猠灲潰敲汹⁭慲步搊ⴠ䡥慤楮朠桩敲慲捨礠⡨ㄭ栶⤊ਣ⌣⁔敳瑩湧ਭ⁁畴潭慴敤㨠慸攭捯牥Ⱐ䱩杨瑨潵獥⁡捣敳獩扩汩瑹⁡畤楴ਭ⁍慮畡氺⁋敹扯慲搭潮汹⁮慶楧慴楯渠瑥獴楮朊ⴠ卣牥敮⁲敡摥爠瑥獴楮机⁎噄䄬⁊䅗匬⁖潩捥佶敲ਭ⁕獥爠瑥獴楮朠睩瑨⁰敯灬攠睩瑨⁤楳慢楬楴楥猊ਣ⌠䅤摩瑩潮慬⁔散桮楣慬⁃潮獩摥牡瑩潮猊ਣ⌣⁃潳琠䵡湡来浥湴ਭ‪⩐慧敓灥敤⁉湳楧桴猠䅐䤪⨺⁆牥攠瑩敲‽′㔬〰〠煵敲楥猯摡礊†ⴠ䵯湩瑯爠摡楬礠畳慧攊†ⴠ䥭灬敭敮琠煵潴慳⁰敲⁳畢獣物灴楯渠瑩敲ਠ‭⁁汥牴⁷桥渠慰灲潡捨楮朠汩浩瑳ਭ‪⩌䱍⁁偉⁃潳瑳⨪㨠ਠ‭⁅獴業慴攠␰⸰ㄭ〮㄰⁰敲⁣桡琠浥獳慧攠⡤数敮摩湧⁯渠捯湴數琠獩穥⤊†ⴠ卥琠浥獳慧攠汩浩瑳⁰敲⁳畢獣物灴楯渠瑩敲ਠ‭⁃慣桥⁣潭浯渠煵敲楥猊ⴠ⨪䥮晲慳瑲畣瑵牥⨪㨊†ⴠ䵯湧潄䈠䅴污猺⁾␵㜯浯湴栠⡍㄰⁣汵獴敲⤊†ⴠ剥摩猺⁾␱㔯浯湴栠⡭慮慧敤⤊†ⴠ䡯獴楮机⁾␵〭㈰〯浯湴栠⡤数敮摩湧⁯渠獣慬攩ਊ⌣⌠卣慬慢楬楴礠偬慮ਭ⁈潲楺潮瑡氠獣慬楮朠潦⁁偉⁳敲癥牳ਭ⁄慴慢慳攠牥慤⁲数汩捡猠景爠慮慬祳楳ⁱ略物敳ਭ⁃䑎⁦潲⁳瑡瑩挠慳獥瑳ਭ⁂慣歧牯畮搠橯戠睯牫敲⁡畴漭獣慬楮朊ⴠ剡瑥⁬業楴楮朠慮搠瑨牯瑴汩湧ਭ⁃慣桩湧⁬慹敲⁯灴業楺慴楯渊ਣ⌣⁄慴愠剥瑥湴楯渠☠䅲捨楶慬ਭ‪⩓瑡牴敲⨪㨠㜭摡礠牯汬楮朠牥瑥湴楯測⁴桥渠慵瑯ⵤ敬整攊ⴠ⨪偲潦敳獩潮慬⨪㨠㌰ⵤ慹⁲整敮瑩潮ਭ‪⩅湴敲灲楳攪⨺‱⵹敡爠牥瑥湴楯渊ⴠ䅲捨楶攠瑯⁣潬搠獴潲慧攠⡓㌠䝬慣楥爩⁡晴敲⁲整敮瑩潮⁰敲楯搊ⴠ啳敲⵩湩瑩慴敤⁥硰潲琠扥景牥⁤敬整楯渊ਣ⌣⁅牲潲⁒散潶敲礊ⴠ䅵瑯浡瑩挠牥瑲礠景爠晡楬敤⁡湡汹獥猠⡭慸″⁡瑴敭灴猩ਭ⁇牡捥晵氠摥杲慤慴楯渠睨敮⁐慧敓灥敤⁁偉⁩猠摯睮ਭ⁑略略⁰敲獩獴敮捥 剥摩猠䅏䘯剄䈩ਭ⁐慲瑩慬⁲敳畬琠獡癩湧 獨潷⁷桡琠捯浰汥瑥搠獵捣敳獦畬汹⤊ⴠ啳敲⁮潴楦楣慴楯渠潮⁪潢⁦慩汵牥猠睩瑨⁥牲潲⁤整慩汳ਊ⌣⌠呥獴楮朠却牡瑥杹ਭ‪⩕湩琠呥獴猪⨺‸〥⬠捯癥牡来⁴慲来琊ⴠ⨪䥮瑥杲慴楯渠呥獴猪⨺⁁偉⁥湤灯楮琠瑥獴楮朊ⴠ⨪䔲䔠呥獴猪⨺⁃物瑩捡氠畳敲⁦汯睳 獩杮異Ⱐ慮慬祳楳Ⱐ獵扳捲楰瑩潮⤊ⴠ⨪䅣捥獳楢楬楴礠呥獴猪⨺⁁畴潭慴敤 慸攩‫⁭慮畡氊ⴠ⨪䱯慤⁔敳瑳⨪㨠卩浵污瑥‱〰⬠捯湣畲牥湴⁵獥牳ਭ‪⩓散畲楴礠呥獴猪⨺⁏坁卐⁔潰‱〠獣慮湩湧ਊ⌣⁄数汯祭敮琠☠䑥癏灳ਊ⌣⌠䕮癩牯湭敮瑳ਭ‪⩄敶敬潰浥湴⨪㨠䱯捡氠䑯捫敲⁃潭灯獥ਭ‪⩓瑡杩湧⨪㨠䅵瑯ⵤ数汯礠潮⁭敲来⁴漠恭慩湠ਭ‪⩐牯摵捴楯渪⨺⁍慮畡氠慰灲潶慬Ⱐ扬略ⵧ牥敮⁤数汯祭敮琊ਣ⌣⁃䤯䍄⁐楰敬楮攊ㄮ⁌楮琠⡅卌楮琬⁆污步㠩ਲ⸠啮楴⁴敳瑳ਲ਼⸠䥮瑥杲慴楯渠瑥獴猊㐮⁁捣敳獩扩汩瑹⁴敳瑳ਵ⸠䉵楬搠䑯捫敲⁩浡来猊㘮⁐畳栠瑯⁲敧楳瑲礊㜮⁄数汯礠瑯⁳瑡杩湧ਸ⸠卭潫攠瑥獴猊㤮⁍慮畡氠慰灲潶慬਱〮⁄数汯礠瑯⁰牯摵捴楯渊ਣ⌣⁍潮楴潲楮朠䅬敲瑳ਭ⁁偉⁥牲潲⁲慴攠㸠㔥ਭ⁒敳灯湳攠瑩浥‾′⁳散潮摳 瀹㔩ਭ⁐慧敓灥敤⁁偉ⁱ畯瑡‾‸〥ਭ⁊潢ⁱ略略⁬敮杴栠㸠㄰〰ਭ⁄慴慢慳攠捯湮散瑩潮⁰潯氠數桡畳瑩潮ਭ⁁畴桥湴楣慴楯渠晡楬畲攠獰楫攠⠾′〥⁩渠㔠浩湵瑥猩ਭ⁓畢獣物灴楯渠睥扨潯欠晡楬畲敳ਊ⌣⁓畣捥獳⁍整物捳ਊ⌣⌠偲潤畣琠䭐䥳ਭ⁍潮瑨汹⁁捴楶攠啳敲猠⡍䅕⤊ⴠ卵扳捲楰瑩潮⁣潮癥牳楯渠牡瑥ਭ⁃畳瑯浥爠捨畲渠牡瑥ਭ⁎整⁐牯浯瑥爠卣潲攠⡎偓⤊ⴠ䅶敲慧攠慮慬祳敳⁰敲⁵獥爊ⴠ䍨慴⁩湴敲晡捥⁥湧慧敭敮琠牡瑥ਊ⌣⌠呥捨湩捡氠䭐䥳ਭ⁁偉⁵灴業攠⡴慲来琺‹㤮㤥⤊ⴠ䅶敲慧攠牥獰潮獥⁴業攠⡴慲来琺‼‵〰浳⤊ⴠ䩯戠捯浰汥瑩潮⁲慴攠⡴慲来琺‾‹㠥⤊ⴠ偡来印敥搠䅐䤠獵捣敳猠牡瑥ਭ⁃慣桥⁨楴⁲慴攠⡴慲来琺‾‶〥⤊ਭⴭਊ⌣⁓畭浡特ਊ周楳⁥湨慮捥搠獰散楦楣慴楯渠灲潶楤敳⁡⁣潭灲敨敮獩癥⁲潡摭慰⁦潲⁢畩汤楮朠坡牰䥮獩杨琠慳⁡⁰牯摵捴楯渭牥慤礬⁳捡污扬攬⁡捣敳獩扬攠卡慓⁡灰汩捡瑩潮⸠周攠灨慳敤⁡灰牯慣栠敮獵牥猠敡牬礠浡牫整⁶慬楤慴楯渠睨楬攠浡楮瑡楮楮朠愠捬敡爠灡瑨⁴漠慤癡湣敤⁦敡瑵牥献⁋敹⁤楦晥牥湴楡瑯牳⁩湣汵摥⁢敳琭楮ⵣ污獳⁡捣敳獩扩汩瑹Ⱐ䅉⵰潷敲敤⁩湳楧桴猬⁡湤⁦汥硩扬攠獵扳捲楰瑩潮⁴楥牳⸊ਪ⩎數琠却数猺⨪਱⸠卥琠異⁤敶敬潰浥湴⁥湶楲潮浥湴ਲ⸠䥭灬敭敮琠偨慳攠ㄠ䵖倠晥慴畲敳ਲ਼⸠䉥瑡⁴敳瑩湧⁷楴栠㄰ⴲ〠畳敲猊㐮⁇慴桥爠晥敤扡捫⁡湤⁩瑥牡瑥ਵ⸠䱡畮捨⁐桡獥′⁷楴栠獵扳捲楰瑩潮⁭慮慧敭敮琊㘮⁓捡汥⁩湦牡獴牵捴畲攠扡獥搠潮⁵獥爠杲潷瑨ਊ਽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴊䙉䱅㨠坡牰䥮獩杨琠ⴠ㈠ⴠ偲潪散琠卣慦景汤⹭搊偁呈㨠ⸯ摯捳⽗慲灉湳楧桴‭′‭⁐牯橥捴⁓捡晦潬搮浤੔奐䔺⁍慲此潷渊卉婅㨠㜬㠵〠批瑥猊㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽ਊ⌠㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽⁤潣猯坡牰䥮獩杨琠ⴠ㈠ⴠ偲潪散琠卣慦景汤⹭搠㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽ਣ⌣⁗慲灉湳楧桴⃢肔⁐牯橥捴⁓捡晦潬搊ਣ⌣⌠偵牰潳攊周楳⁍慲此潷渠摯捵浥湴⁰牯癩摥猠愠牥捯浭敮摥搠灲潪散琠獣慦景汤 摩牥捴潲礠⬠晩汥⁨楥牡牣桹⤠睩瑨⁳桯牴⁤敳捲楰瑩潮猠景爠敡捨⁥湴特⸠䥴⁣潶敲猠晲潮瑥湤 剥慣琩Ⱐ扡捫敮搠⡐祴桯温Ⱐ楮晲愯摥灬潹浥湴Ⱐ摯捳Ⱐ慮搠瑥獴献⁕獥⁩琠慳⁡⁢汵数物湴⁴漠捲敡瑥⁦楬敳⁡湤⁷楲攠瑨攠慰瀠瑯来瑨敲⸊ਣ⌣⁔潰⵬敶敬ਊ睡牰楮獩杨琯ૢ钜耠剅䅄䵅⹭搠⌠灲潪散琠潶敲癩敷Ⱐ摥瘠牵渠楮獴牵捴楯湳ૢ钜耠䱉䍅乓䔊鳢钀‮敮瘮數慭灬攠⌠數慭灬攠敮瘠癡牳⁦潲⁬潣慬⁤敶ૢ钜耠摯捳⼠⌠灲潤畣琯獰散⁤潣猠慮搠䵡牫摯睮⁦楬敳ૢ钜耠晲潮瑥湤⼠⌠剥慣琠慰灬楣慴楯渊鳢钀⁢慣步湤⼠⌠偹瑨潮⁁偉…⁷潲步爠獥牶楣敳ૢ钜耠楮晲愯‣⁤潣步爠⼠欸猠⼠摥灬潹浥湴⁳捲楰瑳ૢ钜耠獣物灴猯‣⁨敬灥爠獣物灴猠⡳敥搠䑂Ⱐ牥獥琠敮瘬⁤敶⁨敬灥牳⤊鳢钀⁣椯‣⁃䤯䍄⁰楰敬楮攠捯湦楧猊铢钀⁴敳瑳⼠⌠捲潳猭捵瑴楮朠楮瑥杲慴楯渠⼠攲攠瑥獴猊ਊ⌣⌠䑯捳੤潣猯ਊਊ⌣⌠䙲潮瑥湤੦牯湴敮搯ૢ钜耠灡捫慧攮橳潮ૢ钜耠灵扬楣⼊舠鳢钀⁩湤數⹨瑭氊舠鳢钀⁭慮楦敳琮橳潮ૢ钂⃢钔耠晡癩捯渮楣漊铢钀⁳牣⼊鳢钀⁡獳整猯‣⁩浡来猬⁩捯湳Ⱐ景湴猊鳢钀⁳瑹汥猯ૢ钂⃢钜耠癡物慢汥献捳猊舠鳢钀⁢慳攮捳猊舠鳢钀⁣潭灯湥湴献捳猊舠铢钀⁡捣敳獩扩汩瑹⹣獳ૢ钜耠椱㡮⼠⌠瑲慮獬慴楯渠䩓低猠景爠汯捡汩穡瑩潮ૢ钜耠捯湳瑡湴猯ૢ钂⃢钜耠牯畴敳⹪猊舠铢钀⁵椮橳ૢ钜耠畴楬猯ૢ钂⃢钜耠癡汩摡瑯牳⹪猊舠鳢钀⁦潲浡瑴敲献橳ૢ钂⃢钔耠愱ㅹ⹪猠⌠景捵猠畴楬楴楥猬⁡湮潵湣攠桥汰敲猊鳢钀⁳敲癩捥猯ૢ钂⃢钜耠慰楃汩敮琮橳‣⁷牡灰敲⁦潲⁈呔倠捡汬猬⁴潫敮⁨慮摬楮朊舠鳢钀⁡畴桓敲癩捥⹪猠⌠汯杩測⁬潧潵琬⁴潫敮⁲敦牥獨⁨敬灥牳ૢ钂⃢钜耠獵扳捲楰瑩潮獓敲癩捥⹪猊舠鳢钀⁡湡汹獩獓敲癩捥⹪猠⌠異汯慤⁃卖Ⱐ獵扭楴⁕剌⽳楴敭慰ૢ钂⃢钔耠捨慴卥牶楣攮橳‣⁣桡琠楮瑥牡捴楯湳⁦潲⁵獥爠摡瑡ૢ钜耠桯潫猯ૢ钂⃢钜耠畳敁畴栮橳‣⁡畴栠獴慴攠慮搠杵慲搊舠鳢钀⁵獥䙥瑣栮橳ૢ钂⃢钜耠畳敍潤慬⹪猊舠铢钀⁵獥剥浥浢敲䑥癩捥⹪猊鳢钀⁣潭灯湥湴猯ૢ钂⃢钜耠污祯畴⼊舠舠鳢钀⁎慶䉡爮橳砠⌠慣捥獳楢汥⁮慶ૢ钂⃢钂⃢钜耠䙯潴敲⹪獸ૢ钂⃢钂⃢钔耠卫楰䱩湫⹪獸ૢ钂⃢钜耠畩⼊舠舠鳢钀⁃呁䉵瑴潮⹪獸‣⁰物浡特⽳散潮摡特⽧桯獴⁶慲楡湴猠⡁剉䄩ૢ钂⃢钂⃢钜耠䅣捥獳楢汥䵯摡氮橳砠⌠景捵猠瑲慰Ⱐ牥瑵牮猠景捵猊舠舠鳢钀⁔潡獴⽓瑡瑵獂慮湥爮橳砠⌠慲楡⵬楶攠牥杩潮猊舠舠铢钀⁓灩湮敲⽌潡摥爮橳砊舠鳢钀⁨敲漯ૢ钂⃢钂⃢钔耠䡥牯⹪獸‣⁨敡摬楮攬⁳畢桥慤汩湥Ⱐ䍔䅳ૢ钂⃢钜耠景牭猯ૢ钂⃢钂⃢钜耠䱯杩湆潲洮橳砊舠舠鳢钀⁒敱略獴䥮景䙯牭⹪獸ૢ钂⃢钂⃢钜耠剥煵敳瑄敭潆潲洮橳砊舠舠鳢钀⁓畢獣物灴楯湃慲搮橳砊舠舠鳢钀⁏呐䥮灵琮橳砠⌠獩湧汥ⵦ楥汤⁯爠浵汴椭摩杩琠癡物慮琊舠舠铢钀⁂慣歵灃潤敳䑩獰污礮橳砊舠铢钀⁰慧敳⼊舠鳢钀⁗敬捯浥偡来⹪獸ૢ钂⃢钜耠䱯杩湐慧攮橳砊舠鳢钀⁆潲杯瑐慳獷潲摐慧攮橳砊舠鳢钀⁒敱略獴䥮景偡来⹪獸ૢ钂⃢钜耠剥煵敳瑄敭潐慧攮橳砊舠鳢钀⁓畢獣物灴楯湳偡来⹪獸ૢ钂⃢钜耠䑡獨扯慲摐慧攮橳砠⌠異汯慤⁃卖Ⱐ獵扭楴⁕剌⽳楴敭慰Ⱐ牥獵汴猠獵浭慲礊舠鳢钀⁃桡瑐慧攮橳砠⌠捵獴潭⁣桡琠啉⁴漠煵敲礠畳敲⁤慴愊舠鳢钀⁓整瑩湧獐慧攮橳砠⌠慣捯畮琬′䙁⁭慮慧敭敮琬⁲敭敭扥牥搠摥癩捥猊舠铢钀⁎潴䙯畮摐慧攮橳砊鳢钀⁰慧敳⼠⌠牯畴楮朠浯畮琠灯楮瑳⁩映獥灡牡瑥ૢ钜耠䅰瀮橳砠⌠瑯瀭汥癥氠牯畴楮朠☠灲潶楤敲猊鳢钀⁩湤數⹪獸‣⁡灰⁢潯瑳瑲慰ૢ钔耠瑥獴猯ૢ钜耠畮楴⼠⌠捯浰潮敮琠畮楴⁴敳瑳ૢ钜耠愱ㅹ⼠⌠慵瑯浡瑥搠慣捥獳楢楬楴礠捨散歳 慸攩ૢ钔耠攲支‣⁃祰牥獳 ⁐污祷物杨琠獴畢猊ਊ⌣⌠䉡捫敮搊扡捫敮搯ૢ钜耠灹灲潪散琮瑯浬⁯爠牥煵楲敭敮瑳⹴硴ૢ钜耠⹥湶⹥硡浰汥ૢ钔耠慰瀯ૢ钜耠浡楮⹰礠⼠慰瀮灹‣⁁偉⁳敲癥爠扯潴獴牡瀠⡆慳瑁偉 ⁆污獫⁲散潭浥湤敤⤊鳢钀⁣潮晩朮灹‣⁥湶⁶慲⁨慮摬楮朻⁳散牥瑳ૢ钜耠汯杧楮束捯湦楧⹰礊鳢钀⁲潵瑥猯ૢ钂⃢钜耠慵瑨⹰礠⌠汯杩測′䙁⁥湤灯楮瑳Ⱐ景牧潴⵰慳獷潲搊舠鳢钀⁵獥牳⹰礠⌠灲潦楬攬⁡捣潵湴⁳整瑩湧猊舠鳢钀⁳畢獣物灴楯湳⹰礠⌠灬慮猬⁳畢獣物扥Ⱐ浡湡来ૢ钂⃢钜耠慮慬祳楳⹰礠⌠獵扭楴⁵牬Ⱐ獩瑥浡瀬⁵灬潡搠捳瘬⁡湡汹獩猠獴慴畳ૢ钂⃢钜耠捨慴⹰礠⌠捨慴⁥湤灯楮瑳 灲潭灴⁨慮摬楮本⁣潮瑥硴⁢畩汤敲⤊舠铢钀⁰畢汩挮灹‣⁲敱略獴⵩湦漬⁲敱略獴ⵤ敭漠灵扬楣⁥湤灯楮瑳ૢ钜耠獥牶楣敳⼊舠鳢钀⁡畴桟獥牶楣攮灹‣⁣牥摥湴楡氠癥物晩捡瑩潮Ⱐ獥獳楯渠楳獵慮捥ૢ钂⃢钜耠瑯瑰彳敲癩捥⹰礠⌠呏呐⁳散牥琠来湥牡瑩潮…⁶慬楤慴楯渊舠鳢钀⁯瑰彳敲癩捥⹰礠⌠敭慩氯獭猠佔倠来湥牡瑩潮…⁶慬楤慴楯渊舠鳢钀⁥浡楬彳敲癩捥⹰礠⌠獥湤⁥浡楬猠⡶敲楦楣慴楯測⁏呐Ⱐ湯瑩晩捡瑩潮猩ૢ钂⃢钜耠獭獟獥牶楣攮灹‣⁳敮搠卍匠⡰牯癩摥爠慢獴牡捴楯温ૢ钂⃢钜耠灡来彩湳楧桴彳敲癩捥⹰礠⌠捡汬⁐慧攠䥮獩杨琬⁮潲浡汩穥⁲敳畬瑳ૢ钂⃢钜耠慮慬祳楳彷潲步爮灹‣⁢慣歧牯畮搠瑡獫⁲畮湥爠景爠灡来⁡湡汹獩猊舠铢钀⁣桡瑟獥牶楣攮灹‣⁌䱍⁩湴敧牡瑩潮‫⁲整物敶慬⁦牯洠畳敲⁣潬汥捴楯渊鳢钀⁭潤敬猯ૢ钂⃢钜耠畳敲⹰礠⌠畳敲⁭潤敬⁷牡灰敲⁦潲⁍潮杯⁤潣畭敮瑳ૢ钂⃢钜耠慮慬祳楳彲敳畬琮灹‣⁳捨敭愠景爠獴潲敤⁲敳畬瑳ૢ钂⃢钔耠獵扳捲楰瑩潮⹰礠⌠獵扳捲楰瑩潮⁳瑡瑵猠☠浥瑡摡瑡ૢ钜耠摢⼊舠鳢钀⁭潮杯⹰礠⌠捯湮散瑩潮⁨敬灥爬⁩湤數敳ૢ钂⃢钔耠浩杲慴楯湳⼠潲⁳捲楰瑳⼊鳢钀⁡畴栯ૢ钂⃢钜耠橷琮灹‣⁴潫敮⁣牥慴楯港癡汩摡瑩潮ૢ钂⃢钜耠獥獳楯湟獴潲攮灹‣⁲敭敭扥爭摥癩捥⁴潫敮猊舠铢钀⁰慳獷潲摟畴楬献灹‣⁨慳桥猬⁳慬琊鳢钀⁷潲步牳⼊舠鳢钀⁷潲步爮灹‣⁃敬敲礠⼠剑 ⁢慣歧牯畮搠瑡獫⁲畮湥爊舠铢钀⁴慳歳⼊舠鳢钀⁡湡汹穥彰慧攮灹ૢ钂⃢钔耠扡瑣桟捳癟灲潣敳獯爮灹ૢ钜耠獣桥浡猯‣⁐祤慮瑩挠潲⁍慲獨浡汬潷⁲敱略獴⽲敳灯湳攠獣桥浡猊鳢钀⁵瑩汳⼊舠鳢钀⁶慬楤慴潲献灹ૢ钂⃢钜耠牡瑥彬業楴敲⹰礊舠铢钀⁳散畲楴礮灹‣⁥湣特灴楯渠桥汰敲猬⁋䵓⁷牡灰敲ૢ钔耠瑥獴猯ૢ钜耠畮楴⼊鳢钀⁩湴敧牡瑩潮⼊铢钀⁥㉥⼊ਊ⌣⌠䥮晲愊楮晲愯ૢ钜耠摯捫敲⼊舠鳢钀⁄潣步牦楬攮晲潮瑥湤ૢ钂⃢钜耠䑯捫敲晩汥⹢慣步湤ૢ钂⃢钔耠摯捫敲ⵣ潭灯獥⹹浬‣⁬潣慬⁤敶⁣潭灯獩瑩潮 晲潮瑥湤Ⱐ扡捫敮搬⁭潮杯Ⱐ牥摩猩ૢ钜耠欸猯‣⁭慮楦敳瑳⁦潲⁰牯搊舠鳢钀⁤数汯祭敮瑳⼊舠鳢钀⁳敲癩捥猯ૢ钂⃢钔耠楮杲敳獥猯ૢ钜耠瑥牲慦潲洯‣⁯灴楯湡氠鐠捬潵搠楮晲愠灲潶楳楯湩湧ૢ钜耠湧楮砯⁯爠瑲慥晩欯‣⁲敶敲獥⁰牯硹⁣潮晩杳ૢ钜耠獥捲整猯‣⁧畩摡湣攠⡤潮饴⁳瑯牥⁳散牥瑳⁩渠牥灯⤊铢钀⁣敲瑩晩捡瑥猯‣⁔䱓⁧畩摡湣攊ਊ⌣⌠䑡瑡扡獥…⁃潬汥捴楯湳 䵯湧潄䈩੍潮杯䑂⁃潬汥捴楯湳㨊鳢钀⁵獥牳ૢ钂⃢钔耠笠彩搬⁥浡楬Ⱐ灡獳睯牤䡡獨Ⱐ瑯瑰卥捲整⡥湣特灴敤⤬⁰桯湥Ⱐ浥瑨潤猺孝Ⱐ扡捫異䍯摥猨桡獨敤⤬⁲敭敭扥牄敶楣敳㩛崠紊鳢钀⁡湡汹獩獟牥獵汴猊舠铢钀⁻ 楤Ⱐ畳敲䥤Ⱐ畲氬⁴業敳瑡浰Ⱐ浥瑲楣猺筽Ⱐ浥瑡摡瑡㩻素紊鳢钀⁳畢獣物灴楯湳ૢ钂⃢钔耠笠彩搬⁵獥牉搬⁰污湉搬⁳瑡瑵猬⁰牯癩摥牓畢獣物灴楯湉搬⁮數瑂楬汩湧䑡瑥⁽ૢ钜耠牥煵敳瑳 牥煵敳瑟楮景Ⱐ牥煵敳瑟摥浯⤊铢钀⁳敳獩潮猠⼠瑯步湳 楦⁮敥摥搠景爠摥癩捥⁴潫敮猬⁲敶潣慴楯温ਊਣ⌣⁁偉⁅湤灯楮瑳 䍯湣楳攩੐体吠⽡灩⽡畴栯汯杩渊偏協 慰椯慵瑨⼲晡⽣桡汬敮来੐体吠⽡灩⽡畴栯㉦愯癥物晹੐体吠⽡灩⽡畴栯㉦愯敮牯汬੐体吠⽡灩⽡畴栯㉦愯摩獡扬攊偏協 慰椯慵瑨⽢慣歵瀭捯摥猯来湥牡瑥੐体吠⽡灩⽲敱略獴⵩湦漊偏協 慰椯牥煵敳琭摥浯ੇ䕔 慰椯獵扳捲楰瑩潮猯灬慮猊偏協 慰椯獵扳捲楰瑩潮猯獵扳捲楢攊䝅吠⽡灩⽵獥爯慮慬祳楳੐体吠⽡灩⽵獥爯慮慬祳楳⽳畢浩琊䝅吠⽡灩⽵獥爯慮慬祳楳⽳瑡瑵猯㩪潢䥤੐体吠⽡灩⽣桡琯浥獳慧攊ਊ⌣⌠卥捵物瑹…⁓散牥瑳੅湶楲潮浥湴⁖慲楡扬敳 數慭灬敳⤺ૢ钜耠䵏乇佄䉟啒䤊鳢钀⁊坔当䕃剅吊鳢钀⁓䵔偟啒䰠⼠䕍䅉䱟䅐䥟䭅夊鳢钀⁓䵓彐剏噉䑅剟䭅夊鳢钀⁐䅇䕟䥎卉䝈呟䅐䥟䭅夊鳢钀⁋䵓彋䕙 ⁅乃剙偔䥏也䭅夊铢钀⁓呒䥐䕟䅐䥟䭅夠⡦潲⁳畢獣物灴楯湳⤊ਊ⌣⌠呥獴猠☠允ੴ敳瑳⼊鳢钀⁦牯湴敮搯瑥獴猯畮楴ૢ钜耠晲潮瑥湤⽴敳瑳⽡ㄱ礊鳢钀⁢慣步湤⽴敳瑳⽵湩琊鳢钀⁢慣步湤⽴敳瑳⽩湴敧牡瑩潮ૢ钜耠攲支ૢ钔耠灥牦⽬潡搠瑥獴猊ਊ⌣⌠䍉⽃䐠☠䑥灬潹浥湴੣椯ૢ钜耠灩灥汩湥⹹浬‣⁲畮⁬楮琬⁵湩琠瑥獴猬⁡ㄱ礠捨散歳Ⱐ扵楬搠慲瑩晡捴猊铢钀⁰畢汩獨⁡牴楦慣瑳⁴漠牥杩獴特੄数汯祭敮琠獴慧敳㨊鳢钀⁳瑡杩湧⃢肔⁡畴潭慴敤⁤数汯礠潮⁭敲来⁴漠浡楮ૢ钔耠灲潤畣瑩潮⃢肔⁧慴敤⁤数汯礠睩瑨⁭慮畡氠慰灲潶慬੍潮楴潲楮朠☠汯杧楮机ૢ钜耠䍥湴牡汩穥搠汯杧楮朠⡅䱋⽄慴慤潧⤬⁨敡汴栠捨散歳Ⱐ敲牯爠慬敲瑩湧ૢ钔耠呲慣欠慵瑨⁡湤′䙁⁥癥湴猻⁡汥牴⁯渠慢湯牭慬⁳灩步猊ਊ⌣⌠剅䅄䵅 䑥癥汯灥爠兵楣欠却慲琩੒䕁䑍䔮浤⁳桯畬搠楮捬畤攺ૢ钜耠灲敲敱畩獩瑥猠⡎潤攬⁐祴桯測⁍潮杯Ⱐ剥摩猩ૢ钜耠汯捡氠摥瘠牵渠⡤潣步爭捯浰潳攠異⤊鳢钀⁳整瑩湧⁥湶楲潮浥湴⁶慲猠⠮敮瘠數慭灬攩ૢ钜耠牵湮楮朠瑥獴猠⡦牯湴敮搠⼠扡捫敮搩ૢ钔耠桯眠瑯⁳敥搠獡浰汥⁤慴愠☠捲敡瑥⁴敳琠畳敲⁷楴栠㉆䄠敮慢汥搊ਊ㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽੆䥌䔺⁗慲灉湳楧桴‭″‭⁌潧楮⁐慧攠☠䅵瑨敮瑩捡瑩潮⁆汯睳⹭搊偁呈㨠ⸯ摯捳⽗慲灉湳楧桴‭″‭⁌潧楮⁐慧攠☠䅵瑨敮瑩捡瑩潮⁆汯睳⹭搊呙偅㨠䵡牫摯睮੓䥚䔺‱㐬㈴㔠批瑥猊㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽ਊ⌠㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽⁤潣猯坡牰䥮獩杨琠ⴠ㌠ⴠ䱯杩渠偡来…⁁畴桥湴楣慴楯渠䙬潷献浤‽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴊⌣⌠䱏䝉也偁䝅⹭搠鐠坡牰䥮獩杨琠䱯杩渠偡来…⁁畴桥湴楣慴楯渠䙬潷猊ਣ⌣⌠偵牰潳攊周楳⁤潣畭敮琠楳⁴桥⁰牯摵捴⁡湤⁩浰汥浥湴慴楯渠獰散楦楣慴楯渠景爠瑨攠坡牰䥮獩杨琠䱯杩渠灡来⁡湤⁡汬⁡獳潣楡瑥搠慵瑨敮瑩捡瑩潮⁦汯睳Ⱐ楮捬畤楮朠呷濢肑䙡捴潲⁁畴桥湴楣慴楯渠⠲䙁⤠批⁔佔倠⡁畴桥湴楣慴潲⤬⁅浡楬⁏呐Ⱐ慮搠卍匠佔倮⁉琠捯湴慩湳⁤整慩汥搠畳敲⁦汯睳Ⱐ啉⁣潮瑥湴⁡湤⁭楣牯捯灹Ⱐ慣捥獳楢楬楴礠牥煵楲敭敮瑳Ⱐ扡捫敮搠敮摰潩湴⁲敳灯湳楢楬楴楥猬⁳散畲楴礠牥捯浭敮摡瑩潮猬⁥牲潲⁭敳獡来猬⁑䄠捨散歬楳琬⁴敬敭整特⁥癥湴猬⁡湤⁥摧攭捡獥⁨慮摬楮朮⁎漠業灬敭敮瑡瑩潮⁣潤攠楳⁩湣汵摥搮ਊ⌣⌣⁓捯灥੃潶敲猺ਭ⁌潧楮⁰慧攠啘⁡湤⁣潮瑥湴ਭ′䙁⁣桡汬敮来⁦汯睳 呏呐Ⱐ䕭慩氠佔倬⁓䵓⁏呐⤊ⴠ㉆䄠敮牯汬浥湴⁡湤⁭慮慧敭敮琠晬潷猊ⴠ䉡捫異⁣潤敳Ⱐ牥捯癥特Ⱐ慮搠景牧潴⵰慳獷潲搠楮瑥牡捴楯湳ਭ⁒敭敭扥爭摥癩捥⁢敨慶楯爊ⴠ䕲牯爠桡湤汩湧Ⱐ慣捥獳楢楬楴礬⁳散畲楴礬⁡湤⁑䄊ਭⴭਊ⌣⌠ㄩ⁈楧栭汥癥氠灡来⁬楳琊⌣⌣⁐慧敳⽖楥睳ਭ⁌潧楮⁐慧攠⡰物浡特⤊ⴠ㉆䄠䍨慬汥湧攠⡭潤慬⁯爠摥摩捡瑥搠灡来⤊ⴠ䙯牧潴⁐慳獷潲搠⡲敳整⁲敱略獴…⁲敳整⁣潮晩牭慴楯温ਭ′䙁⁅湲潬汭敮琠⼠䵡湡来′䙁 䅣捯畮琠卥瑴楮杳⤊ⴠ䉡捫異⁃潤敳⁄楳灬慹 ⁒敧敮敲慴攊ⴠ㉆䄠剥捯癥特 ⁓異灯牴⁣潮瑡捴⁦汯眊ਭⴭਊ⌣⌠㈩⁋敹⁧潡汳…⁮潮ⵦ畮捴楯湡氠牥煵楲敭敮瑳ਭ⁆慳琬⁡捣敳獩扬攠汯杩渠晬潷⁷楴栠浩湩浡氠晲楣瑩潮⸊ⴠ却牯湧⁳散畲楴示⁥湣特灴敤⁳散牥瑳Ⱐ獨潲琭汩癥搠佔偳Ⱐ牡瑥⵬業楴楮本⁳散畲攠獥獳楯渠捯潫楥献ਭ⁓異灯牴⁴桲敥′䙁⁭整桯摳㨠䅵瑨敮瑩捡瑯爠⡔佔倩Ⱐ䕭慩氠佔倬⁡湤⁓䵓⁏呐⸊ⴠ䍬敡爠浩捲潣潰礠瑯⁲敤畣攠捯湦畳楯渠⡭慳步搠捯湴慣琠楮景Ⱐ呔䰠瑩浥牳Ⱐ桥汰晵氠敲牯牳⤮ਭ⁆畬氠步祢潡牤⁡湤⁳捲敥渭牥慤敲⁡捣敳獩扩汩瑹⸊ⴠ偲潶楤攠牥捯癥特⁯灴楯湳 扡捫異⁣潤敳Ⱐ獵灰潲琩⁷楴桯畴⁷敡步湩湧⁳散畲楴礮ਊⴭⴊਣ⌣″⤠偲業慲礠畳敲⁦汯睳 獴数ⵢ礭獴数⤊ਣ⌣⌠㌮ㄠ䱯杩渠晬潷 捲敤敮瑩慬⁶敲楦楣慴楯渠⬠捯湤楴楯湡氠㉆䄩਱⸠啳敲⁮慶楧慴敳⁴漠䱯杩渠灡来⸊㈮⁕獥爠敮瑥牳⁅浡楬⁡湤⁐慳獷潲搮ਲ਼⸠啳敲⁯灴楯湡汬礠捨散歳•剥浥浢敲⁴桩猠摥癩捥⁦潲″〠摡祳∮਴⸠啳敲⁣汩捫猠鱌潧⁩滢肝⸊㔮⁂慣步湤⁶慬楤慴敳⁣牥摥湴楡汳㨊†‭⁉映楮癡汩携⁲整畲渠来湥物挠敲牯爠⡤漠湯琠牥癥慬⁡捣潵湴⁥硩獴敮捥⤮ਠ†ⴠ䥦⁶慬楤⁡湤′䙁⁮潴⁥湡扬敤㨠楳獵攠獥獳楯渠瑯步港捯潫楥⃢蚒⁲敤楲散琠瑯⁄慳桢潡牤⸊†‭⁉映癡汩搠慮搠㉆䄠敮慢汥携⁲敳灯湤⁷楴栠㉆䄠牥煵楲敤⁳瑡瑵猠鈠獨潷′䙁⁃桡汬敮来⁶楥眮ਸ਼⸠佮′䙁⁳畣捥獳㨠楳獵攠獥獳楯渠瑯步港捯潫楥 䡴瑰佮汹Ⱐ卥捵牥⤬⁡湤⁡灰汹⃢肜牥浥浢敲⁤敶楣既肝⁩映獥汥捴敤⸊㜮⁏渠牥灥慴敤⁦慩汵牥猺⁡灰汹⁴桲潴瑬楮术汯捫潵琬⁳桯眠牥捯癥特⁯灴楯湳⸊੕堠湯瑥猺ਭ⁋敥瀠瑨攠楮楴楡氠汯杩渠獩湧汥ⵣ潬畭渠慮搠景捵獥搮ਭ⁁晴敲⁳畣捥獳晵氠灡獳睯牤⁶敲楦楣慴楯測⁤漠湯琠灲攭晩汬⁯爠慵瑯⵩獳略⁳敳獩潮⁷楴桯畴′䙁⁶敲楦楣慴楯渮ਭ⁓桯眠浡獫敤⁣潮瑡捴 攮朮Ⱐ敭慩氠既肢ꋢ肢䁤潭慩渮捯洬⁰桯湥‫ㄠ⣢肢ꋢ肢⤠㔵㗢肑ㄲ㌴⤠睨敮⁩湤楣慴楮朠睨敲攠捯摥⁷慳⁳敮琮ਊⴭⴊਣ⌣⌠㌮㈠㉆䄠䍨慬汥湧攠晬潷⃢肔⁣潭浯渠獨敬氊⡕獥搠景爠呏呐Ⱐ䕭慩氠佔倬⁓䵓⁏呐⤊ㄮ⁐牥獥湴′䙁⁃桡汬敮来⁳捲敥港浯摡氮ਠ†ⴠ呩瑬攺⃢肜呷濢肑䙡捴潲⁁畴桥湴楣慴楯滢肝ਠ†ⴠ䑥獣物灴楯渺⃢肜䕮瑥爠瑨攠捯摥⁦牯洠祯畲⁁畴桥湴楣慴潲⁡灰⁯爠瑨攠捯摥⁷攠獥湴⁴漠祯畲⁥浡楬⽰桯湥⻢肝ਠ†ⴠ偲潭楮敮琠楮灵琠景爠瑨攠癥物晩捡瑩潮⁣潤攮ਠ†ⴠ卵扭楴⁢畴瑯渺⃢肜噥物晹鴮ਠ†ⴠ卥捯湤慲礠慣瑩潮猺ਠ††ⴠ鱒敳敮搠捯摥鴠⡦潲⁅浡楬⽓䵓⤊††‭⃢肜啳攠愠摩晦敲敮琠浥瑨潤鴠⡩映浵汴楰汥⁭整桯摳⁥湲潬汥搩ਠ††ⴠ鱕獥⁡⁢慣歵瀠捯摥鴊††‭⃢肜䍡湣敬 ⁒整畲渠瑯⁬潧楮鴊㈮⁁捣数琠捯浭潮⁩湰畴⁢敨慶楯牳㨊†‭⁁汬潷⁰慳瑥⸊†‭⁔物洠睨楴敳灡捥⸊†‭⁁捣数琠湵浢敲猭潮汹⁦潲⁮畭敲楣⁏呐献ਲ਼⸠佮⁳畣捥獳⃢蚒⁩獳略⁳敳獩潮⁴潫敮⁡湤⁲敤楲散琮਴⸠佮⁦慩汵牥⃢蚒⁳桯眠慮⁡捣敳獩扬攠敲牯爻⁡晴敲⁎⁦慩汵牥猬⁴桲潴瑬攠潲⁬潣欮ਊ䅣捥獳楢楬楴示ਭ⁏呐⁩湰畴⁨慳⁡物愭污扥氺⃢肜呷漭晡捴潲⁡畴桥湴楣慴楯渠捯摥鴮ਭ⁕獥⁡物愭汩癥⁲敧楯湳⁦潲⁤祮慭楣⁭敳獡来猠⡣潤攠獥湴Ⱐ捯摥⁥硰楲敤Ⱐ牡瑥⁬業楴猩⸊ⴠ䵯癥⁦潣畳⁴漠瑨攠佔倠楮灵琠異潮⁤楡汯朠潰敮⁡湤⁷桥渠湥眠捯摥⁩猠獥湴⸊ਭⴭਊ⌣⌣″⸳⁔佔倠⡁畴桥湴楣慴潲⁡灰⤠捨慬汥湧攊ㄮ⁁晴敲⁰慳獷潲搠癥物晩捡瑩潮Ⱐ楦⁁畴桥湴楣慴潲⁩猠瑨攠獥汥捴敤⁭整桯携ਠ†ⴠ偲潭灴㨠鱏灥渠祯畲⁁畴桥湴楣慴潲⁡灰⁡湤⁥湴敲⁴桥‶酤楧楴⁣潤攮鴊†‭⁎漠捯摥⁩猠獥湴⁢礠獥牶敲㬠畳敲⁳異灬楥猠瑨攠捯摥⁦牯洠瑨敩爠摥癩捥⸊㈮⁖敲楦礠呏呐⁡条楮獴⁳瑯牥搠獥捲整 慬汯眠獭慬氠瑩浥⁳步眩⸊㌮⁏渠牥灥慴敤⁦慩汵牥猬⁳畧来獴⁡汴敲湡瑥⁭整桯摳⁯爠扡捫異⁣潤敳⸊੓散畲楴礠湯瑥㨊ⴠ噡汩摡瑥⁣潤敳⁳敲癥爭獩摥⁵獩湧⁩湤畳瑲礠獴慮摡牤⁔佔倠⡒䙃‶㈳㠩⁨慮摬楮朮ਊⴭⴊਣ⌣⌠㌮㐠䕭慩氠佔倠捨慬汥湧攊ㄮ⁁晴敲⁰慳獷潲搠癥物晩捡瑩潮⁯爠敮牯汬浥湴Ⱐ獥牶敲⁳敮摳⁡⁴業攭汩浩瑥搠湵浥物挠捯摥⁴漠瑨攠畳敲饳⁥浡楬⸊㈮⁄楳灬慹⁡⁭敳獡来㨠鱁⁶敲楦楣慴楯渠捯摥⁷慳⁳敮琠瑯⁥ꋢ肢ꉀ摯浡楮⹣潭⸠䍯摥⁥硰楲敳⁩渠㔺〰⻢肝ਲ਼⸠偲潶楤攠鱒敳敮搠捯摥鴠睩瑨⁲慴攠汩浩瑳⁡湤⁣潵湴摯睮⁵湴楬⁮數琠慬汯睥搠牥獥湤⸊㐮⁏渠癥物晹⁳畣捥獳⃢蚒⁣潮瑩湵攠瑯⁳敳獩潮⁩獳畡湣攮ਊ剡瑥⁬業楴楮机ਭ⁄敦慵汴㨠慬汯眠愠牥獥湤⁥癥特″モ肓㘰⁳散潮摳㬠浡砠堠慴瑥浰瑳⁰敲⁨潵爠⡣潮晩杵牡扬攩⸊ਭⴭਊ⌣⌣″⸵⁓䵓⁏呐⁣桡汬敮来਱⸠䅦瑥爠灡獳睯牤⁶敲楦楣慴楯渠潲⁥湲潬汭敮琬⁳敲癥爠獥湤猠愠瑩浥⵬業楴敤⁮畭敲楣⁣潤攠瑯⁴桥⁵獥狢肙猠灨潮攠湵浢敲⸊㈮⁕䤠摩獰污祳⁭慳步搠灨潮攠慮搠呔䰬⁷楴栠鱒敳敮搠捯摥鴠慮搠鱕獥⁡⁤楦晥牥湴⁭整桯擢肝⁯灴楯湳⸊㌮⁏渠癥物晹⁳畣捥獳⃢蚒⁩獳略⁳敳獩潮⸊੓散畲楴礠湯瑥㨊ⴠ剥捯浭敮搠呏呐⁡猠獴牯湧敲⁯灴楯渻⁳桯眠楮景牭慴楯湡氠浩捲潣潰礠慢潵琠卍匠物獫猠⡓䥍⁳睡瀩⸊ਭⴭਊ⌣⌠㐩′䙁⁅湲潬汭敮琠☠䵡湡来浥湴⁦汯睳ਊ⌣⌣‴⸱⁅湲潬汭敮琠潶敲癩敷ਭ⁌潣慴楯渺⁓整瑩湧猠鈠卥捵物瑹⃢蚒⁔睯酆慣瑯爠䅵瑨敮瑩捡瑩潮ਭ⁓瑥灳㨊†ㄮ⁕獥爠獥汥捴猠浥瑨潤⡳⤠瑯⁥湲潬氺⁁畴桥湴楣慴潲 呏呐⤬⁅浡楬Ⱐ卍匮ਠ′⸠䙯爠敡捨⁳敬散瑥搠浥瑨潤Ⱐ牥煵楲攠癥物晩捡瑩潮⁢敦潲攠浡牫楮朠慳⁡捴楶攮ਠ″⸠䅦瑥爠慴⁬敡獴⁯湥⁭整桯搠癥物晩敤Ⱐ慬汯眠来湥牡瑩潮⁯映䉡捫異⁃潤敳⸊†㐮⁓桯眠汩獴⁯映慣瑩癥⁭整桯摳⁷楴栠污獴⵵獥搠瑩浥獴慭灳⸊ਣ⌣⌠㐮㈠䅵瑨敮瑩捡瑯爠⡔佔倩⁥湲潬汭敮琠獴数猊ㄮ⁓桯眠兒⁰慹汯慤 兒⁣潤攩⁡湤⁰污楮⁳散牥琠獴物湧 扯瑨⤮ਲ⸠偲潶楤攠慬琠瑥硴⁦潲⁑删慮搠愠灬慩湴數琠獥捲整⁦潲⁵獥牳⁷桯⁣慮湯琠獣慮⸊㌮⁒敱畩牥⁴桥⁵獥爠瑯⁣潮晩牭⁢礠敮瑥物湧⁡⁣畲牥湴⁔佔倠捯摥⁦牯洠瑨敩爠慰瀮਴⸠佮⁳畣捥獳晵氠癥物晩捡瑩潮⃢蚒⁭慲欠呏呐⁭整桯搠慣瑩癥⸊੍楣牯捯灹㨊ⴠ鱓捡渠瑨楳⁑删捯摥⁷楴栠祯畲⁁畴桥湴楣慴潲⁡灰⸠䥦⁹潵⁣慮湯琠獣慮Ⱐ捯灹⁴桩猠捯摥㨠塘塘塘⻢肝ਭ⁑删慬琠瑥硴㨠鱑删捯摥⁴漠慤搠坡牰䥮獩杨琠瑯⁹潵爠慵瑨敮瑩捡瑯爠慰瀮⁉映祯甠捡湮潴⁳捡測⁣潰礠瑨楳⁣潤攺⁘塘塘堮鴊ਣ⌣⌠㐮㌠䕭慩氠敮牯汬浥湴਱⸠卥湤⁡⁯湥⵴業攠癥物晩捡瑩潮⁣潤攠瑯⁴桥⁵獥狢肙猠敭慩氮ਲ⸠䅳欠畳敲⁴漠敮瑥爠捯摥⁩渠瑨攠啉⁴漠捯湦楲洮ਲ਼⸠佮⁳畣捥獳⃢蚒⁥浡楬⁭整桯搠慣瑩癥⸊ਣ⌣⌠㐮㐠卍匠敮牯汬浥湴਱⸠䅳欠景爠灨潮攠湵浢敲 䔮ㄶ㐠癡汩摡瑥搩㬠楮捬畤攠捯畮瑲礠捯摥⁕䤮ਲ⸠卥湤⁶敲楦楣慴楯渠卍匠慮搠牥煵楲攠敮瑲礮ਲ਼⸠佮⁳畣捥獳⃢蚒⁓䵓⁭整桯搠慣瑩癥⸊ਣ⌣⌠㐮㔠䉡捫異⁣潤敳⁧敮敲慴楯渊ⴠ䅦瑥爠敮慢汩湧′䙁Ⱐ来湥牡瑥⁡⁳整 攮朮Ⱐ㄰⤠潦⁳楮杬攭畳攠扡捫異⁣潤敳⸊ⴠ卨潷⁴桥洠潮捥⁷楴栠獴牯湧⁣潰礠瑯⁳慶攠潦晬楮攮ਭ⁐牯癩摥⃢肜䑯睮汯慤鴠慮搠鱃潰秢肝⁯灴楯湳⁡湤⁲敱畩牥⁡⁣潮晩牭慴楯渠捬楣欠⡥⹧⸬⃢肜䤠桡癥⁳慶敤⁴桥獥⁣潤敳鴩⁴漠摩獭楳献ਊ䵡湡来浥湴㨊ⴠ偲潶楤攠慢楬楴礠瑯⁲敧敮敲慴攠⡩湶慬楤慴敳⁰物潲⁣潤敳⤮ਭ⁓桯眠瑩浥獴慭瀠潦⁬慳琠来湥牡瑩潮⸊ਭⴭਊ⌣⌠㔩⁆潲杯琠灡獳睯牤…⁒散潶敲礠晬潷猊ਣ⌣⌠㔮ㄠ䙯牧潴⁰慳獷潲搠⡩湩瑩慬⤊ㄮ⁕獥爠牥煵敳瑳⁰慳獷潲搠牥獥琠批⁥湴敲楮朠敭慩氮ਲ⸠卥湤⁳散畲攠灡獳睯牤⁲敳整⁬楮欠瑯⁥浡楬⁷楴栠獨潲琠呔䰮ਲ਼⸠佮⁬楮欠捬楣欬⁡汬潷⁵獥爠瑯⁳整⁡⁮敷⁰慳獷潲搮ਊ㉆䄠捯湳楤敲慴楯湳㨊ⴠ䅦瑥爠愠灡獳睯牤⁲敳整Ⱐ楦′䙁⁩猠敮慢汥搬⁲敱畩牥′䙁⁡琠湥硴⁬潧楮⸊ⴠ䙯爠桩杨⵲楳欠捯湴數瑳Ⱐ牥煵楲攠慤摩瑩潮慬⁶敲楦楣慴楯渠摵物湧⁲敳整 攮朮Ⱐ敭慩氠⬠癥物晩捡瑩潮⁣潤攩⸊ਣ⌣⌠㔮㈠剥捯癥特⁷桥渠慬氠㉆䄠浥瑨潤猠慲攠汯獴਱⸠偲潶楤攠鱉⁤潮饴⁨慶攠慣捥獳⁴漠浹′䙁⁭整桯摳鴠潰瑩潮⁷桩捨⁳瑡牴猠牥捯癥特⸊㈮⁒潵瑥⁴漠愠摯捵浥湴敤⁳異灯牴⽲散潶敲礠灡瑨⁲敱畩物湧⁩摥湴楴礠癥物晩捡瑩潮 浡湵慬⁰牯捥獳⤮ਲ਼⸠剥捯牤⁡湤⁬潧⁲散潶敲礠牥煵敳瑳㬠湯瑩晹⁵獥爠批⁥浡楬⁷桥渠牥捯癥特⁣潭灬整敤⸊㐮⁄漠湯琠慵瑯浡瑥⁢祰慳猠潦′䙁⁷楴桯畴⁲潢畳琠癥物晩捡瑩潮⸊ਭⴭਊ⌣⌠㘩⁒敭敭扥爭摥癩捥⁢敨慶楯爊ⴠ偲潶楤攠愠鱒敭敭扥爠瑨楳⁤敶楣攠景爠㌰⁤慹珢肝⁣桥捫扯砠潮⁬潧楮⸊ⴠ䥭灬敭敮瑡瑩潮⁣潮捥灴㨊†ⴠ䥦⁳敬散瑥搬⁳整⁡⁲敶潫慢汥⁬潮札汩癥搠摥癩捥⁴潫敮⁴楥搠瑯⁤敶楣攠晩湧敲灲楮琮ਠ‭⁏渠獵扳敱略湴⁬潧楮猠晲潭⁲敭敭扥牥搠摥癩捥Ⱐ摯⁮潴⁲敱畩牥′䙁⁦潲⁴桥⁲敭敭扥爠睩湤潷⸊†ⴠ䅬汯眠畳敲⁴漠癩敷⁡湤⁲敶潫攠牥浥浢敲敤⁤敶楣敳⁩渠䅣捯畮琠卥瑴楮杳⸊ⴠ卥捵物瑹㨊†ⴠ呯步湳⁭畳琠扥⁲敶潫慢汥⁡湤⁳瑯牥搠獥捵牥汹⸊†ⴠ䍯湳楤敲⁳桯牴敮楮朠潲⁲敱畩物湧⁲攭㉆䄠景爠桩杨⵲楳欠慣瑩潮献ਊⴭⴊਣ⌣‷⤠䑩獡扬攠㉆䄠⼠剥浯癥⁭整桯搠晬潷ਭ⁒敱畩牥⁲攭慵瑨敮瑩捡瑩潮⁦潲⁤楳慢汩湧⁡⁭整桯搠⡰慳獷潲搠⬠㉆䄩⸊ⴠ卨潷⁣汥慲⁷慲湩湧猠慢潵琠牥浯癩湧⁡⁭整桯搠慮搠灲潭灴⁴漠捯湦楲洮ਭ⁌潧⁴桥⁥癥湴⁡湤⁳敮搠湯瑩晩捡瑩潮⁥浡楬⁷桥渠㉆䄠捨慮来猠慲攠浡摥⸊ਭⴭਊ⌣⌠㠩⁅牲潲⁭敳獡来猠☠浩捲潣潰礠⡲散潭浥湤敤⁴數琩ਭ⁉湶慬楤⁣牥摥湴楡汳 来湥物挩㨠鱉湶慬楤⁥浡楬⁯爠灡獳睯牤⸠偬敡獥⁴特⁡条楮⻢肝ਭ⁐慳獷潲搠獨潷⽨楤攠慲楡⵬慢敬猺⃢肜卨潷⁰慳獷潲擢肝Ⱐ鱈楤攠灡獳睯牤鴊ⴠ㉆䄠捯摥⁩湶慬楤㨠鱖敲楦楣慴楯渠捯摥⁩湣潲牥捴⸠偬敡獥⁴特⁡条楮⻢肝ਭ′䙁⁣潤攠數灩牥携⃢肜周楳⁣潤攠桡猠數灩牥搮⁒敱略獴⁡⁮敷⁣潤攮鴊ⴠ剥獥湤⁲慴攠汩浩琺⃢肜奯甠捡渠牥煵敳琠慮潴桥爠捯摥⁩渠㐵⁳散潮摳⻢肝ਭ⁁捣潵湴⁬潣步携⃢肜呯漠浡湹⁦慩汥搠慴瑥浰瑳⸠偬敡獥⁴特⁡条楮⁩渠ㄵ⁭楮畴敳⁯爠牥獥琠祯畲⁰慳獷潲搮鴊ⴠ䉡捫異⁣潤攠畳敤㨠鱂慣歵瀠捯摥⁡捣数瑥搮⁔桩猠捯摥⁣慮湯琠扥⁵獥搠慧慩渮鴊ⴠ㉆䄠摩獡扬敤⁣潮晩牭慴楯渺⃢肜呷濢肑晡捴潲⁡畴桥湴楣慴楯渠桡猠扥敮⁤楳慢汥搠景爠祯畲⁡捣潵湴⻢肝ਊ䅣捥獳楢楬楴示⁕獥⁲潬攽≡汥牴∠景爠桩杨⵳敶敲楴礠敲牯牳⁡湤⁡物愭汩癥⁲敧楯湳⁦潲⁳瑡瑵猠異摡瑥献ਊⴭⴊਣ⌣‹⤠䅣捥獳楢楬楴礠牥煵楲敭敮瑳 浵獴⵨慶敳⤊ⴠ卥浡湴楣⁈呍䰠污湤浡牫猠慮搠景牭⁬慢敬献ਭ⁏呐⁩湰畴㨊†ⴠ偲敦敲⁳楮杬攭晩敬搠楮灵琠慣捥灴楮朠晵汬⁣潤攠⡢整瑥爠景爠慳獩獴楶攠瑥捨⤬⁯爠楦⁭畬瑩ⵦ楥汤⁤楧楴猠畳敤Ⱐ敮獵牥⁰牥摩捴慢汥⁦潣畳⁢敨慶楯爠慮搠䅒䥁⁬慢敬献ਭ⁓捲敥渠牥慤敲⁡湮潵湣敭敮瑳㨊†ⴠ啳攠慲楡⵬楶攠景爠鱃潤攠獥湴鴬⃢肜䍯摥⁥硰楲敤鴬⃢肜噥物晩捡瑩潮⁳畣捥獳晵氯晡楬敤鴮ਠ‭⁐牯癩摥⁡汴⁴數琠慮搠灬慩渭獥捲整⁦慬汢慣欠景爠兒⁣潤敳⸊ⴠ䭥祢潡牤⁮慶楧慴楯渺ਠ‭⁌潧楣慬⁴慢⁯牤敲⁡湤⁶楳楢汥⁨楧栭捯湴牡獴⁦潣畳⁩湤楣慴潲献ਠ‭⁁汬⁩湴敲慣瑩癥⁣潮瑲潬猠牥慣桡扬攠批⁫敹扯慲搠潮汹⸊ⴠ䵯瑩潮㨊†ⴠ剥獰散琠灲敦敲猭牥摵捥搭浯瑩潮 湯⁭慮摡瑯特⁡湩浡瑩潮猩⸊ⴠ䍯汯爠捯湴牡獴㨊†ⴠ䕮獵牥⁡汬⁴數琠慮搠景捵猠楮摩捡瑯牳⁭敥琠坃䅇⁁䄯䅁䄮ਭ⁆潲浳㨊†ⴠ䕡捨⁩湰畴⁭畳琠桡癥⁡獳潣楡瑥搠污扥氠慮搠慲楡ⵤ敳捲楢敤批⁬楮歩湧⁴漠敲牯爯桥汰⁴數琮ਭ⁆潣畳⁭慮慧敭敮琺ਠ‭⁏渠浯摡氠潰敮Ⱐ浯癥⁦潣畳⁩湴漠浯摡氠慮搠瑲慰⁦潣畳⁵湴楬⁣汯獥搮ਠ‭⁁晴敲⁡捴楯渠捯浰汥瑥猬⁲整畲渠景捵猠瑯⁬潧楣慬⁥汥浥湴⸊ਭⴭਊ⌣⌠㄰⤠䉡捫敮搠敮摰潩湴猠⡳畧来獴敤⁲敳灯湳楢楬楴楥猠鐠湡浥猠潮汹⤊ⴠ偏協 慰椯慵瑨⽬潧楮⃢肔⁶慬楤慴攠捲敤敮瑩慬猻⁩湤楣慴攠㉆䄠牥煵楲敤⁯爠楳獵攠獥獳楯渮ਭ⁐体吠⽡灩⽡畴栯㉦愯捨慬汥湧攠鐠捲敡瑥⁡湤 景爠䕭慩氯卍匩⁳敮搠佔倻⁥湦潲捥⁲慴攠汩浩瑳⸊ⴠ偏協 慰椯慵瑨⼲晡⽶敲楦礠鐠癥物晹⁣潤攠⡔佔倬⁅浡楬Ⱐ卍匬⁯爠扡捫異⁣潤攩⁡湤⁩獳略⁳敳獩潮⁴潫敮⸊ⴠ偏協 慰椯慵瑨⼲晡⽥湲潬氠鐠獴慲琠敮牯汬浥湴 牥瑵牮⁔佔倠獥捲整⁯爠獥湤⁶敲楦楣慴楯渠瑯⁥浡楬⽳浳⤮ਭ⁐体吠⽡灩⽡畴栯㉦愯摩獡扬攠鐠摩獡扬攠愠浥瑨潤 牥煵楲攠牥ⵡ畴桥湴楣慴楯温⸊ⴠ偏協 慰椯慵瑨⽢慣歵瀭捯摥猯来湥牡瑥⃢肔⁧敮敲慴攠慮搠牥瑵牮⁢慣歵瀠捯摥猠⡰牥獥湴⁯湣攩⸊ⴠ偏協 慰椯慵瑨⽦潲杯琭灡獳睯牤⃢肔⁳敮搠灡獳睯牤⁲敳整⁬楮欠瑯⁥浡楬⸊ⴠ偏協 慰椯慵瑨⽰慳獷潲搭牥獥琠鐠獥琠湥眠灡獳睯牤 捯湳畭攠牥獥琠瑯步温⸊੉浰汥浥湴慴楯渠杵楤慮捥㨊ⴠ䅬氠敮摰潩湴猠浵獴⁢攠獥牶敤⁯癥爠䡔呐匮ਭ⁕獥⁳瑲潮朠獥牶敲⵳楤攠癡汩摡瑩潮⁡湤⁥湦潲捥⁲慴攠汩浩瑳⁡湤⁡瑴敭灴⁣潵湴敲献ਊⴭⴊਣ⌣‱ㄩ⁓散畲楴礠扥獴⁰牡捴楣敳…⁰慲慭整敲猊ⴠ卥捲整猯獴潲慧攺ਠ‭⁓瑯牥⁔佔倠獨慲敤⁳散牥瑳⁥湣特灴敤⁡琠牥獴⸊†ⴠ却潲攠佔偳⁯湬礠慳⁥灨敭敲慬⁨慳桥搠瑯步湳⁷楴栠呔䰻⁮敶敲⁰污楮瑥硴⸊†ⴠ䡡獨⁯爠敮捲祰琠扡捫異⁣潤敳⸊ⴠ佔倠灡牡浥瑥牳 牥捯浭敮摥搠摥晡畬瑳⤺ਠ‭⁔佔债‶⁤楧楴猬″〭獥捯湤⁤敦慵汴⁷楮摯眻⁡捣数琠슱ㄠ楮瑥牶慬⁩映湥敤敤⁷楴栠汯杧楮朮ਠ‭⁅浡楬⽓䵓⁏呐⁔呌㨠㗢肓㄰⁭楮畴敳⸊†ⴠ剥獥湤⁣潯汤潷渺″モ肓㘰⁳散潮摳㬠浡砠獥湤猠灥爠桯畲⁣潮晩杵牡扬攮ਠ‭⁖敲楦楣慴楯渠慴瑥浰瑳⁰敲⁣潤攺⁥⹧⸬‵⁢敦潲攠瑥浰潲慲礠扬潣欮ਭ⁓敳獩潮猺ਠ‭⁕獥⁈瑴灏湬礬⁓散畲攠捯潫楥猠睩瑨⁰牯灥爠卡浥卩瑥⁳整瑩湧猠潲⁳散畲攠慣捥獳⁴潫敮献ਠ‭⁌業楴⁳敳獩潮⁬楦整業攻⁩浰汥浥湴⁲敦牥獨⁴潫敮⁲潴慴楯渠楦⁡灰汩捡扬攮ਭ⁒慴攠汩浩瑩湧⁡湤⁬潣歯畴㨊†ⴠ䱯捫⁯爠瑨牯瑴汥⁡晴敲⁎⁦慩汥搠慴瑥浰瑳 攮朮Ⱐ㔩Ⱐ數灯湥湴楡氠扡捫潦映瑨敲敡晴敲⸊ⴠ䱯杧楮机ਠ‭⁌潧⁡畴栠敶敮瑳 獵捣敳猯晡楬畲攬′䙁⁥湲潬氯摩獡扬攬⁢慣歵瀠来湥牡瑩潮⤠睩瑨⁉倬⁴業敳瑡浰Ⱐ摥癩捥⸊ⴠ卍匠捡癥慴㨊†ⴠ坡牮⁵獥牳⁡扯畴⁓䵓⁲楳欠⡓䥍⁳睡瀩⁡湤⁲散潭浥湤⁁畴桥湴楣慴潲⸊ⴠ偲楶慣礠☠捯浰汩慮捥㨊†ⴠ䡡湤汥⁰桯湥⽥浡楬⁰敲⁇䑐刯䍃偁⁲敱畩牥浥湴猻⁫敥瀠浩湩浡氠灥牳潮慬汹⁩摥湴楦楡扬攠楮景⸊ਭⴭਊ⌣⌠ㄲ⤠允…⁴敳瑩湧⁣桥捫汩獴ੁ畴桥湴楣慴楯渠晵湣瑩潮慬⁴敳瑳㨊ⴠ䱯杩渠睩瑨⁮漠㉆䄠敮慢汥搮ਭ⁌潧楮⁷楴栠呏呐Ⱐ䕭慩氠佔倬⁓䵓⁏呐⁥湡扬敤⸊ⴠ䕮牯汬浥湴⁦汯睳⁦潲⁔佔倬⁅浡楬Ⱐ卍匮ਭ⁂慣歵瀠捯摥猺⁧敮敲慴楯測⁵獥Ⱐ牥来湥牡瑩潮⸊ⴠ䙯牧潴⁰慳獷潲搠睩瑨′䙁⁥湡扬敤⁡湤⁤楳慢汥搠獣敮慲楯献ਭ⁄楳慢汥′䙁⁡湤⁥湳畲攠牥ⵡ畴桥湴楣慴楯渠牥煵楲敤⸊ⴠ剥浥浢敲ⵤ敶楣攺⁡獳敲琠牥浥浢敲敤⁢敨慶楯爠慮搠牥癯捡瑩潮⸊ੁ捣敳獩扩汩瑹⁴敳瑳㨊ⴠ䭥祢潡牤ⵯ湬礠湡癩条瑩潮⁴桲潵杨⁡汬⁳瑥灳⸊ⴠ卣牥敮⁲敡摥爠晬潷⁦潲⁬潧楮Ⱐ㉆䄠捨慬汥湧攬⁔佔倠敮牯汬浥湴 楮捬畤楮朠兒⁡汴⁴數琩Ⱐ慮搠扡捫異⁣潤敳⸊ⴠ䍯湴牡獴⁣桥捫猬⁦潣畳⁩湤楣慴潲猬⁡湤⁡物愭汩癥⁡湮潵湣敭敮瑳⸊੓散畲楴礠☠汯慤⁴敳瑳㨊ⴠ剡瑥⁬業楴⁴敳瑳⁦潲⁏呐⁳敮摳⁡湤⁶敲楦楣慴楯渠慴瑥浰瑳⸊ⴠ健湥瑲慴楯渠瑥獴猠慲潵湤⁳敳獩潮⁴潫敮Ⱐ䍓剆Ⱐ慮搠扲畴攠景牣攠癥捴潲献ਊ䱯捡汩穡瑩潮⁴敳瑳㨊ⴠ噥物晹⁡汬⁭楣牯捯灹⁡湤⁥牲潲⁭敳獡来猠瑲慮獬慴攠灲潰敲汹⸊ⴠ䕮獵牥⁤慴支瑩浥⽴業敺潮攠晩敬摳⁡牥⁬潣慬楺敤⁡湤⁡捣敳獩扬攮ਊⴭⴊਣ⌣⌠ㄳ⤠呥汥浥瑲礠☠䅮慬祴楣猠⡥癥湴⁥硡浰汥猩੔牡捫⁴桥獥⁥癥湴猠⡷楴桯畴⁬潧杩湧⁳敮獩瑩癥⁶慬略猩㨊ⴠ慵瑨⹬潧楮⹡瑴敭灴 獵捣敳猯晡楬畲攬⁭整桯携⁰慳獷潲搩ਭ⁡畴栮㉦愮捨慬汥湧攮獥湴 浥瑨潤㨠敭慩氯獭猩ਭ⁡畴栮㉦愮癥物晹 獵捣敳猯晡楬畲攬⁭整桯搩ਭ⁡畴栮㉦愮敮牯汬 浥瑨潤⤊ⴠ慵瑨⹢慣歵灟捯摥献来湥牡瑥搊ⴠ慵瑨⹲敭敭扥牟摥癩捥⹥湡扬敤⽤楳慢汥搊ⴠ慵瑨⹡捣潵湴⹬潣步搊䥮捬畤攠湯渭獥湳楴楶攠浥瑡摡瑡㨠瑩浥獴慭瀬⁵獥牉搠潲⁡湯湹浯畳⁩搬⁉倬⁤敶楣攠瑹灥Ⱐ来漠⡩映慬汯睥搩Ⱐ慮搠潵瑣潭攠捯摥献ਊⴭⴊਣ⌣⌠ㄴ⤠䥭灬敭敮瑡瑩潮⁎潴敳⁓畭浡特 灲楯物瑩敳⤊ⴠ䵖债⁥浡楬⽰慳獷潲搠汯杩渠⬠潰瑩潮慬⁔佔倠慮搠䕭慩氠佔倻⁓䵓⁯灴楯湡氠污瑥爠楦⁤敳楲敤⸊ⴠ却牯湧汹⁥湣潵牡来⁁畴桥湴楣慴潲⽔佔倠慳⁴桥⁰物浡特′䙁⁭整桯搠楮⁕䤮ਭ⁐牯癩摥⁣汥慲⁥湲潬汭敮琬⁢慣歵瀠捯摥⁧敮敲慴楯測⁡湤⁲散潶敲礠杵楤慮捥⸊ⴠ偲潴散琠敮摰潩湴猬⁥湣特灴⁳散牥瑳Ⱐ牡瑥⵬業楴⁏呐猬⁡湤⁬潧⁥癥湴猠景爠浯湩瑯物湧⸊ⴠ䑥獩杮⁡汬⁳捲敥湳⁡湤⁩湴敲慣瑩潮猠瑯⁢攠晵汬礠慣捥獳楢汥⸊ਊ㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽੆䥌䔺⁗慲灉湳楧桴‭‴‭⁗敬捯浥⁐慧攠☠剥污瑥搠偡来猠䥭灬敭敮瑡瑩潮⁇畩摥⹭搊偁呈㨠ⸯ摯捳⽗慲灉湳楧桴‭‴‭⁗敬捯浥⁐慧攠☠剥污瑥搠偡来猠䥭灬敭敮瑡瑩潮⁇畩摥⹭搊呙偅㨠䵡牫摯睮੓䥚䔺‱〬㘵㘠批瑥猊㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽ਊ⌠㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽⁤潣猯坡牰䥮獩杨琠ⴠ㐠ⴠ坥汣潭攠偡来…⁒敬慴敤⁐慧敳⁉浰汥浥湴慴楯渠䝵楤攮浤‽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴊⌣⌠坡牰䥮獩杨琠鐠坥汣潭攠偡来…⁒敬慴敤⁐慧敳⁉浰汥浥湴慴楯渠䝵楤攊ਣ⌣⌠偵牰潳攊周楳⁤潣畭敮琠潵瑬楮敳⁴桥⁳瑲畣瑵牥⁡湤⁲敱畩牥浥湴猠景爠扵楬摩湧⁴桥⁗敬捯浥 桥牯⤠灡来Ⱐ慬潮朠睩瑨⁴桥⁒敱略獴⁍潲攠䥮景牭慴楯測⁒敱略獴⁡⁄敭漬⁡湤⁓畢獣物灴楯湳⁰慧敳⁦潲⁴桥⁗慲灉湳楧桴⁡灰汩捡瑩潮⸠周攠景捵猠楳⁯渠愠浯摥牮Ⱐ晵瑵物獴楣Ⱐ祥琠獩浰汥⁕䤬⁷楴栠愠獴牯湧⁥浰桡獩猠潮⁡捣敳獩扩汩瑹⁦潲⁵獥牳⁷楴栠摩獡扩汩瑩敳⸠䥴⁩湣汵摥猠獴牵捴畲慬⁧畩摡湣攬⁣潭灯湥湴⁳畧来獴楯湳Ⱐ慣捥獳楢楬楴礠湯瑥猬⁡湤⁢慣步湤⁩湴敧牡瑩潮⁰潩湴献ਊ⌣⌣⁇潡汳ਭ⁄敬楶敲⁡⁦慳琬⁩湴畩瑩癥Ⱐ慮搠癩獵慬汹⁡灰敡汩湧⁵獥爠數灥物敮捥⁷楴栠愠晵瑵物獴楣⁡敳瑨整楣⸊ⴠ䕮獵牥⁦畬氠慣捥獳楢楬楴礠景爠步祢潡牤⁮慶楧慴楯渠慮搠獣牥敮⁲敡摥爠畳敲献ਭ⁃汥慲汹⁰牥獥湴⁰物浡特⁃慬氭瑯ⵁ捴楯渠⡃呁⤠扵瑴潮猺⁒敱略獴⁍潲攠䥮景牭慴楯測⁒敱略獴⁡⁄敭漬⁓畢獣物灴楯湳Ⱐ䱯杩測⁡湤⁃牥慴攠䅣捯畮琮ਭ⁉浰汥浥湴⁦畮捴楯湡氠景牭猠瑨慴⁳畢浩琠摡瑡⁴漠瑨攠慰灲潰物慴攠扡捫敮搠敮摰潩湴献ਭ⁕瑩汩穥⁲敵獡扬攠捯浰潮敮瑳⁦潲⁣潮獩獴敮琠獴祬楮本⁢敨慶楯爬⁡湤⁁剉䄠浩捲潣潰礠慣牯獳⁴桥⁡灰汩捡瑩潮⸊ਣ⌣⁐牯橥捴⁓瑲畣瑵牥 卵杧敳瑥搩੏牧慮楺攠祯畲⁒敡捴⁰牯橥捴⁷楴栠愠捬敡爠獥灡牡瑩潮⁯映捯湣敲湳㨊ⴠ†恳牣⽠ਠ†‭†⁠捯浰潮敮瑳⽠㨠剥畳慢汥⁕䤠敬敭敮瑳 攮朮Ⱐ䡥牯Ⱐ乡療慲Ⱐ䍔䅂畴瑯測⁦潲浳Ⱐ浯摡汳⤮ਠ†‭†⁠灡来猯怺⁔潰⵬敶敬⁰慧攠捯浰潮敮瑳 攮朮Ⱐ坥汣潭攬⁒敱略獴䥮景Ⱐ剥煵敳瑄敭漬⁓畢獣物灴楯湳偡来Ⱐ䱯杩測⁃牥慴敁捣潵湴⤮ਠ†‭†⁠獴祬敳⽠㨠䍓匠晩汥猠景爠杬潢慬⁳瑹汥猬⁶慲楡扬敳Ⱐ慮搠捯浰潮敮琭獰散楦楣⁳瑹汩湧⸊††ⴠ†恳敲癩捥猯怺⁁偉⁣汩敮琠景爠扡捫敮搠捯浭畮楣慴楯渮ਠ†‭†⁠畴楬猯怺⁕瑩汩瑹⁦畮捴楯湳Ⱐ敳灥捩慬汹⁦潲⁡捣敳獩扩汩瑹⸊††ⴠ†恁灰⹪獸怺⁍慩渠慰灬楣慴楯渠捯浰潮敮琮ਠ†‭†⁠楮摥砮橳硠㨠䕮瑲礠灯楮琠潦⁴桥⁒敡捴⁡灰汩捡瑩潮⸊ਣ⌣⁖楳畡氠☠啳敲⁅硰敲楥湣攠䝵楤敬楮敳ਭ†‪⩁敳瑨整楣㨪⨠䕭灬潹⁡⁤慲欬⁨楧栭捯湴牡獴⁢慳攠睩瑨⁶楢牡湴⁮敯渠慣捥湴猠⡥⹧⸬⁢汵敳Ⱐ捹慮猬⁭慧敮瑡猩⁴漠慣桩敶攠愠晵瑵物獴楣⁡湤⁭潤敲渠晥敬⸊ⴠ†⨪䱡祯畴㨪⨠周攠坥汣潭攠灡来⁳桯畬搠晥慴畲攠愠捥湴敲敤⁨敲漠獥捴楯渠睩瑨⁡⁰牯浩湥湴⁨敡摬楮攬⁡⁣潮捩獥⁳畢桥慤汩湥Ⱐ慮搠瑷漠灲業慲礠䍔䅳⸠䄠湡癩条瑩潮⁢慲⁳桯畬搠扥⁰牥獥湴⁡琠瑨攠瑯瀬⁣潮瑡楮楮朠慤摩瑩潮慬⁬楮歳⸊ⴠ†⨪䵯瑩潮㨪⨠䥮捯牰潲慴攠獵扴汥⁰慲瑩捬攠潲⁧汯眠敦晥捴猠瑯⁥湨慮捥⁴桥⁦畴畲楳瑩挠瑨敭攮⁃牵捩慬汹Ⱐ牥獰散琠瑨攠恰牥晥牳⵲敤畣敤⵭潴楯湠⁭敤楡ⁱ略特⁴漠摩獡扬攠湯渭敳獥湴楡氠慮業慴楯湳⁦潲⁵獥牳⁷桯⁰牥晥爠牥摵捥搠浯瑩潮⸊ⴠ†⨪呹灯杲慰桹㨪⨠啳攠污牧攬⁨楧桬礠牥慤慢汥⁦潮琠獩穥猠⡭楮業畭‱㙰砠扡獥⤠睩瑨⁧敮敲潵猠汩湥⵨敩杨瑳⁦潲⁯灴業慬⁬敧楢楬楴礮ਭ†‪⩃潬潲⁃潮瑲慳琺⨪⁁摨敲攠獴物捴汹⁴漠坃䅇⁁䄯䅁䄠杵楤敬楮敳⁦潲⁣潬潲⁣潮瑲慳琠瑯⁥湳畲攠牥慤慢楬楴礠景爠慬氠畳敲献⁕瑩汩穥⁯湬楮攠瑯潬猠瑯⁶敲楦礠捯湴牡獴⁲慴楯献ਭ†‪⩆潣畳⁓瑹汩湧㨪⨠䥭灬敭敮琠愠桩杨汹⁶楳楢汥⁦潣畳⁩湤楣慴潲 攮朮Ⱐ愠摩獴楮捴⁯畴汩湥⁯爠杬潷⤠景爠慬氠楮瑥牡捴楶攠敬敭敮瑳⁴漠慩搠步祢潡牤⁮慶楧慴楯渮⁁癯楤⁠潵瑬楮攺⁮潮敠⸊ਪ⩓畧来獴敤⁃潬潲⁐慬整瑥 䕸慭灬攩㨪⨊ⴠ†䉡捫杲潵湤㨠噥特⁤慲欠扬略 怣〷ㄱ㈲怩ਭ†⁐物浡特⁁捣敮琺⁃祡渠⡠⌰ぅ㕆䙠⤊ⴠ†卥捯湤慲礠䅣捥湴㨠噩潬整 怣㝃㑄䙆怩ਭ†⁁捣敮琠䡯癥爺⁓汩杨瑬礠摡牫敲⁣祡渠⡠⌰あ㑄㡠⤊ⴠ†呥硴㨠佦昭睨楴攠⡠⍅㙆う䙠⤊ⴠ†䕲牯爠䵥獳慧敳㨠剥搠⡠⍆䘶䈶䉠⤊ਣ⌣⁈敲漠䉬潣欠⡗敬捯浥⁐慧攠䍯湴敮琩੔桩猠捯湴敮琠獨潵汤⁢攠灲潭楮敮瑬礠摩獰污祥搠潮⁴桥⁭慩渠睥汣潭攠灡来⸊ਪ⩈敡摬楮攺⨪੗慲灉湳楧桴⃢肔⁙潵爠摡瑡㨠瑨攠晩湡氠晲潮瑩敲⸠䕭扡牫⁯渠愠浩獳楯渠潦⁤楳捯癥特⁡湤⁵湤敲獴慮摩湧⸊ਪ⩓畢桥慤汩湥㨪⨊䕭扡牫⁯渠愠浩獳楯渠瑯⁤楳捯癥爬⁵湤敲獴慮搬⁡湤⁯灴業楺攠祯畲⁳楴攠捯湴敮琮⁆慳琬⁳散畲攬⁡湤⁡捣敳獩扬攠鐠睩瑨⁡渠䅉⁣濢肑灩汯琠扵楬琠景爠祯畲⁤慴愮ਊ⨪偲業慲礠䍡汬⵴漭䅣瑩潮 䍔䄩㨪⨊剥煵敳琠愠摥浯⃢肔‪慲楡⵬慢敬㨠≏灥渠獣桥摵汥爺⁲敱略獴⁡⁤敭漢⨊ਪ⩓散潮摡特⁃慬氭瑯ⵁ捴楯渠⡃呁⤺⨪੒敱略獴⁭潲攠楮景⃢肔‪慲楡⵬慢敬㨠≏灥渠景牭㨠牥煵敳琠浯牥⁩湦潲浡瑩潮∪ਊ⨪佴桥爠乡癩条瑩潮⁌楮歳 獭慬汥爬⁴祰楣慬汹⁩渠愠桥慤敲⽮慶扡爩㨪⨊ⴠ†卵扳捲楰瑩潮猠鐠⩡物愭污扥氺•噩敷⁳畢獣物灴楯渠灬慮猢⨊ⴠ†䱯杩渠鐠⩡物愭污扥氺•䱯朠楮⁴漠祯畲⁗慲灉湳楧桴⁡捣潵湴∪ਭ†⁃牥慴攠慣捯畮琠鐠⩡物愭污扥氺•䍲敡瑥⁡⁮敷⁗慲灉湳楧桴⁡捣潵湴∪ਊ⌣⌠䅣捥獳楢汥⁍楣牯捯灹 䅒䥁ⵦ物敮摬礩੔桥獥⁠慲楡⵬慢敬怠慴瑲楢畴敳⁡牥⁣牵捩慬⁦潲⁳捲敥渠牥慤敲⁵獥牳⁴漠畮摥牳瑡湤⁴桥⁰畲灯獥⁯映楮瑥牡捴楶攠敬敭敮瑳⸊ਭ†‪⩒敱略獴⁭潲攠楮景㨪⨠恡物愭污扥氽≏灥渠景牭㨠牥煵敳琠浯牥⁩湦潲浡瑩潮≠ਭ†‪⩒敱略獴⁡⁤敭漺⨪⁠慲楡⵬慢敬㴢佰敮⁳捨敤畬敲㨠牥煵敳琠愠摥浯≠ਭ†‪⩓畢獣物灴楯湳㨪⨠恡物愭污扥氽≖楥眠獵扳捲楰瑩潮⁰污湳≠ਭ†‪⩌潧楮㨪⨠恡物愭污扥氽≌潧⁩渠瑯⁹潵爠坡牰䥮獩杨琠慣捯畮琢怊ⴠ†⨪䍲敡瑥⁡捣潵湴㨪⨠恡物愭污扥氽≃牥慴攠愠湥眠坡牰䥮獩杨琠慣捯畮琢怊ਣ⌣⁗敬捯浥⁐慧攠䥭灬敭敮瑡瑩潮⁎潴敳ਭ†⁔桥⁭慩渠桥牯⁳散瑩潮⁳桯畬搠扥⁡⁠㱨敡摥爾怠敬敭敮琠睩瑨⁠牯汥㴢扡湮敲≠⁡湤⁠慲楡⵬慢敬汥摢祠⁰潩湴楮朠瑯⁴桥⁭慩渠桥慤汩湥⸊ⴠ†周攠灲業慲礠慮搠獥捯湤慲礠䍔䅳⁳桯畬搠扥⁩浰汥浥湴敤⁵獩湧⁡⁲敵獡扬攠恃呁䉵瑴潮怠捯浰潮敮琠瑨慴⁣慮⁲敮摥爠敩瑨敲⁡⁮慴楶攠怼扵瑴潮㹠⁯爠慮⁠㱡㹠⁴慧Ⱐ摥灥湤楮朠潮⁷桥瑨敲⁩琠瑲楧来牳⁡渠慣瑩潮 汩步⁯灥湩湧⁡⁭潤慬⤠潲⁮慶楧慴敳⁴漠愠湥眠灡来⸊ⴠ†䕮獵牥⁡汬⁩湴敲慣瑩癥⁥汥浥湴猠慲攠景捵獡扬攠慮搠桡癥⁣汥慲⁦潣畳⁳瑹汥献ਭ†⁔桥⁮慶楧慴楯渠景爠瑨攠≌潧楮∠慮搠≃牥慴攠䅣捯畮琢⁬楮歳⁳桯畬搠扥⁰慲琠潦⁡⁧汯扡氠湡癩条瑩潮⁢慲Ⱐ獥灡牡瑥⁦牯洠瑨攠桥牯❳⁰物浡特⁃呁献ਊ⌣⌠剥煵敳琠䵯牥⁉湦潲浡瑩潮⁐慧攊周楳⁰慧攠睩汬⁨潳琠愠景牭⁦潲⁵獥牳⁴漠獵扭楴⁩湱畩物敳⸊ਪ⩆潲洠䙩敬摳㨪⨊ⴠ†䙵汬⁮慭攠⡲敱畩牥搩ਭ†⁅浡楬 牥煵楲敤Ⱐ畳攠恴祰攽≥浡楬≠⤊ⴠ†佲条湩穡瑩潮 潰瑩潮慬⤊ⴠ†䵥獳慧攠⼠䥮煵楲礠摥瑡楬猠⡲敱畩牥搬⁵獥⁡⁠㱴數瑡牥愾怩ਭ†⁏灴⵩渠捨散止潸 攮朮Ⱐ≉❤⁬楫攠瑯⁲散敩癥⁵灤慴敳∩ਭ†⁓畢浩琠扵瑴潮ਊ⨪䉡捫敮搠䕮摰潩湴 䕸慭灬攩㨪⨊ⴠ†恐体吠⽡灩⽲敱略獴⵩湦潠ਭ†‪⩐慹汯慤㨪⨠恻⁮慭攬⁥浡楬Ⱐ潲条湩穡瑩潮Ⱐ浥獳慧攬⁯灴䥮⁽怊ਪ⩕獥爠䕸灥物敮捥⁎潴敳㨪⨊ⴠ†䥭灬敭敮琠捬敡爬⁩湬楮攠敲牯爠浥獳慧敳⁦潲⁦潲洠癡汩摡瑩潮⸊ⴠ†啳攠恡物愭汩癥㴢灯汩瑥≠⁯渠獴慴畳⁭敳獡来猠⡥⹧⸬•卵扭楴瑩湧⸮⸢Ⱐ≔桡湫猠鐠睥❬氠捯湴慣琠祯甠獯潮⸢⤠瑯⁩湦潲洠獣牥敮⁲敡摥爠畳敲猠潦⁣桡湧敳⸊ⴠ†啰潮⁳畣捥獳晵氠獵扭楳獩潮Ⱐ摩獰污礠愠捯湦楲浡瑩潮⁭敳獡来⁡湤⁰牯癩摥⁯灴楯湳⁴漠湡癩条瑥⁢慣欠⡥⹧⸬•剥瑵牮⁴漠坥汣潭攠偡来∩⁯爠瑯⁯瑨敲⁲敬敶慮琠獥捴楯湳⸊ਣ⌣⁒敱略獴⁡⁄敭漠偡来੔桩猠灡来⁷楬氠晡捩汩瑡瑥⁳捨敤畬楮朠潲⁲敱略獴楮朠愠摥浯⸊ਪ⩆潲洠䙩敬摳㨪⨊ⴠ†乡浥Ⱐ䕭慩氠⡲敱畩牥搩ਭ†⁐牥晥牲敤⁤慴支瑩浥 捯湳楤敲⁡渠慣捥獳楢汥⁤慴支瑩浥⁰楣步爠潲⁣汥慲⁴數琠楮灵琠睩瑨⁦潲浡琠杵楤慮捥⤊ⴠ†呩浥穯湥 愠摲潰摯睮⁳敬散琬⁤敦慵汴楮朠瑯⁴桥⁵獥爧猠摥瑥捴敤⁴業敺潮攩ਭ†⁁摤楴楯湡氠湯瑥猠⡯灴楯湡氬⁵獥⁡⁠㱴數瑡牥愾怩ਭ†⁓畢浩琠扵瑴潮ਊ⨪䉡捫敮搠䕮摰潩湴 䕸慭灬攩㨪⨊ⴠ†恐体吠⽡灩⽲敱略獴ⵤ敭潠ਭ†‪⩐慹汯慤㨪⨠恻⁮慭攬⁥浡楬Ⱐ灲敦敲牥摄慴敔業攬⁴業敺潮攬⁮潴敳⁽怊ਪ⩕獥爠䕸灥物敮捥⁎潴敳㨪⨊ⴠ†䍯湳楤敲⁩湴敧牡瑩湧⁷楴栠愠瑨楲搭灡牴礠獣桥摵汩湧⁴潯氠⡬楫攠䍡汥湤汹⤠景爠愠獥慭汥獳⁥硰敲楥湣攮⁉映獯Ⱐ敮獵牥⁴桥⁩湴敧牡瑩潮⁩猠慣捥獳楢汥⸊ⴠ†偲潶楤攠慮⁡汴敲湡瑩癥⁭整桯搠景爠獣桥摵汩湧 攮朮Ⱐ摩牥捴⁥浡楬⁣潮瑡捴⤠景爠畳敲猠睨漠浩杨琠晡捥⁤楦晩捵汴楥猠睩瑨⁡渠慵瑯浡瑥搠獣桥摵汥爮ਊ⌣⌠卵扳捲楰瑩潮猠偡来੔桩猠灡来⁷楬氠摩獰污礠慶慩污扬攠獵扳捲楰瑩潮⁰污湳⁡湤⁡汬潷⁵獥牳⁴漠浡湡来⁴桥楲⁳畢獣物灴楯湳⸊ਪ⩃潮瑥湴㨪⨊ⴠ†䄠捬敡爠杲楤⁯爠汩獴⁯映獵扳捲楰瑩潮⁰污湳Ⱐ摥瑡楬楮机ਠ†‭†⁐污渠湡浥 攮朮Ⱐ≅硰汯牥爬∠≖潹慧敲Ⱒ•却慲晬敥琢⤊††ⴠ†偲楣攠⡭潮瑨汹⽡湮畡汬礩ਠ†‭†⁋敹⁦敡瑵牥猠楮捬畤敤⁩渠敡捨⁰污渊ⴠ†䄠≍慮慧攠䉩汬楮朢⁃慬氭瑯ⵁ捴楯渠⡦潲⁬潧来搭楮⁵獥牳⁷楴栠數楳瑩湧⁳畢獣物灴楯湳⤮ਭ†•卵扳捲楢攢⁃慬氭瑯ⵁ捴楯渠扵瑴潮猠景爠敡捨⁰污測⁬敡摩湧⁴漠愠獥捵牥⁣桥捫潵琠灲潣敳献ਊ⨪䉡捫敮搠䕮摰潩湴猠⡓畧来獴敤⤺⨪ਭ†⁠䝅吠⽡灩⽳畢獣物灴楯湳⽰污湳怺⁔漠晥瑣栠瑨攠汩獴⁯映慶慩污扬攠灬慮献ਭ†⁠偏協 慰椯獵扳捲楰瑩潮猯獵扳捲楢敠㨠呯⁩湩瑩慴攠愠獵扳捲楰瑩潮Ⱐ瑹灩捡汬礠牥瑵牮楮朠愠獥獳楯渠潲⁲敤楲散琠啒䰠景爠愠灡祭敮琠灲潶楤敲 攮朮Ⱐ却物灥⁃桥捫潵琩⸊ⴠ†恇䕔 慰椯獵扳捲楰瑩潮獠㨠呯⁲整物敶攠慮搠浡湡来⁴桥⁵獥爧猠捵牲敮琠獵扳捲楰瑩潮⁤整慩汳 牥煵楲敳⁡畴桥湴楣慴楯温⸊ਪ⩕獥爠䕸灥物敮捥⁎潴敳㨪⨊ⴠ†⨪偡祭敮琠䥮瑥杲慴楯渺⨪⁄漠湯琠桡湤汥⁳敮獩瑩癥⁰慹浥湴⁩湦潲浡瑩潮⁤楲散瑬礠潮⁹潵爠獥牶敲⸠啴楬楺攠獥捵牥⁣汩敮琭獩摥⁓䑋猠慮搠䅐䥳⁦牯洠牥灵瑡扬攠灡祭敮琠灲潶楤敲猠⡥⹧⸬⁓瑲楰攬⁐慹偡氩⸊ⴠ†⨪䅣捥獳楢楬楴示⨪⁅湳畲攠瑨攠灬慮⁳敬散瑩潮⁰牯捥獳⁩猠晵汬礠步祢潡牤⵮慶楧慢汥⸠偲潶楤攠捬敡爠癩獵慬⁦潣畳⁩湤楣慴潲猠景爠獥汥捴敤⁰污湳⁡湤⁢畴瑯湳⸊ਣ⌣⁂慣步湤⁗楲楮朠⡂慳楣⁏癥牶楥眩ਭ†‪⩒敱略獴⁉湦漺⨪⁔桥⁢慣步湤⁥湤灯楮琠⡠偏協 慰椯牥煵敳琭楮景怩⁳桯畬搠灲潣敳猠瑨攠景牭⁤慴愬⁰潴敮瑩慬汹⁳敮搠慮⁥浡楬⁮潴楦楣慴楯渠瑯⁴桥⁳慬敳⽳異灯牴⁴敡洬⁡湤⁰敲獩獴⁴桥⁲敱略獴⁩渠愠摡瑡扡獥⁦潲⁴牡捫楮朮ਭ†‪⩒敱略獴⁄敭漺⨪⁔桥⁢慣步湤⁥湤灯楮琠⡠偏協 慰椯牥煵敳琭摥浯怩⁳桯畬搠獴潲攠瑨攠摥浯⁲敱略獴⁡湤⁣潵汤⁩湴敧牡瑥⁷楴栠愠捡汥湤慲⁳祳瑥洠瑯⁡畴潭慴楣慬汹⁳捨敤畬攠潲⁳畧来獴⁴業敳⸊ⴠ†⨪卵扳捲楰瑩潮猺⨪⁔桥⁢慣步湤⁷楬氠楮瑥牡捴⁷楴栠祯畲⁣桯獥渠灡祭敮琠条瑥睡礠⡥⹧⸬⁓瑲楰攩⸠䥴⁷楬氠晥瑣栠灬慮⁤整慩汳Ⱐ捲敡瑥⁣桥捫潵琠獥獳楯湳Ⱐ慮搠浡湡来⁳畢獣物灴楯渠獴慴畳敳⸊ⴠ†⨪䅵瑨敮瑩捡瑩潮㨪⨠䅬氠敮摰潩湴猠牥煵楲楮朠畳敲⵳灥捩晩挠摡瑡 汩步⁭慮慧楮朠獵扳捲楰瑩潮猠潲⁡捣敳獩湧⁴桥⁤慳桢潡牤⤠浵獴⁢攠灲潴散瑥搠批⁡渠慵瑨敮瑩捡瑩潮⁭散桡湩獭 攮朮Ⱐ䩗吠潲⁳敳獩潮ⵢ慳敤⁡畴桥湴楣慴楯温⸊ਣ⌣⁁捣敳獩扩汩瑹⁓灥捩晩捳 䍲楴楣慬⁒敱畩牥浥湴猩ਭ†‪⩓敭慮瑩挠䡔䵌㨪⨠䅬睡祳⁵獥⁡灰牯灲楡瑥⁈呍䰵⁳敭慮瑩挠敬敭敮瑳 攮朮Ⱐ怼桥慤敲㹠Ⱐ怼浡楮㹠Ⱐ怼湡瘾怬⁠㱦潯瑥爾怬⁠㱦潲派怬⁠㱢畴瑯渾怬⁠㱡㹠Ⱐ怼污扥氾怩⁴漠捯湶敹⁭敡湩湧⁡湤⁳瑲畣瑵牥⁴漠慳獩獴楶攠瑥捨湯汯杩敳⸊ⴠ†⨪卫楰⁌楮欺⨪⁉浰汥浥湴⁡•卫楰⁴漠浡楮⁣潮瑥湴∠汩湫⁡猠瑨攠癥特⁦楲獴⁦潣畳慢汥⁥汥浥湴⁯渠敶敲礠灡来⸠周楳⁡汬潷猠步祢潡牤⁡湤⁳捲敥渠牥慤敲⁵獥牳⁴漠批灡獳⁲数整楴楶攠湡癩条瑩潮⸊ⴠ†⨪䅒䥁⁁瑴物扵瑥猺⨪⁕獥⁁剉䄠牯汥猠慮搠慴瑲楢畴敳⁪畤楣楯畳汹⸠䕸慭灬敳⁩湣汵摥⁠慲楡⵬慢敬怠景爠摥獣物灴楶攠扵瑴潮⁴數琬⁠牯汥㴢獴慴畳≠⁡湤⁠慲楡⵬楶攽≰潬楴攢怠景爠摹湡浩挠捯湴敮琠異摡瑥猠⡬楫攠景牭⁳畢浩獳楯渠浥獳慧敳⤬⁡湤⁠慲楡ⵤ敳捲楢敤批怠景爠汩湫楮朠景牭⁦楥汤猠瑯⁴桥楲⁤敳捲楰瑩潮猠潲⁥牲潲⁭敳獡来献ਭ†‪⩆潣畳⁍慮慧敭敮琺⨪ਠ†‭†⁗桥渠愠浯摡氠潲⁤楡汯朠潰敮猬⁰牯杲慭浡瑩捡汬礠浯癥⁫敹扯慲搠景捵猠楮瑯⁴桥⁭潤慬⸊††ⴠ†䕮獵牥⁦潣畳⁩猠≴牡灰敤∠睩瑨楮⁴桥⁭潤慬⁷桩汥⁩琧猠潰敮Ⱐ灲敶敮瑩湧⁵獥牳⁦牯洠瑡扢楮朠潵瑳楤攠潦⁩琮ਠ†‭†⁗桥渠愠浯摡氠捬潳敳Ⱐ牥瑵牮⁫敹扯慲搠景捵猠瑯⁴桥⁥汥浥湴⁴桡琠瑲楧来牥搠楴猠潰敮楮朮ਭ†‪⩃潬潲⁡湤⁃潮瑲慳琺⨪⁓瑲楣瑬礠慤桥牥⁴漠坃䅇⁧畩摥汩湥猠景爠瑥硴⁡湤⁩湴敲慣瑩癥⁥汥浥湴⁣潮瑲慳琠牡瑩潳⸊ⴠ†⨪䭥祢潡牤⁎慶楧慴楯渺⨪⁁汬⁩湴敲慣瑩癥⁥汥浥湴猠⡢畴瑯湳Ⱐ汩湫猬⁦潲洠晩敬摳⤠浵獴⁢攠牥慣桡扬攠慮搠潰敲慢汥⁵獩湧⁯湬礠瑨攠步祢潡牤⸠䕮獵牥⁡⁬潧楣慬⁴慢⁯牤敲⸊ⴠ†⨪䙯牭⁌慢敬猺⨪⁅癥特⁦潲洠楮灵琠浵獴⁨慶攠慮⁡獳潣楡瑥搠怼污扥氾怠敬敭敮琬⁣潲牥捴汹⁬楮步搠畳楮朠恦潲怠慮搠恩摠⁡瑴物扵瑥献ਭ†‪⩅牲潲⁈慮摬楮机⨪⁐牯癩摥⁣汥慲Ⱐ摥獣物灴楶攬⁡湤⁡捣敳獩扬攠敲牯爠浥獳慧敳⁦潲⁦潲洠癡汩摡瑩潮⸠䱩湫⁥牲潲⁭敳獡来猠瑯⁴桥楲⁲敳灥捴楶攠楮灵琠晩敬摳⁵獩湧⁠慲楡ⵤ敳捲楢敤批怮ਊ਽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴊䙉䱅㨠坡牰䥮獩杨琠ⴠ䍲楴楣慬⁁湡汹獩猠☠䝡瀠剥灯牴⹭搊偁呈㨠ⸯ摯捳⽗慲灉湳楧桴‭⁃物瑩捡氠䅮慬祳楳…⁇慰⁒数潲琮浤੔奐䔺⁍慲此潷渊卉婅㨠㈷ⰳ㤴⁢祴敳਽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴊ਣ‽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴠摯捳⽗慲灉湳楧桴‭⁃物瑩捡氠䅮慬祳楳…⁇慰⁒数潲琮浤‽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴊⌠坡牰䥮獩杨琠ⴠ䍲楴楣慬⁁湡汹獩猠☠䝡瀠剥灯牴ਊ⨪䑡瑥⨪㨠佣瑯扥爠㔬′〲㔠 ⨪噥牳楯渪⨺‱⸰†ਪ⩓瑡瑵猪⨺⃰龔될䍲楴楣慬⁇慰猠䥤敮瑩晩敤ਊⴭⴊਣ⌠䕸散畴楶攠卵浭慲礊ੁ晴敲⁤敥瀠慮慬祳楳⁯映扯瑨⁳灥捩晩捡瑩潮⁡湤⁳捡晦潬搠摯捵浥湴猬‪⨲㘠獩杮楦楣慮琠条灳⁡湤⁣潮捥牮猪⨠桡癥⁢敥渠楤敮瑩晩敤⁡捲潳猠慲捨楴散瑵牥Ⱐ獣慬慢楬楴礬⁡湤⁩浰汥浥湴慴楯渠摥瑡楬献⁗桩汥⁴桥⁰牯橥捴⁳桯睳⁳瑲潮朠晵湤慭敮瑡汳 慣捥獳楢楬楴礠景捵猬⁳散畲楴礠摥灴栬⁣汥慮⁳瑲畣瑵牥⤬⁴桥牥❳⁡⁤慮来牯畳⁧慰⁢整睥敮•睨慴⁴漠扵楬搢⁡湤•桯眠瑯⁢畩汤⁩琮∊ਪ⩒敶楳敤⁐牯橥捴⁁獳敳獭敮琪⨺‶⸵⼱〠⡤潷渠晲潭⁩湩瑩慬‷⸵⼱〩ਊ⨪䭥礠䍯湣敲湳⨪㨊ⴠ呯漠浡湹⁵湳灥捩晩敤⁴散桮楣慬⁤散楳楯湳ਭ⁕湤敲敳瑩浡瑥搠捯浰汥硩瑹 䵖债‴⁷敥歳⃢蚒⁒敡汩瑹㨠㠭㄰⁷敥歳⤊ⴠ䵩獳楮朠潰敲慴楯湡氠摥瑡楬猊ⴠ卣慬慢楬楴礠捯湣敲湳⁮潴⁡摤牥獳敤ਊⴭⴊਣ⌠钴⁃物瑩捡氠䵩獳楮朠偩散敳 ㄰⁉瑥浳⤊ਣ⌣‱⸠剥慬ⵔ業攠䅲捨楴散瑵牥⁕湤敦楮敤ਪ⩐牯扬敭⨪㨠印散⁭敮瑩潮猠≲敡氭瑩浥⁰牯杲敳猠瑲慣歩湧∠扵琠摯敳渧琠獰散楦礠業灬敭敮瑡瑩潮⸊ਪ⩑略獴楯湳⨪㨊ⴠ坥打潣步瑳⁶猠卥牶敲ⵓ敮琠䕶敮瑳⁶猠灯汬楮朿ਭ⁈潷⁤潥猠晲潮瑥湤⁳畢獣物扥⁴漠橯戠異摡瑥猿ਭ⁃潮湥捴楯渠浡湡来浥湴⁦潲⁬潮札牵湮楮朠慮慬祳敳㼊ⴠ剥捯湮散瑩潮⁳瑲慴敧礿ਊ⨪䥭灡捴⨪㨠䍯畬搠扵楬搠瑨攠睲潮朠楮晲慳瑲畣瑵牥†ਪ⩐物潲楴礪⨺⁈䥇䠠 ⨪偨慳攪⨺⁍噐 偨慳攠ㄩਊⴭⴊਣ⌣′⸠却慴攠䵡湡来浥湴⁓瑲慴敧礠䅢獥湴ਪ⩐牯扬敭⨪㨠卣慦景汤⁳桯睳⁣潭灯湥湴猠扵琠湯⁣敮瑲慬楺敤⁳瑡瑥⁭慮慧敭敮琮ਊ⨪兵敳瑩潮猪⨺ਭ⁈潷⁤漠浵汴楰汥⁣潭灯湥湴猠獨慲攠獵扳捲楰瑩潮⁤慴愿ਭ⁗桥牥⁤潥猠橯戠煵敵攠獴慴攠汩癥㼊ⴠ䡯眠瑯⁨慮摬攠潰瑩浩獴楣⁵灤慴敳㼊ⴠ剥摵砠癳⁚畳瑡湤⁶猠䍯湴數琠䅐䤿ਊ⨪䥭灡捴⨪㨠偲潰⁤物汬楮朠桥汬Ⱐ楮捯湳楳瑥湴⁳瑡瑥†ਪ⩐物潲楴礪⨺⁈䥇䠠 ⨪偨慳攪⨺⁍噐 偨慳攠ㄩਊ⨪剥捯浭敮摡瑩潮⨪㨠䅤搠婵獴慮搠⡬楧桴睥楧桴⤠潲⁒敤畸⁔潯汫楴 晵汬ⵦ敡瑵牥搩ਊⴭⴊਣ⌣″⸠䙩汥⁓瑯牡来⁓瑲慴敧礠䵩獳楮朊⨪偲潢汥洪⨺⁃卖⁵灬潡摳⁤敳瑩湡瑩潮⁵湣汥慲⸊ਪ⩏灴楯湳⨪㨊ⴠ谠䱯捡氠晩汥獹獴敭 摯敳渧琠獣慬攬⁬潳琠潮⁣潮瑡楮敲⁲敳瑡牴⤊ⴠ蔠匳⽃汯畤⁓瑯牡来 獣慬慢汥Ⱐ摵牡扬攩ਭ⃢骠輠䵯湧潄䈠䝲楤䙓 灥牦潲浡湣攠捯湣敲湳⁦潲⁬慲来⁦楬敳⤊ਪ⩑略獴楯湳⨪㨊ⴠ却牥慭⁰牯捥獳楮朠潲⁦畬氠異汯慤⁦楲獴㼊ⴠ偲攭獩杮敤⁕剌猠景爠摩牥捴⁵灬潡搿ਭ⁆楬攠獩穥⁬業楴猿 獵杧敳琺‱き䈠浡砩ਭ⁖楲畳⁳捡湮楮朿ਊ⨪䥭灡捴⨪㨠㄰ⰰ〰⁕剌⁃卖⁨慮摬楮朠扲敡歳†ਪ⩐物潲楴礪⨺⁈䥇䠠 ⨪偨慳攪⨺⁐桡獥′ 䍯牥⁆敡瑵牥猩ਊ⨪剥捯浭敮摡瑩潮⨪㨠匳⁷楴栠獴牥慭楮朠異汯慤⁦牯洠摡礠ㄊਭⴭਊ⌣⌠㐮⁄慴慢慳攠䵩杲慴楯渠却牡瑥杹⁇慰ਪ⩐牯扬敭⨪㨠乯⁳捨敭愠癥牳楯湩湧⁯爠浩杲慴楯渠慰灲潡捨⁤敦楮敤⸊ਪ⩑略獴楯湳⨪㨊ⴠ䡯眠瑯⁡摤⁮敷⁦楥汤猠瑯⁥硩獴楮朠摯捵浥湴猿ਭ⁄慴愠扡捫晩汬⁳瑲慴敧礿ਭ⁚敲漭摯睮瑩浥⁭楧牡瑩潮⁡灰牯慣栿ਭ⁍楧牡瑩潮⁲潬汢慣欠灬慮㼊ਪ⩉浰慣琪⨺⁂牥慫楮朠捨慮来猠楮⁰牯摵捴楯渠 ⨪偲楯物瑹⨪㨠䵅䑉啍†ਪ⩐桡獥⨪㨠䉥景牥⁐桡獥′ਊ⨪剥捯浭敮摡瑩潮⨪㨠ਭ⁁摤⁠扡捫敮搯慰瀯摢⽭楧牡瑩潮猯怠摩牥捴潲礊ⴠ啳攠䵯湧潄䈠捨慮来⁳瑲敡浳⁦潲⁺敲漭摯睮瑩浥ਭ⁖敲獩潮⁡汬⁤潣畭敮瑳⁷楴栠恳捨敭慖敲獩潮怠晩敬搊ਭⴭਊ⌣⌠㔮⁁偉⁖敲獩潮楮朠却牡瑥杹ਪ⩐牯扬敭⨪㨠乯⁠⽶ㄯ怠楮⁥湤灯楮琠灡瑨献ਊ⨪䍵牲敮琪⨺⁠⽡灩⽡畴栯汯杩湠†ਪ⩓桯畬搠扥⨪㨠怯慰椯瘱⽡畴栯汯杩湠ਊ⨪兵敳瑩潮猪⨺ਭ⁈潷⁴漠桡湤汥⁢牥慫楮朠䅐䤠捨慮来猿ਭ⁍潢楬攠慰瀠扡捫睡牤猠捯浰慴楢楬楴礿ਭ⁖敲獩潮⁤数牥捡瑩潮⁴業敬楮政ਊ⨪䥭灡捴⨪㨠䍡渧琠敶潬癥⁁偉⁷楴桯畴⁢牥慫楮朠捬楥湴猠 ⨪偲楯物瑹⨪㨠䡉䝈†ਪ⩐桡獥⨪㨠䵖倠⡐桡獥‱⤊ਪ⩒散潭浥湤慴楯渪⨺⁁摤⁁偉⁶敲獩潮楮朠晲潭⁤慹‱ਊⴭⴊਣ⌣‶⸠䱯杧楮术佢獥牶慢楬楴礠䥮瑥杲慴楯渠啮摥晩湥搊⨪偲潢汥洪⨺⁎漠獴牵捴畲敤⁬潧杩湧⁦潲浡琠潲⁩湴敧牡瑩潮⁰潩湴献ਊ⨪䵩獳楮未⨺ਭ⁌潧⁦潲浡琠⡊协丠睩瑨⁣潲牥污瑩潮⁉䑳㼩ਭ⁗桥牥⁬潧猠杯 䍬潵摗慴捨Ⱐ䑡瑡䑯本⁅䱋㼩ਭ⁔牡捥⁣潮瑥硴⁰牯灡条瑩潮ਭ⁅牲潲⁡杧牥条瑩潮 卥湴特㼩ਭ⁐敲景牭慮捥⁭潮楴潲楮朠⡁偍㼩ਊ⨪䥭灡捴⨪㨠䍡渧琠摥扵朠灲潤畣瑩潮⁩獳略猠 ⨪偲楯物瑹⨪㨠䵅䑉啍†ਪ⩐桡獥⨪㨠䵖倠⡐桡獥‱⤊ਪ⩒散潭浥湤慴楯渪⨺ ⴠ䩓低⁳瑲畣瑵牥搠汯杧楮朠晲潭⁤慹‱ਭ⁁摤⁣潲牥污瑩潮⁉䐠浩摤汥睡牥ਭ⁉湴敧牡瑥⁓敮瑲礠景爠敲牯爠瑲慣歩湧ਊⴭⴊਣ⌣‷⸠䱯捡氠䑥癥汯灭敮琠䕮癩牯湭敮琠䥮捯浰汥瑥ਪ⩐牯扬敭⨪㨠剅䅄䵅⁭敮瑩潮猠摯捫敲ⵣ潭灯獥⁢畴⁤整慩汳⁭楳獩湧⸊ਪ⩍楳獩湧⨪㨊ⴠ䕸慣琠䑯捫敲⁃潭灯獥⁳敲癩捥猠湥敤敤ਭ⁅湶楲潮浥湴⁶慲楡扬攠獥瑵瀠杵楤攊ⴠ卥敤⁤慴愠獣物灴猊ⴠ䡯眠瑯⁲畮⁴敳瑳⁬潣慬汹ਭ⁈潴⁲敬潡搠捯湦楧畲慴楯渊ਪ⩉浰慣琪⨺⁎敷⁤敶敬潰敲猠捡渧琠潮扯慲搠 ⨪偲楯物瑹⨪㨠䡉䝈†ਪ⩐桡獥⨪㨠䵖倠⡐桡獥‱⤊ਪ⩒散潭浥湤慴楯渪⨺⁃牥慴攠捯浰汥瑥⁠摯捫敲ⵣ潭灯獥⹹浬怠睩瑨⁡汬⁳敲癩捥猊ਭⴭਊ⌣⌠㠮⁆楬攠啰汯慤⁓楺攠䱩浩瑳⁕湣汥慲ਪ⩐牯扬敭⨪㨠乯⁳灥捩晩敤⁬業楴猠潮⁃卖⁵灬潡摳⸊ਪ⩑略獴楯湳⨪㨊ⴠ䵡砠晩汥⁳楺政 獵杧敳琺‱き䈩ਭ⁍慸⁕剌猠灥爠䍓嘿 獰散⁳慹猠㄰ⰰ〰⁢畴⁮漠敮景牣敭敮琩ਭ⁍敭潲礠汩浩瑳⁦潲⁰慲獩湧㼊ⴠ呩浥潵琠汩浩瑳㼊ਪ⩉浰慣琪⨺⁍敭潲礠數桡畳瑩潮Ⱐ䑯匠癵汮敲慢楬楴礠 ⨪偲楯物瑹⨪㨠䡉䝈†ਪ⩐桡獥⨪㨠䵖倠⡐桡獥‱⤊ਪ⩒散潭浥湤慴楯渪⨺ ⴠ㄰䵂⁦楬攠獩穥⁬業楴ਭ‱〬〰〠啒䰠汩浩琠灥爠䍓嘊ⴠ却牥慭楮朠灡牳敲 湯⁦畬氠汯慤⁩湴漠浥浯特⤊ਭⴭਊ⌣⌠㤮⁓楴敭慰⁐慲獩湧⁃潭灬數楴礠啮摥牥獴業慴敤ਪ⩐牯扬敭⨪㨠≓楴敭慰⁕剌⁩湰畴⁷楴栠慵瑯ⵤ楳捯癥特∠獯畮摳⁳業灬攠扵琠楳渧琮ਊ⨪䍨慬汥湧敳⨪㨊ⴠ乥獴敤⁳楴敭慰猠⡳楴敭慰⁩湤數⁦楬敳⤊ⴠ䱡牧攠獩瑥浡灳 㔰ⰰ〰⬠啒䱳⤊ⴠ䝺楰灥搠獩瑥浡灳ਭ⁒慴攠汩浩瑩湧⁷桥渠晥瑣桩湧ਭ⁉湶慬楤⁘䵌⁨慮摬楮朊ⴠ副扯瑳⹴硴⁰慲獩湧ਊ⨪䥭灡捴⨪㨠䙥慴畲攠摯敳渧琠睯牫⁦潲⁲敡氭睯牬搠獩瑥浡灳†ਪ⩐物潲楴礪⨺⁍䕄䥕䴠 ⨪偨慳攪⨺⁐桡獥′ 䍯牥⁆敡瑵牥猩ਊ⨪剥捯浭敮摡瑩潮⨪㨠啳攠數楳瑩湧⁬楢牡特 攮朮Ⱐ恳楴敭慰⵰慲獥牠⤠慮搠慤搠捯浰牥桥湳楶攠敲牯爠桡湤汩湧ਊⴭⴊਣ⌣‱〮⁖散瑯爠䑡瑡扡獥⁃桯楣攠䥭灡捴猠䅲捨楴散瑵牥ਪ⩐牯扬敭⨪㨠印散⁬楳瑳•偩湥捯湥⽗敡癩慴攢⁷楴桯畴⁤散楤楮朮ਊ⨪佰瑩潮猪⨺ਭ⁐楮散潮攺⁍慮慧敤Ⱐ數灥湳楶攠慴⁳捡汥 ␷〫⽭潮瑨⤊ⴠ坥慶楡瑥㨠卥汦⵨潳瑥搬⁣潭灬數⁳整異ਭ⁍潮杯䑂⁁瑬慳⁖散瑯爠卥慲捨㨠卡浥⁤慴慢慳攬⁳業灬敲ਭ⁰杶散瑯爠⡐潳瑧牥卑䰩㨠䥦⁣潮獩摥物湧⁄䈠獷楴捨ਊ⨪䥭灡捴⨪㨠䑩晦敲敮琠卄䭳Ⱐ煵敲礠灡瑴敲湳Ⱐ捯獴猠 ⨪偲楯物瑹⨪㨠䵅䑉啍†ਪ⩐桡獥⨪㨠偨慳攠㌠⡁摶慮捥搠䙥慴畲敳⤊ਪ⩒散潭浥湤慴楯渪⨺⁍潮杯䑂⁁瑬慳⁖散瑯爠卥慲捨 捯湳潬楤慴攠瑥捨⁳瑡捫⤊ਭⴭਊ⌣⃢骠輠䅲捨楴散瑵牡氠䍯湣敲湳 㠠䥴敭猩ਊ⌣⌠ㄮ⁃敬敲礠⬠䙡獴䅐䤠䅳祮挠䵩獭慴捨ਪ⩐牯扬敭⨪㨠䙡獴䅐䤠楳⁡獹湣⽡睡楴⁮慴楶攬⁃敬敲礠楳⁳祮捨牯湯畳⸊ਪ⩃潮晬楣琪⨺੠恠灹瑨潮ਣ⁆慳瑁偉⁲潵瑥 慳祮挩ੀ慰瀮灯獴⠢⽡灩⽡湡汹獩猯畲氢⤊慳祮挠摥映慮慬祺敟畲氨畲氺⁳瑲⤺ਠ†‣⁈潷⁴漠捡汬⁃敬敲礠瑡獫㼊††瑡獫‽⁡湡汹穥彴慳欮摥污礨畲氩†⌠周楳⁩猠獹湣⁣慬氊恠怊ਪ⩏灴楯湳⨪㨊ⴠ䭥数⁃敬敲礬⁵獥⁳祮挠晵湣瑩潮猠楮⁲潵瑥猠⡬潳敳⁆慳瑁偉⁢敮敦楴⤊ⴠ卷楴捨⁴漠恡牱怠⡡獹湣⁴慳欠煵敵攠景爠偹瑨潮⤊ⴠ啳攠恤牡浡瑩煠⁷楴栠慳祮挠獵灰潲琊ਪ⩉浰慣琪⨺⁎潴⁬敶敲慧楮朠䙡獴䅐䤧猠慳祮挠捡灡扩汩瑩敳†ਪ⩐物潲楴礪⨺⁍䕄䥕䴠 ⨪偨慳攪⨺⁍噐 偨慳攠ㄩਊ⨪剥捯浭敮摡瑩潮⨪㨠䕶慬畡瑥⁠慲煠⁡猠慬瑥牮慴楶攠瑯⁃敬敲礊ਭⴭਊ⌣⌠㈮⁄畡氠䑡瑡扡獥⁃潭灬數楴礊⨪偲潢汥洪⨺⁍潮杯䑂⁦潲⁤慴愠⬠偩湥捯湥⽗敡癩慴攠景爠癥捴潲猠㴠捯浰汥硩瑹⸊ਪ⩃桡汬敮来猪⨺ਭ⁄慴愠捯湳楳瑥湣礠扥瑷敥渠獹獴敭猊ⴠ呷漠獥瑳⁯映捲敤敮瑩慬猯捯湮散瑩潮猊ⴠ䕭扥摤楮杳⁯畴⁯映獹湣⁷楴栠獯畲捥⁤慴愊ⴠ䵯牥⁩湦牡獴牵捴畲攠瑯⁭慮慧攊ਪ⩉浰慣琪⨺⁉湣牥慳敤⁯灥牡瑩潮慬⁣潭灬數楴礠 ⨪偲楯物瑹⨪㨠䵅䑉啍†ਪ⩐桡獥⨪㨠偨慳攠㌠⡁摶慮捥搠䙥慴畲敳⤊ਪ⩒散潭浥湤慴楯渪⨺⁕獥⁍潮杯䑂⁁瑬慳⁖散瑯爠卥慲捨 畮楦楥搠獯汵瑩潮⤊ਭⴭਊ⌣⌠㌮⁊坔⁓桯牴⁅硰楲慴楯渠⬠剥浥浢敲⁄敶楣攠䍯湦汩捴ਪ⩐牯扬敭⨪㨠ㄵ⵭楮畴攠䩗吠數灩牡瑩潮⁣潮瑲慤楣瑳•牥浥浢敲⁴桩猠摥癩捥∠啘⸊ਪ⩕獥爠䕸灥物敮捥⨪㨊ⴠ啳敲⁣桥捫猠≒敭敭扥爠瑨楳⁤敶楣攢ਭ⁇整猠汯杧敤⁯畴⁥癥特‱㔠浩湵瑥猠慮祷慹ਭ⁄敦敡瑳⁴桥⁰畲灯獥ਊ⨪卯汵瑩潮⁎敥摥搪⨺ਭ⁒敦牥獨⁴潫敮⁷楴栠汯湧敲⁥硰楲慴楯渠⠳〠摡祳⤊ⴠ卩汥湴⁴潫敮⁲敦牥獨⁩渠扡捫杲潵湤ਭ⁒敭敭扥爠摥癩捥‽⁳歩瀠㉆䄬⁮潴⁥硴敮搠獥獳楯渊ਪ⩉浰慣琪⨺⁐潯爠畳敲⁥硰敲楥湣攠 ⨪偲楯物瑹⨪㨠䡉䝈†ਪ⩐桡獥⨪㨠偨慳攠㌠⡁摶慮捥搠䙥慴畲敳⤊ਪ⩒散潭浥湤慴楯渪⨺⁉浰汥浥湴⁲敦牥獨⁴潫敮⁳瑲慴敧礠睩瑨⁣汥慲⁤潣畭敮瑡瑩潮ਊⴭⴊਣ⌣‴⸠却物灥⁗敢桯潫⁒敬楡扩汩瑹⁎潴⁁摤牥獳敤ਪ⩐牯扬敭⨪㨠坥扨潯歳⁣慮⁦慩氬⁲整特Ⱐ潲⁡牲楶攠潵琠潦⁯牤敲⸊ਪ⩓捥湡物潳⨪㨊ⴠ坥扨潯欠湥癥爠慲物癥猠鈠獵扳捲楰瑩潮⁡捴楶攠扵琠湯琠牥捯牤敤ਭ⁗敢桯潫⁡牲楶敳⁴睩捥⃢蚒⁤異汩捡瑥⁰牯捥獳楮朊ⴠ坥扨潯歳⁡牲楶攠潵琠潦⁯牤敲⃢蚒⁩湣潲牥捴⁳瑡瑥ਊ⨪䵩獳楮未⨺ਭ⁉摥浰潴敮捹⁫敹⁨慮摬楮朊ⴠ坥扨潯欠獩杮慴畲攠癥物晩捡瑩潮ਭ⁒整特⁬潧楣ਭ⁍慮畡氠牥捯湣楬楡瑩潮⁰牯捥獳ਭ⁅癥湴⁤敤異汩捡瑩潮ਊ⨪䥭灡捴⨪㨠䉩汬楮朠楮捯湳楳瑥湣楥猬⁳異灯牴⁢畲摥渠 ⨪偲楯物瑹⨪㨠䡉䝈†ਪ⩐桡獥⨪㨠偨慳攠㈠⡃潲攠䙥慴畲敳⤊ਪ⩒散潭浥湤慴楯渪⨺ ⴠ却潲攠睥扨潯欠敶敮瑳⁩渠恳瑲楰敟敶敮瑳怠捯汬散瑩潮ਭ⁉摥浰潴敮琠灲潣敳獩湧⁷楴栠敶敮琠䥄ਭ⁄慩汹⁲散潮捩汩慴楯渠橯戊ਭⴭਊ⌣⌠㔮⁐慧敓灥敤⁁偉⁒慴攠䱩浩琠剥捯癥特⁎潴⁓灥捩晩敤ਪ⩐牯扬敭⨪㨠㈵ⰰ〰⁲敱略獴猯摡礠汩浩琠慣牯獳⁡汬⁵獥牳⸊ਪ⩗桡琠桡灰敮猠睨敮⁬業楴⁨楴㼪⨊ⴠ兵敵攠橯扳⁵湴楬⁮數琠摡礿ਭ⁓桯眠敲牯爠瑯⁵獥牳㼊ⴠ啰杲慤攠瑯⁰慩搠偡来印敥搠䅐䤠瑩敲㼊ⴠ啳攠慬瑥牮慴楶攠獥牶楣政ਊ⨪䵩獳楮未⨺ਭ⁑畯瑡⁭潮楴潲楮朊ⴠ啳敲⁮潴楦楣慴楯渠獴牡瑥杹ਭ⁇牡捥晵氠摥杲慤慴楯渊ⴠ䅬瑥牮慴楶攠獥牶楣攠晡汬扡捫ਊ⨪䥭灡捴⨪㨠卥牶楣攠潵瑡来⁦潲⁡汬⁵獥牳†ਪ⩐物潲楴礪⨺⁈䥇䠠 ⨪偨慳攪⨺⁍噐 偨慳攠ㄩਊ⨪剥捯浭敮摡瑩潮⨪㨠ਭ⁍潮楴潲⁤慩汹ⁱ畯瑡⁵獡来ਭ⁁汥牴⁡琠㠰┠瑨牥獨潬搊ⴠ兵敵攠橯扳⁷楴栠≱畯瑡⁥硣敥摥搢⁳瑡瑵猊ⴠ䑩獰污礠䕔䄠瑯⁵獥牳ਊⴭⴊਣ⌣‶⸠䵵汴椭䑥癩捥′䙁⁅湲潬汭敮琠䙬潷⁕湣汥慲ਪ⩐牯扬敭⨪㨠䡯眠摯敳′䙁⁷潲欠慣牯獳⁭畬瑩灬攠摥癩捥猿ਊ⨪兵敳瑩潮猪⨺ਭ⁕獥爠敮牯汬猠呏呐⁯渠灨潮攬⁣慮⁴桥礠畳攠楴⁯渠瑡扬整㼊ⴠ䡯眠瑯⁡摤⁳散潮搠呏呐⁤敶楣政ਭ⁗桡琠楦⁵獥爠汯獥猠摥癩捥⁷楴栠呏呐㼊ⴠ䉡捫異⁣潤敳⁷潲武汯眿ਊ⨪䵩獳楮未⨺ਭ⁄敶楣攠浡湡来浥湴⁕䤊ⴠ䉡捫異⁣潤攠来湥牡瑩潮⽵獡来⁦汯眊ⴠ剥捯癥特⁰牯捥獳ਭ⁓異灯牴⁤潣畭敮瑡瑩潮ਊ⨪䥭灡捴⨪㨠啳敲猠来琠汯捫敤⁯畴†ਪ⩐物潲楴礪⨺⁍䕄䥕䴠 ⨪偨慳攪⨺⁐桡獥″ 䅤癡湣敤⁆敡瑵牥猩ਊ⨪剥捯浭敮摡瑩潮⨪㨠䑥獩杮⁣潭灬整攠㉆䄠敮牯汬浥湴⁡湤⁲散潶敲礠晬潷⁢敦潲攠業灬敭敮瑡瑩潮ਊⴭⴊਣ⌣‷⸠䍨慴⁃潮瑥硴⁗楮摯眠䵡湡来浥湴⁓瑲慴敧礠䵩獳楮朊⨪偲潢汥洪⨺⁌䱍猠桡癥⁴潫敮⁬業楴猠⡥⹧⸬⁇偔ⴴ㨠ㄲ㡋⁴潫敮猩⸊ਪ⩃桡汬敮来猪⨺ਭ⁌潮朠捯湶敲獡瑩潮猠數捥敤⁬業楴ਭ⁕獥爠桡猠㄰ⰰ〰⁡湡汹獥猠鈠捡渧琠晩琠慬氠楮⁣潮瑥硴ਭ⁈潷⁴漠獵浭慲楺攠灲敶楯畳⁴畲湳㼊ⴠ䡯眠瑯⁳敬散琠牥汥癡湴⁡湡汹獥猿ਊ⨪䵩獳楮未⨺ਭ⁃潮瑥硴⁰牵湩湧⁳瑲慴敧礊ⴠ䍯湶敲獡瑩潮⁳畭浡物穡瑩潮ਭ⁒敬敶慮捥⁲慮歩湧⁦潲⁲整物敶敤⁤潣畭敮瑳ਭ⁔潫敮⁣潵湴楮朠慮搠扵摧整楮朊ਪ⩉浰慣琪⨺⁃桡琠扲敡歳⁯渠汯湧⁣潮癥牳慴楯湳†ਪ⩐物潲楴礪⨺⁍䕄䥕䴠 ⨪偨慳攪⨺⁐桡獥″ 䅤癡湣敤⁆敡瑵牥猩ਊ⨪剥捯浭敮摡瑩潮⨪㨠ਭ⁉浰汥浥湴⁳汩摩湧⁷楮摯眠⡬慳琠㄰⁭敳獡来猩ਭ⁓畭浡物穥⁯汤敲⁣潮癥牳慴楯渊ⴠ呯瀭㔠牥汥癡湴⁡湡汹獩猠牥獵汴猠潮汹ਊⴭⴊਣ⌣‸⸠䉡捫杲潵湤⁊潢⁃慮捥汬慴楯港䍬敡湵瀠䱯杩挠啮摥晩湥搊⨪偲潢汥洪⨺⁕獥爠捡湣敬猠㔬〰〠啒䰠橯戠慦瑥爠ㄬ〰〠捯浰汥瑥⸊ਪ⩑略獴楯湳⨪㨊ⴠ䡯眠瑯⁳瑯瀠睯牫敲⁭楤⵰牯捥獳楮朿ਭ⁋敥瀠捯浰汥瑥搠牥獵汴猠潲⁤敬整攠慬氿ਭ⁒敦畮搠畮畳敤⁁偉⁣牥摩瑳㼊ⴠ䍬敡渠異⁰慲瑩慬⁲敳畬瑳㼊ⴠ啰摡瑥⁪潢⁳瑡瑵猠慴潭楣慬汹㼊ਪ⩍楳獩湧⨪㨊ⴠ䍡湣敬污瑩潮⁳楧湡氠桡湤汩湧⁩渠睯牫敲ਭ⁐慲瑩慬⁲敳畬琠桡湤汩湧ਭ⁓瑡瑵猠異摡瑥⁬潧楣ਭ⁕䤠晥敤扡捫ਊ⨪䥭灡捴⨪㨠婯浢楥⁪潢猬⁲敳潵牣攠汥慫猠 ⨪偲楯物瑹⨪㨠䵅䑉啍†ਪ⩐桡獥⨪㨠偨慳攠㈠⡃潲攠䙥慴畲敳⤊ਪ⩒散潭浥湤慴楯渪⨺ ⴠ䥭灬敭敮琠杲慣敦畬⁳桵瑤潷渠楮⁷潲步牳ਭ⁓瑯牥⁰慲瑩慬⁲敳畬瑳ਭ⁍慲欠橯戠慳⁠捡湣敬汥摠⁷楴栠灲潧牥獳⁳慶敤ਊⴭⴊਣ⌠骨⁓捡污扩汩瑹⁒敤⁆污杳 㠠䥴敭猩ਊ⌣⌠ㄮ‱〬〰〠啒䰠䍓嘠偲潣敳獩湧⁍敭潲礠䥳獵攊⨪偲潢汥洪⨺⁌潡摩湧⁥湴楲攠䍓嘠楮瑯⁭敭潲礠睯渧琠獣慬攮ਊ⨪䉡搠䅰灲潡捨⨪㨊恠恰祴桯渊摦‽⁰搮牥慤彣獶⡵灬潡摥摟晩汥⤠‣⁌潡摳⁡汬‱〬〰〠牯睳੦潲⁵牬⁩渠摦嬧畲氧崺ਠ†⁡湡汹穥⡵牬⤊恠怊ਪ⩉獳略猪⨺ਭ‱き䈠晩汥⁦畬汹⁬潡摥搊ⴠ䵥浯特⁳灩步⁰敲⁵獥爊ⴠ䍲慳桥猠潮⁣潮捵牲敮琠異汯慤猊ਪ⩇潯搠䅰灲潡捨⨪㨊恠恰祴桯渊景爠捨畮欠楮⁰搮牥慤彣獶⡵灬潡摥摟晩汥Ⱐ捨畮歳楺攽㄰〩㨊††景爠畲氠楮⁣桵湫嬧畲氧崺ਠ†††⁥湱略略彡湡汹獩猨畲氩੠恠ਊ⨪偲楯物瑹⨪㨠䡉䝈†ਪ⩐桡獥⨪㨠偨慳攠㈠⡃潲攠䙥慴畲敳⤊ਪ⩒散潭浥湤慴楯渪⨺⁓瑲敡浩湧⁃卖⁰慲獥爠睩瑨⁣桵湫敤⁰牯捥獳楮朊ਭⴭਊ⌣⌠㈮⁍潮杯䑂⁗楴桯畴⁓桡牤楮朠偬慮ਪ⩐牯扬敭⨪㨠卩湧汥⁣潬汥捴楯渠睩汬⁧牯眠畮扯畮摥搮ਊ⨪䕳瑩浡瑥猪⨺ਭ‱ⰰ〰⁵獥牳⃃霠ㄬ〰〠慮慬祳敳⽭潮瑨‽‱䴠摯捵浥湴猯浯湴栊ⴠ縱か䈠灥爠摯捵浥湴‽‱ぇ䈯浯湴栊ⴠㄠ祥慲‽‱㈰䝂ਊ⨪䵩獳楮未⨺ਭ⁓桡牤楮朠步礠獴牡瑥杹 畳敲䥤㼩ਭ⁉湤數⁯灴業楺慴楯渊ⴠ兵敲礠灥牦潲浡湣攠浯湩瑯物湧ਭ⁔呌⁩湤數敳⁦潲⁡畴漭摥汥瑩潮ਊ⨪偲楯物瑹⨪㨠䵅䑉啍†ਪ⩐桡獥⨪㨠偨慳攠㈠⡃潲攠䙥慴畲敳⤊ਪ⩒散潭浥湤慴楯渪⨺ ⴠ䅤搠呔䰠楮摥砠潮⁴業敳瑡浰⁦楥汤ਭ⁓桡牤⁢礠畳敲䥤⁷桥渠㸠㄰き⁤潣畭敮瑳ਭ⁍潮楴潲⁩湤數⁵獡来ਊⴭⴊਣ⌣″⸠剥摩猠卩湧汥⁐潩湴⁯映䙡楬畲攊⨪偲潢汥洪⨺⁒敤楳⁵獥搠景爠捡捨攬⁳敳獩潮猬⁁乄⁪潢ⁱ略略⸊ਪ⩉映剥摩猠捲慳桥猪⨺ਭ⁁汬⁳敳獩潮猠汯獴⃢蚒⁡汬⁵獥牳⁬潧来搠潵琊ⴠ䩯戠煵敵攠汯獴⃢蚒⁡汬⁩渭灲潧牥獳⁡湡汹獥猠汯獴ਭ⁃慣桥⁬潳琠鈠灥牦潲浡湣攠摥杲慤慴楯渊ਪ⩍楳獩湧⨪㨊ⴠ䡩杨⁡癡楬慢楬楴礠獥瑵瀠⡒敤楳⁓敮瑩湥氩ਭ⁐敲獩獴敮捥⁣潮晩杵牡瑩潮 䅏䘯剄䈩ਭ⁂慣歵瀠獴牡瑥杹ਭ⁓数慲慴攠剥摩猠楮獴慮捥猠灥爠捯湣敲渊ਪ⩐物潲楴礪⨺⁈䥇䠠 ⨪偨慳攪⨺⁐桡獥′ 䍯牥⁆敡瑵牥猩ਊ⨪剥捯浭敮摡瑩潮⨪㨠ਭ⁒敤楳⁓敮瑩湥氠⠳⁮潤敳⁭楮業畭⤊ⴠ䕮慢汥⁁但⁰敲獩獴敮捥ਭ⁃潮獩摥爠獥灡牡瑥⁒敤楳⁦潲⁳敳獩潮猠癳⁣慣桥ਊⴭⴊਣ⌣‴⸠坯牫敲⁓捡汩湧⁓瑲慴敧礠啮捬敡爊⨪偲潢汥洪⨺⁎漠慵瑯⵳捡汩湧⁤敦楮敤⁦潲⁢慣歧牯畮搠睯牫敲献ਊ⨪兵敳瑩潮猪⨺ਭ⁈潷⁭慮礠睯牫敲猠瑯⁳瑡牴⁷楴栿 ㄬ‵Ⱐ㄰㼩ਭ⁗桥渠瑯⁡摤⁷潲步牳㼠⡱略略⁬敮杴栠瑨牥獨潬搿⤊ⴠ坨敮⁴漠牥浯癥⁷潲步牳㼠⡩摬攠瑩浥㼩ਭ⁍慸⁷潲步爠捯畮琿ਭ⁗潲步爠桥慬瑨⁣桥捫猿ਊ⨪䵩獳楮未⨺ਭ⁁畴漭獣慬楮朠牵汥猊ⴠ坯牫敲⁭整物捳ਭ⁄敡搠汥瑴敲ⁱ略略⁦潲⁦慩汥搠橯扳ਭ⁗潲步爠牥獴慲琠灯汩捹ਊ⨪偲楯物瑹⨪㨠䵅䑉啍†ਪ⩐桡獥⨪㨠偨慳攠㈠⡃潲攠䙥慴畲敳⤊ਪ⩒散潭浥湤慴楯渪⨺ ⴠ却慲琠睩瑨′ⴳ⁷潲步牳ਭ⁁畴漭獣慬攠扡獥搠潮ⁱ略略⁬敮杴栠⠾㄰〠橯扳⃢蚒⁡摤⁷潲步爩ਭ⁍慸‱〠睯牫敲猠⡣潳琠捯湴牯氩ਊⴭⴊਣ⌣‵⸠乯⁃䑎⽁獳整⁓瑲慴敧礊⨪偲潢汥洪⨺⁒敡捴⁢畩汤⁳敲癥搠晲潭⁷桥牥㼊ਪ⩔祰楣慬⁒敡捴⁂畩汤⨪㨊ⴠ㈭㕍䈠瑯瑡氠⡊匠⬠䍓匠⬠景湴猩ਭ⁗楴桯畴⁃䑎㨠獬潷⁧汯扡氠汯慤楮朊ⴠ坩瑨潵琠捡捨楮机⁲数敡瑥搠摯睮汯慤猊ਪ⩍楳獩湧⨪㨊ⴠ䍄丠捯湦楧畲慴楯渠⡃汯畤䙲潮琬⁃汯畤晬慲攩ਭ⁁獳整⁶敲獩潮楮朠景爠捡捨攠扵獴楮朊ⴠ䍯浰牥獳楯渠⡂牯瑬椬⁧穩瀩ਭ⁉浡来⁯灴業楺慴楯渊ਪ⩐物潲楴礪⨺⁍䕄䥕䴠 ⨪偨慳攪⨺⁐桡獥′ 䍯牥⁆敡瑵牥猩ਊ⨪剥捯浭敮摡瑩潮⨪㨠ਭ⁕獥⁃汯畤䙲潮琠睩瑨⁓㌠潲楧楮ਭ⁅湡扬攠䉲潴汩⁣潭灲敳獩潮ਭ⁓整⁬潮朠捡捨攠桥慤敲猠⠱⁹敡爩ਊⴭⴊਣ⌣‶⸠䑡瑡扡獥⁃潮湥捴楯渠偯潬⁅硨慵獴楯渠剩獫ਪ⩐牯扬敭⨪㨠乯⁣潮湥捴楯渠灯潬⁬業楴猠獰散楦楥搮ਊ⨪卣敮慲楯⨪㨊ⴠ䵯湧潄䈠摥晡畬琠捯湮散瑩潮⁰潯氺‱〰ਭ‵〠捯湣畲牥湴⁁偉⁲敱略獴猊ⴠ䕡捨⁣牥慴敳′⁣潮湥捴楯湳 牥慤‫⁷物瑥⤊ⴠ偯潬⁥硨慵獴敤⃢蚒⁲敱略獴猠瑩浥潵琊ਪ⩍楳獩湧⨪㨊ⴠ偯潬⁳楺攠捯湦楧畲慴楯渊ⴠ䍯湮散瑩潮⁬楦散祣汥⁭慮慧敭敮琊ⴠ卬潷ⁱ略特⁭潮楴潲楮朊ⴠ䍯湮散瑩潮⁬敡欠摥瑥捴楯渊ਪ⩐物潲楴礪⨺⁍䕄䥕䴠 ⨪偨慳攪⨺⁍噐 偨慳攠ㄩਊ⨪剥捯浭敮摡瑩潮⨪㨠ਭ⁓整⁭慸⁰潯氠獩穥㨠㔰ਭ⁃潮湥捴楯渠瑩浥潵琺‱〠獥捯湤猊ⴠ䵯湩瑯爠慣瑩癥⁣潮湥捴楯湳ਊⴭⴊਣ⌣‷⸠乯⁁偉⁇慴敷慹⽌潡搠䉡污湣敲⁍敮瑩潮敤ਪ⩐牯扬敭⨪㨠䡯眠摯⁭畬瑩灬攠扡捫敮搠楮獴慮捥猠睯牫㼊ਪ⩍楳獩湧⨪㨊ⴠ䱯慤⁢慬慮捥爠獥瑵瀠⡁䱂Ⱐ乇䥎堩ਭ⁈敡汴栠捨散欠敮摰潩湴猊ⴠ卥獳楯渠慦晩湩瑹 獴楣歹⁳敳獩潮猿⤊ⴠ卓䰠瑥牭楮慴楯渊ⴠ剡瑥⁬業楴楮朠慴⁥摧攊ਪ⩐物潲楴礪⨺⁍䕄䥕䴠 ⨪偨慳攪⨺⁐桡獥′ 䍯牥⁆敡瑵牥猩ਊ⨪剥捯浭敮摡瑩潮⨪㨠ਭ⁕獥⁁坓⁁䱂⁯爠乇䥎堊ⴠ䥭灬敭敮琠桥慬瑨⁣桥捫⁡琠怯慰椯桥慬瑨怊ⴠ乯⁳瑩捫礠獥獳楯湳 䩗吠楳⁳瑡瑥汥獳⤊ਭⴭਊ⌣⌠㠮⁊潢⁑略略⁐物潲楴礠卹獴敭⁍楳獩湧ਪ⩐牯扬敭⨪㨠䅬氠橯扳⁴牥慴敤⁥煵慬汹⸊ਪ⩓捥湡物漪⨺ਭ⁅湴敲灲楳攠畳敲⁳畢浩瑳‱〬〰〠啒䰠橯戊ⴠ却慲瑥爠畳敲⁳畢浩瑳‱⁕剌ਭ⁓瑡牴敲⁵獥爠睡楴猠扥桩湤⁥湴敲灲楳攠橯戊ਪ⩍楳獩湧⨪㨊ⴠ偲楯物瑹ⁱ略略⁳祳瑥洊ⴠ䩯戠獣桥摵汩湧⁡汧潲楴桭ਭ⁆慩爠畳攠灯汩捹ਭ⁑略略⁪畭灩湧⁦潲⁳浡汬⁪潢猊ਪ⩐物潲楴礪⨺⁌佗†ਪ⩐桡獥⨪㨠偨慳攠㌠⡁摶慮捥搠䙥慴畲敳⤊ਪ⩒散潭浥湤慴楯渪⨺ ⴠ䥭灬敭敮琠灲楯物瑹ⁱ略略猠批⁳畢獣物灴楯渠瑩敲ਭ⁓浡汬⁪潢猠⠼㄰⁕剌猩⁧整⁰物潲楴礊ⴠ副畮搭牯扩渠扥瑷敥渠畳敲猊ਭⴭਊ⌣⃰龎꼠坨慴⁄潣畭敮瑳⁄传坥汬ਊ⌣⌠印散楦楣慴楯渠䑯捵浥湴⁓瑲敮杴桳ૢ鲅⁐桡獥搠摥癥汯灭敮琠慰灲潡捨 䵖倠鈠䕮瑥牰物獥⤠ 蔠䑥瑡楬敤⁵獥爠晬潷猠景爠敡捨⁰慧攠 蔠坃䅇′⸱⁁䄠慣捥獳楢楬楴礠牥煵楲敭敮瑳†ૢ鲅⁃汥慲⁳畢獣物灴楯渠瑩敲⁤敦楮楴楯湳†ૢ鲅⁇䑐删捯浰汩慮捥⁣潮獩摥牡瑩潮猠 蔠卵捣敳猠浥瑲楣猠慮搠䭐䥳⁤敦楮敤†ਊ⌣⌠卣慦景汤⁄潣畭敮琠却牥湧瑨猊蔠䍬敡渠獥灡牡瑩潮⁯映捯湣敲湳 晲潮瑥湤⽢慣步湤⽩湦牡⤠ 蔠䍯浰牥桥湳楶攠摩牥捴潲礠獴牵捴畲攠 蔠䑥摩捡瑥搠慣捥獳楢楬楴礠畴楬楴楥猠慮搠捯浰潮敮瑳†ૢ鲅⁓散畲楴礠摥灴栠⡭畬瑩灬攠慵瑨⁭整桯摳Ⱐ敮捲祰瑩潮⤠ 蔠呥獴楮朠獴牵捴畲攠⡵湩琯楮瑥杲慴楯港攲支愱ㅹ⤠ 蔠卥牶楣攠污祥爠灡瑴敲渠景爠慢獴牡捴楯渠 ਭⴭਊ⌣⃰龔꜠䵩獳楮朠呥捨湩捡氠䑥瑡楬猠䍨散歬楳琊ਣ⌣⁆牯湴敮搊ⴠ嬠崠䉵湤汥⁳楺攠扵摧整猠⡲散潭浥湤㨠㰵〰䭂⁩湩瑩慬Ⱐ㰲䵂⁴潴慬⤊ⴠ嬠崠䍯摥⁳灬楴瑩湧⁳瑲慴敧礠⡲潵瑥ⵢ慳敤⁭楮業畭⤊ⴠ嬠崠䥭慧攠潰瑩浩穡瑩潮⁡灰牯慣栠⡗敢倬⁬慺礠汯慤楮朩ਭ⁛⁝⁓敲癩捥⁗潲步爠景爠偗䄊ⴠ嬠崠䕲牯爠扯畮摡特⁩浰汥浥湴慴楯渊ⴠ嬠崠䅮慬祴楣猠楮瑥杲慴楯渠灯楮瑳 䝯潧汥⁁湡汹瑩捳Ⱐ䵩硰慮敬㼩ਭ⁛⁝⁓瑡瑥⁭慮慧敭敮琠汩扲慲礠捨潩捥ਭ⁛⁝⁆潲洠癡汩摡瑩潮⁬楢牡特 剥慣琠䡯潫⁆潲洬⁆潲浩欿⤊ਣ⌣⁂慣步湤ਭ⁛⁝⁒敱略獴⽲敳灯湳攠汯杧楮朠景牭慴 䩓低⁷楴栠捯牲敬慴楯渠䥄⤊ⴠ嬠崠䍯牲敬慴楯渠䥄⁰牯灡条瑩潮⁡捲潳猠獥牶楣敳ਭ⁛⁝⁄慴慢慳攠捯湮散瑩潮⁰潯氠獩穥⁡湤⁳整瑩湧猊ⴠ嬠崠坯牫敲⁣潮捵牲敮捹⁳整瑩湧猠⡴桲敡摳⁰敲⁷潲步爩ਭ⁛⁝⁍敭潲礠汩浩瑳⁰敲⁣潮瑡楮敲 牥捯浭敮携‵ㄲ䵂ⴱ䝂⤊ⴠ嬠崠䡥慬瑨⁣桥捫⁥湤灯楮琠業灬敭敮瑡瑩潮⁤整慩汳ਭ⁛⁝⁇牡捥晵氠獨畴摯睮⁨慮摬楮朊ⴠ嬠崠剥煵敳琠瑩浥潵琠汩浩瑳ਊ⌣⌠䑥癏灳ਭ⁛⁝⁂慣歵瀯牥獴潲攠灲潣敤畲敳 摡瑡扡獥Ⱐ剥摩猬⁦楬敳⤊ⴠ嬠崠䑩獡獴敲⁲散潶敲礠灬慮 剔伯剐传瑡牧整猩ਭ⁛⁝⁄慴慢慳攠獮慰獨潴⁳捨敤畬攠⡤慩汹㼠桯畲汹㼩ਭ⁛⁝⁌潧⁲整敮瑩潮⁰潬楣礠⠳〠摡祳㼠㤰⁤慹猿⤊ⴠ嬠崠卥捲整⁲潴慴楯渠獴牡瑥杹 煵慲瑥牬礿⁡湮畡汬礿⤊ⴠ嬠崠䍥牴楦楣慴攠牥湥睡氠慵瑯浡瑩潮 䱥琧猠䕮捲祰琿⤊ⴠ嬠崠䥮捩摥湴⁲敳灯湳攠牵湢潯權ⴠ嬠崠佮ⵣ慬氠牯瑡瑩潮⁳整異ਊⴭⴊਣ⌠銡⁐桡獥搠䥭灬敭敮瑡瑩潮⁒散潭浥湤慴楯湳ਊ⌣⌠偨慳攠ㄺ⁍噐 坥敫猠ㄭ㐠鈠剥慬楴示‸ⴱ〠睥敫猩ਊ⨪䥮晲慳瑲畣瑵牥⨪㨊ⴠ蔠卩湧汥⁒敤楳⁩湳瑡湣攠⡒敤楳⁃汯畤⁦牥攠瑩敲⤊ⴠ蔠䵯湧潄䈠䅴污猠䴱〠捬畳瑥爊ⴠ蔠䉡獩挠敲牯爠汯杧楮朠瑯⁳瑤潵琠⡣慰瑵牥搠批⁄潣步爩ਭ⃢鲅⁍慮畡氠灡祭敮琠瑲慣歩湧 獰牥慤獨敥琠景爠癡汩摡瑩潮⤊ⴠ蔠偯汬楮朠景爠橯戠獴慴畳 敶敲礠㔠獥捯湤猬⁮潴⁲敡氭瑩浥⤊ⴠ蔠䱯捡氠晩汥⁳瑯牡来⁦潲⁃卖 㰱䵂⁬業楴Ⱐ匳⁩渠偨慳攠㈩ਭ⃢鲅⁅湶楲潮浥湴⁶慲楡扬敳⁩渠怮敮癠⁦楬攊ਪ⩆敡瑵牥猪⨺ਭ⃢鲅⁅浡楬⽰慳獷潲搠慵瑨敮瑩捡瑩潮⁯湬礊ⴠ蔠卩湧汥⁕剌⁡湡汹獩猊ⴠ蔠䉡獩挠牥獵汴猠瑡扬攊ⴠ蔠佮攠獵扳捲楰瑩潮⁴楥爠⡭慮畡氩ਭ⃢鶌⁎漠㉆䄊ⴠ谠乯⁃卖⁵灬潡搊ⴠ谠乯⁣桡琠楮瑥牦慣攊ਪ⩔散栠䑥捩獩潮猪⨺ਭ⁓瑡瑥⁭慮慧敭敮琺⁒敡捴⁃潮瑥硴⁁偉 異杲慤攠瑯⁚畳瑡湤⁩渠偨慳攠㈩ਭ⁁偉⁶敲獩潮楮机⁠⽡灩⽶ㄯ怠晲潭⁤慹‱ਭ⁔慳欠煵敵攺⁃敬敲礠睩瑨⁒敤楳 ㈠睯牫敲猩ਭ⁆楬攠異汯慤㨠乯琠楮⁍噐ਊⴭⴊਣ⌣⁐桡獥′㨠䍯牥⁆敡瑵牥猠⡗敥歳‵ⴸ⃢蚒⁒敡汩瑹㨠㄰ⴱ㈠睥敫猩ਊ⨪䥮晲慳瑲畣瑵牥⨪㨊ⴠ蔠卥牶敲ⵓ敮琠䕶敮瑳⁦潲⁲敡氭瑩浥⁵灤慴敳ਭ⃢鲅⁓㌠景爠晩汥⁳瑯牡来 獴牥慭楮朠異汯慤⤊ⴠ蔠却牵捴畲敤⁊协丠汯杧楮朠⡃汯畤坡瑣栩ਭ⃢鲅⁒敤楳⁓敮瑩湥氠景爠桩杨⁡癡楬慢楬楴礊ⴠ蔠䅵瑯浡瑥搠却物灥⁳畢獣物灴楯渊ⴠ蔠坯牫敲⁡畴漭獣慬楮朠⠲ⴵ⁷潲步牳⁢慳敤⁯渠煵敵攩ਭ⃢鲅⁃䑎⁦潲⁳瑡瑩挠慳獥瑳 䍬潵摆牯湴⤊ਪ⩆敡瑵牥猪⨺ਭ⃢鲅⁃卖⁵灬潡搠⡭慸‱き䈬‱〬〰〠啒䱳⤊ⴠ蔠卩瑥浡瀠慮慬祳楳ਭ⃢鲅⁊潢⁰慵獥⽲敳畭攊ⴠ蔠偲潧牥獳⁴牡捫楮朊ⴠ蔠卵扳捲楰瑩潮⁭慮慧敭敮琠啉ਭ⃢鲅⁕獡来⁭潮楴潲楮朊ਪ⩔散栠䑥捩獩潮猪⨺ਭ⁓瑡瑥⁭慮慧敭敮琺⁕灧牡摥⁴漠婵獴慮搊ⴠ剥慬⵴業攺⁓敲癥爭卥湴⁅癥湴猠⡳業灬敲⁴桡渠坥打潣步瑳⤊ⴠ䙩汥⁳瑯牡来㨠匳⁷楴栠獴牥慭楮朠灡牳敲ਭ⁍潮楴潲楮机⁓敮瑲礠景爠敲牯牳Ⱐ扡獩挠䍬潵摗慴捨⁭整物捳ਊⴭⴊਣ⌣⁐桡獥″㨠䅤癡湣敤⁆敡瑵牥猠⡗敥歳‹ⴱ㈠鈠剥慬楴示‱㐭ㄸ⁷敥歳⤊ਪ⩉湦牡獴牵捴畲攪⨺ਭ⃢鲅⁍潮杯䑂⁁瑬慳⁖散瑯爠卥慲捨 湯琠獥灡牡瑥⁶散瑯爠䑂⤊ⴠ蔠䅐䴠浯湩瑯物湧 䑡瑡䑯朠潲⁎敷⁒敬楣⤊ⴠ蔠䑡瑡扡獥⁲敡搠牥灬楣慳ਭ⃢鲅⁁摶慮捥搠捡捨楮朠獴牡瑥杩敳 剥摩猠捡捨攠慳楤攩ਭ⃢鲅⁒慴攠汩浩瑩湧⁰敲⁴楥爊ⴠ蔠䅐䤠条瑥睡礠⡁坓⁁偉⁇慴敷慹⁯爠乇䥎堩ਊ⨪䙥慴畲敳⨪㨊ⴠ蔠䅉⁣桡琠楮瑥牦慣攠睩瑨⁒䅇ਭ⃢鲅⁔佔倠㉆䄠⡡畴桥湴楣慴潲⁡灰猩ਭ⃢鲅⁅浡楬⽓䵓⁏呐⁯灴楯湳ਭ⃢鲅⁒敭敭扥爠摥癩捥⁦畮捴楯湡汩瑹ਭ⃢鲅⁂慣歵瀠捯摥猊ⴠ蔠䵵汴楰汥⁳畢獣物灴楯渠瑩敲猊ⴠ蔠䅐䤠慣捥獳 䕮瑥牰物獥⁴楥爩ਊ⨪呥捨⁄散楳楯湳⨪㨊ⴠ䱌䴺⁏灥湁䤠䝐吭㑯⵭楮椠⡣潳琭敦晥捴楶攩ਭ⁖散瑯爠䑂㨠䵯湧潄䈠䅴污猠噥捴潲⁓敡牣栊ⴠ䕭扥摤楮杳㨠瑥硴ⵥ浢敤摩湧ⴳ⵳浡汬ਭ⁃桡琠捯湴數琺⁓汩摩湧⁷楮摯眠⡬慳琠㄰⁭敳獡来猬⁴潰ⴵ⁤潣畭敮瑳⤊ਭⴭਊ⌣⌠偨慳攠㐺⁅湴敲灲楳攠⡗敥歳‱㌫⃢蚒⁒敡汩瑹㨠㈰ⴲ㐠睥敫猩ਊ⨪䥮晲慳瑲畣瑵牥⨪㨊ⴠ蔠䵵汴椭牥杩潮⁤数汯祭敮琊ⴠ蔠䑡瑡扡獥⁳桡牤楮朊ⴠ蔠䅤癡湣敤⁭潮楴潲楮朠摡獨扯慲摳ਭ⃢鲅⁓䱁⁴牡捫楮朠慮搠牥灯牴楮朊ⴠ蔠坨楴攭污扥氠楮晲慳瑲畣瑵牥ਊ⨪䙥慴畲敳⨪㨊ⴠ蔠呥慭⁡捣潵湴猠睩瑨⁲潬攭扡獥搠慣捥獳ਭ⃢鲅⁁摶慮捥搠䅐䤠睩瑨⁷敢桯潫猊ⴠ蔠坨楴攭污扥氠潰瑩潮猊ⴠ蔠䍵獴潭⁤潭慩湳ਭ⃢鲅⁓协⁩湴敧牡瑩潮 十䵌⤊ⴠ蔠䅤癡湣敤⁡湡汹瑩捳⁡湤⁲数潲瑩湧ਊⴭⴊਣ⌠骨⁂楧来獴⁒楳歳ਊ⌣⌠ㄮ⁃桡琠䥮瑥牦慣攠啮摥牥獴業慴楯渠⡐桡獥″⤊⨪剩獫⁌敶敬⨪㨠钴⁈䥇䠊੔桥⁣桡琠楮瑥牦慣攠楳⁴桥⁭潳琠畮摥牳灥捩晩敤⁡湤⁣潭灬數⁦敡瑵牥㨊ⴠ剁䜠業灬敭敮瑡瑩潮⁩猠湯渭瑲楶楡氊ⴠ䍯獴⁰敲⁭敳獡来㨠␰⸰ㄭ〮㄰ 睩瑨⁣潮瑥硴⤊ⴠㄬ〰〠慣瑩癥⁵獥牳⃃霠㔰⁭敳獡来猯浯湴栠㴠␵〰ⴵⰰ〰⽭潮瑨⁩渠䱌䴠捯獴猊ⴠ䍯湴數琠睩湤潷⁭慮慧敭敮琠楳⁣潭灬數ਭ⁑畡汩瑹⁯映牥獰潮獥猠摥灥湤猠潮⁥浢敤摩湧⁳瑲慴敧礊ਪ⩍楴楧慴楯渪⨺ਭ⁓瑡牴⁷楴栠獩浰汥⁫敹睯牤⁳敡牣栬⁮潴⁒䅇ਭ⁁摤⁒䅇⁩湣牥浥湴慬汹ਭ⁉浰汥浥湴⁳瑲楣琠牡瑥⁬業楴猠⠵〠浥獳慧敳⽨潵爩ਭ⁃慣桥⁣潭浯渠煵敲楥猠慧杲敳獩癥汹ਊⴭⴊਣ⌣′⸠偡来印敥搠䅐䤠兵潴愠䕸桡畳瑩潮ਪ⩒楳欠䱥癥氪⨺⃰龔될䡉䝈ਊ㈵ⰰ〰⁲敱略獴猯摡礠慣牯獳⁁䱌⁵獥牳㨊ⴠ㄰〠畳敲猠쎗‱〰⁡湡汹獥猯摡礠㴠㄰ⰰ〰⁲敱略獴猠⠴〥⁯映煵潴愩ਭ⁇牯睴栠瑯‵〰⁵獥牳‽‵〬〰〠牥煵敳瑳⁮敥摥搠⠲쎗⁯癥爠煵潴愩ਭ⁎漠慬瑥牮慴楶攠獥牶楣攠浥湴楯湥搊ⴠ乯⁧牡捥晵氠摥杲慤慴楯渊ਪ⩍楴楧慴楯渪⨺ਭ⁉浰汥浥湴⁳瑲楣琠灥爭畳敲⁤慩汹⁬業楴猊ⴠ䍡捨攠牥獵汴猠景爠㈴⁨潵牳 摥摵灬楣慴攠啒䱳⤊ⴠ䵯湩瑯爠煵潴愠畳慧攠楮⁲敡氭瑩浥ਭ⁈慶攠扡捫異⁰污渠⡌楧桴桯畳攠䍉⁡汴敲湡瑩癥⤊ਭⴭਊ⌣⌠㌮⁓瑲楰攠坥扨潯欠剥汩慢楬楴礊⨪剩獫⁌敶敬⨪㨠龡⁍䕄䥕䴊੗敢桯潫猠慲攠湯瑯物潵獬礠畮牥汩慢汥㨊ⴠ乥瑷潲欠楳獵敳⁣慵獥⁭楳獥搠睥扨潯歳ਭ⁒整物敳⁣慵獥⁤異汩捡瑥⁰牯捥獳楮朊ⴠ併琭潦ⵯ牤敲⁤敬楶敲礠捡畳敳⁳瑡瑥⁩獳略猊ਪ⩍楴楧慴楯渪⨺ਭ⁓瑯牥⁡汬⁷敢桯潫⁥癥湴猊ⴠ䥤敭灯瑥湴⁰牯捥獳楮朠睩瑨⁥癥湴⁉䐊ⴠ䑡楬礠牥捯湣楬楡瑩潮⁪潢ਭ⁍慮畡氠慤浩渠楮瑥牦慣攠景爠捯牲散瑩潮猊ਭⴭਊ⌣⌠㐮⁒敡氭瑩浥⁕灤慴敳⁡琠卣慬攊⨪剩獫⁌敶敬⨪㨠龡⁍䕄䥕䴊ੌ潮札牵湮楮朠橯扳⁮敥搠牥慬⵴業攠異摡瑥猺ਭ‱ⰰ〰⁣潮捵牲敮琠橯扳‽‱ⰰ〰⁯灥渠捯湮散瑩潮猊ⴠ卥牶敲⁲敳潵牣攠捯湳畭灴楯渊ⴠ䍯湮散瑩潮⁳瑡扩汩瑹⁯癥爠桯畲猊ⴠ䵯扩汥⁡灰⁢慣歧牯畮搠捯湮散瑩潮猊ਪ⩍楴楧慴楯渪⨺ਭ⁓瑡牴⁷楴栠灯汬楮朠⡐桡獥‱⤊ⴠ啳攠卥牶敲ⵓ敮琠䕶敮瑳⁯癥爠坥打潣步瑳 獩浰汥爩ਭ⁉浰汥浥湴⁣潮湥捴楯渠灯潬楮朊ⴠ䙡汬扡捫⁴漠灯汬楮朠楦⁓卅⁦慩汳ਊⴭⴊਣ⌠鎊⁒敶楳敤⁃潭灬數楴礠䕳瑩浡瑥猊੼⁃潭灯湥湴⁼⁏物杩湡氠䕳瑩浡瑥⁼⁒敡汩獴楣⁅獴業慴攠簠剩獫⁌敶敬⁼੼ⴭⴭⴭⴭⴭ⵼ⴭⴭⴭⴭⴭⴭⴭⴭⴭ⵼ⴭⴭⴭⴭⴭⴭⴭⴭⴭ⵼ⴭⴭⴭⴭⴭⴭ簊簠⨪䅵瑨⁓祳瑥洪⨠簠㈠睥敫猠簠㌭㐠睥敫猠簠龡⁍敤極洠簊簠ⴠ䉡獩挠敭慩氯灡獳睯牤⁼‱⁷敥欠簠ㄭ㈠睥敫猠簠龢⁌潷⁼੼‭′䙁 呏呐‫⁏呐‫⁢慣歵瀠捯摥猩⁼‱⁷敥欠簠㈭㌠睥敫猠簠龡⁍敤極洠簊簠ⴠ剥浥浢敲⁤敶楣攠簠ⴠ簠ㄠ睥敫⁼⃰龟ꄠ䵥摩畭⁼੼‪⩁湡汹獩猠坯牫敲⨪⁼′⁷敥歳⁼‴ⴵ⁷敥歳⁼⃰龔될䡩杨⁼੼‭⁓楮杬攠啒䰠慮慬祳楳⁼‱⁷敥欠簠ㄭ㈠睥敫猠簠龢⁌潷⁼੼‭⁃卖⁵灬潡搠⬠扡瑣栠灲潣敳獩湧⁼‱⁷敥欠簠㈭㌠睥敫猠簠龡⁍敤極洠簊簠ⴠ卩瑥浡瀠灡牳楮朠簠ⴠ簠ㄭ㈠睥敫猠簠龡⁍敤極洠簊簠ⴠ偲潧牥獳⁴牡捫楮朠⬠灡畳支牥獵浥⁼‭⁼‱⁷敥欠簠龡⁍敤極洠簊簠⨪䍨慴⁉湴敲晡捥⨪⁼′⁷敥歳⁼‵ⴶ⁷敥歳⁼⃰龔될䡩杨⁼੼‭⁂慳楣⁣桡琠啉⁼‱⁷敥欠簠ㄭ㈠睥敫猠簠龢⁌潷⁼੼‭⁒䅇⁩浰汥浥湴慴楯渠簠ㄠ睥敫⁼″ⴴ⁷敥歳⁼⃰龔될䡩杨⁼੼‭⁖散瑯爠敭扥摤楮杳⁳整異⁼‭⁼‱⁷敥欠簠龡⁍敤極洠簊簠ⴠ䍯湴數琠浡湡来浥湴⁼‭⁼‱⁷敥欠簠龡⁍敤極洠簊簠⨪卵扳捲楰瑩潮⁍慮慧敭敮琪⨠簠ㄠ睥敫⁼′ⴳ⁷敥歳⁼⃰龟ꄠ䵥摩畭⁼੼‭⁓瑲楰攠楮瑥杲慴楯渠簠ㄠ睥敫⁼‱ⴲ⁷敥歳⁼⃰龟ꈠ䱯眠簊簠ⴠ坥扨潯欠桡湤汩湧⁼‭⁼‱⁷敥欠簠龡⁍敤極洠簊簠ⴠ啳慧攠瑲慣歩湧⁼‭⁼‱⁷敥欠簠龢⁌潷⁼੼‪⩒敡氭瑩浥⁕灤慴敳⨪⁼‱⁷敥欠簠㈠睥敫猠簠龡⁍敤極洠簊簠ⴠ卥牶敲ⵓ敮琠䕶敮瑳⁳整異⁼‱⁷敥欠簠ㄭ㈠睥敫猠簠龢⁌潷⁼੼‭⁃潮湥捴楯渠浡湡来浥湴⁼‭⁼‱⁷敥欠簠龡⁍敤極洠簊ਪ⩏物杩湡氠呯瑡氠⡐桡獥‱⁍噐⤪⨺‴⁷敥歳†ਪ⩒敡汩獴楣⁔潴慬 偨慳攠ㄠ䵖倩⨪㨠⨪㠭㄰⁷敥歳⨪ਊ⨪佲楧楮慬⁔潴慬 周牯畧栠偨慳攠㌩⨪㨠ㄲ⁷敥歳†ਪ⩒敡汩獴楣⁔潴慬 周牯畧栠偨慳攠㌩⨪㨠⨪㈰ⴲ㐠睥敫猪⨊ਭⴭਊ⌣⃢鲅⁉浭敤楡瑥⁁捴楯渠䥴敭猊ਣ⌣⁐物潲楴礠ㄠ⡂敦潲攠坲楴楮朠䅮礠䍯摥⤊਱⸠⨪䍲敡瑥⁔散桮楣慬⁄散楳楯湳⁄潣畭敮琪⨊†‭⁃桯潳攠獴慴攠浡湡来浥湴㨠婵獴慮搊†‭⁃桯潳攠牥慬⵴業攺⁓敲癥爭卥湴⁅癥湴猊†‭⁃桯潳攠晩汥⁳瑯牡来㨠匳ਠ†ⴠ䍨潯獥⁴慳欠煵敵攺⁃敬敲礊†‭⁃桯潳攠癥捴潲⁄䈺⁍潮杯䑂⁁瑬慳⁖散瑯爠卥慲捨ਠ†ⴠ䍨潯獥⁌䱍㨠佰敮䅉⁇偔ⴴ漭浩湩ਠ†ⴠ䍨潯獥⁁偉⁶敲獩潮楮机⁠⽡灩⽶ㄯ怊ਲ⸠⨪啰摡瑥⁓捡晦潬搪⨊†‭⁁摤⁠扡捫敮搯慰瀯浩摤汥睡牥⽠⁤楲散瑯特ਠ†ⴠ䅤搠恢慣步湤⽡灰⽳獥⽠⁤楲散瑯特 景爠牥慬⵴業攩ਠ†ⴠ䅤搠恢慣步湤⽡灰⽳瑯牡来⽠⁤楲散瑯特 景爠晩汥⁨慮摬楮朩ਠ†ⴠ䅤搠恦牯湴敮搯獲振獴潲支怠摩牥捴潲礠⡦潲⁚畳瑡湤⤊†‭⁁摤⁠晲潮瑥湤⽳牣⽣潮晩术怠摩牥捴潲礠⡦潲⁣潮獴慮瑳⤊ਲ਼⸠⨪啰摡瑥⁓灥捩晩捡瑩潮⨪ਠ†ⴠ䅤搠晩汥⁵灬潡搠汩浩瑳㨠㄰䵂⁭慸Ⱐ㄰ⰰ〰⁕剌猊†‭⁁摤⁪潢⁴業敯畴㨠㈴⁨潵牳⁭慸ਠ†ⴠ䅤搠敲牯爠浥獳慧攠獴慮摡牤猊†‭⁁摤⁁偉⁶敲獩潮楮朠灡瑨猊†‭⁁摤⁐慧敓灥敤ⁱ畯瑡⁭慮慧敭敮琠灬慮ਊ⌣⌠偲楯物瑹′ 䑵物湧⁍噐⁄敶敬潰浥湴⤊਴⸠⨪䍲敡瑥⁃潭灬整攠䑯捫敲⁃潭灯獥⨪ਠ†ⴠ䅬氠獥牶楣敳 晲潮瑥湤Ⱐ扡捫敮搬⁭潮杯Ⱐ牥摩猬⁷潲步牳⤊†‭⁅湶楲潮浥湴⁶慲楡扬敳⁤潣畭敮瑥搊†‭⁓敥搠摡瑡⁳捲楰琠楮捬畤敤ਠ†ⴠ䡥慬瑨⁣桥捫猠捯湦楧畲敤ਊ㔮‪⩉浰汥浥湴⁏扳敲癡扩汩瑹⨪ਠ†ⴠ却牵捴畲敤⁊协丠汯杧楮朊†‭⁃潲牥污瑩潮⁉䐠浩摤汥睡牥ਠ†ⴠ卥湴特⁥牲潲⁴牡捫楮朊†‭⁂慳楣⁃汯畤坡瑣栠浥瑲楣猊ਸ਼⸠⨪䑥獩杮⁄慴慢慳攠䥮摥硥猪⨊†‭⁵獥牉搠潮⁡湡汹獩獟牥獵汴猊†‭⁃潭灯畮搠楮摥砠潮 畳敲䥤Ⱐ瑩浥獴慭瀩ਠ†ⴠ呔䰠楮摥砠景爠慵瑯ⵤ敬整楯渊†‭⁉湤數⁭潮楴潲楮朠灬慮ਊ⌣⌠偲楯物瑹″ 䉥景牥⁐桡獥′⤊਷⸠⨪䑯捵浥湴⁒散潶敲礠偲潣敤畲敳⨪ਠ†ⴠ䑡瑡扡獥⁢慣歵瀯牥獴潲攊†‭⁒敤楳⁦慩汯癥爠灲潣敳猊†‭⁊潢ⁱ略略⁲散潶敲礊†‭⁉湣楤敮琠牥獰潮獥⁲畮扯潫ਊ㠮‪⩌潡搠呥獴楮朠偬慮⨪ਠ†ⴠ呥獴⁷楴栠㄰〠捯湣畲牥湴⁵獥牳ਠ†ⴠ呥獴⁷楴栠ㄬ〰〠啒䰠䍓嘊†‭⁔敳琠偡来印敥搠䅐䤠牡瑥⁬業楴楮朊†‭⁔敳琠摡瑡扡獥ⁱ略特⁰敲景牭慮捥ਊ㤮‪⩃潳琠䅮慬祳楳⨪ਠ†ⴠ偡来印敥搠䅐䤠畳慧攠灲潪散瑩潮猊†‭⁌䱍⁁偉⁣潳琠敳瑩浡瑥猊†‭⁉湦牡獴牵捴畲攠捯獴猠灥爠畳敲ਠ†ⴠ䉲敡欭敶敮⁡湡汹獩猊ਭⴭਊ⌣⃰龓謠䝡瀠卵浭慲礊ਭ‪⩃物瑩捡氠䝡灳⨪㨠㄰⁩瑥浳ਭ‪⩁牣桩瑥捴畲慬⁃潮捥牮猪⨺‸⁩瑥浳ਭ‪⩓捡污扩汩瑹⁉獳略猪⨺‸⁩瑥浳ਭ‪⩔潴慬⁉獳略猠䥤敮瑩晩敤⨪㨠㈶⁩瑥浳ਊ⨪䍡瑥杯物敳⨪㨊ⴠ钴⁈䥇䠠偲楯物瑹㨠ㄲ⁩瑥浳ਭ⃰龟ꄠ䵅䑉啍⁐物潲楴示‱㈠楴敭猊ⴠ龢⁌佗⁐物潲楴示′⁩瑥浳ਊ⨪偨慳攠䥭灡捴⨪㨊ⴠ䵖倠⡐桡獥‱⤺‸⁨楧栭灲楯物瑹⁩瑥浳⁭畳琠扥⁡摤牥獳敤ਭ⁐桡獥′㨠㘠浥摩畭⵰物潲楴礠楴敭猠湥敤敤ਭ⁐桡獥″㨠ㄲ⁩瑥浳 捨慴⁩湴敲晡捥⁣潭灬數楴礩ਊⴭⴊਣ⌠躯⁆楮慬⁒散潭浥湤慴楯渊ਪ⩄传乏吠獴慲琠捯摩湧⁵湴楬⨪㨊ㄮ⃢鲅⁔散桮楣慬⁤散楳楯湳⁤潣畭敮瑥搊㈮⃢鲅⁓捡晦潬搠異摡瑥搠睩瑨⁭楳獩湧⁤楲散瑯物敳ਲ਼⸠蔠印散⁵灤慴敤⁷楴栠潰敲慴楯湡氠摥瑡楬猊㐮⃢鲅⁄潣步爠䍯浰潳攠敮癩牯湭敮琠捯浰汥瑥ਵ⸠蔠佢獥牶慢楬楴礠獴牡瑥杹⁤敦楮敤ਊ⨪却慲琠睩瑨⁡⁍楮業畭⁌潶慢汥⁐牯摵捴⨪㨊ⴠ蔠䕭慩氯灡獳睯牤⁡畴栠潮汹ਭ⃢鲅⁓楮杬攠啒䰠慮慬祳楳 浡湵慬⁥湴特⤊ⴠ蔠卩浰汥⁲敳畬瑳⁴慢汥ਭ⃢鲅⁍慮畡氠獵扳捲楰瑩潮 獰牥慤獨敥琠瑲慣歩湧⤊ⴠ谠乯′䙁 慤搠楮⁐桡獥″⤊ⴠ谠乯⁃卖⁵灬潡搠⡡摤⁩渠偨慳攠㈩ਭ⃢鶌⁎漠捨慴⁩湴敲晡捥 慤搠楮⁐桡獥″⤊ⴠ谠乯⁲敡氭瑩浥⁵灤慴敳 灯汬楮朠楳⁦楮攠景爠䵖倩ਊ⨪噡汩摡瑥⁣潲攠癡汵攠灲潰潳楴楯渪⨠⡐慧敓灥敤⁡湡汹獩猠⬠楮獩杨瑳⤠扥景牥⁢畩汤楮朠慬氠獵灰潲瑩湧⁦敡瑵牥献ਊⴭⴊਣ⌠鎚⁎數琠却数猊੃桯潳攠潮攠潲⁭潲攺ਊㄮ‪⩃牥慴攠呥捨湩捡氠䑥捩獩潮猠䑯捵浥湴⨪ 恗慲灉湳楧桴‭″‭⁔散桮楣慬⁄散楳楯湳⹭摠⤊†‭⁆楮慬楺攠慬氠慲捨楴散瑵牡氠捨潩捥猊†‭⁄潣畭敮琠牡瑩潮慬攠景爠敡捨⁤散楳楯渊†‭⁉湣汵摥⁡汴敲湡瑩癥猠捯湳楤敲敤ਊ㈮‪⩕灤慴攠偲潪散琠卣慦景汤⨪ 恗慲灉湳楧桴‭′‭⁐牯橥捴⁓捡晦潬搮浤怩ਠ†ⴠ䅤搠浩獳楮朠摩牥捴潲楥猊†‭⁁摤⁭楤摬敷慲攠污祥爊†‭⁁摤⁳瑡瑥⁭慮慧敭敮琊†‭⁁摤⁲敡氭瑩浥⁵灤慴攠獴牡瑥杹ਊ㌮‪⩕灤慴攠印散楦楣慴楯渪⨠⡠坡牰䥮獩杨琠ⴠㄠⴠ䅰瀠印散楦楣慴楯渮浤怩ਠ†ⴠ䅤搠潰敲慴楯湡氠汩浩瑳ਠ†ⴠ䅤搠敲牯爠桡湤汩湧⁤整慩汳ਠ†ⴠ䅤搠牥捯癥特⁰牯捥摵牥猊†‭⁁摤⁣潳琠敳瑩浡瑥猊਴⸠⨪䅬氠潦⁴桥⁁扯癥⨪ 剥捯浭敮摥搩ਊⴭⴊਪ⩅湤⁯映䍲楴楣慬⁁湡汹獩猠剥灯牴⨪ਊ਽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴊䕎䐠但⁃低协䱉䑁呉低਽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴽㴊
+++\ No newline at end of file
+++diff --git a/create_branch.sh b/create_branch.sh
+++new file mode 100755
+++index 0000000..c688d96
+++--- /dev/null
++++++ b/create_branch.sh
+++@@ -0,0 +1,233 @@
++++#!/bin/bash
++++
++++# GitHub Incremental Branch Creator with Branch Summary
++++# Features:
++++# - Branch prefix defaults to current branch prefix
++++# - Asks for commit message (with sensible default)
++++# - Auto-detects GitHub repository
++++# - Warns if you're on a protected branch (main/master)
++++# - Increments branch number automatically
++++# - Creates branch first, then stages and commits changes directly on it
++++# - Generates branch-summary.md for LLM context restoration
++++
++++set -e  # Exit on any error
++++
++++# Configuration
++++DEFAULT_PREFIX="branch"
++++PROTECTED_BRANCHES=("main" "master")
++++SUMMARY_FILE="branch-summary.md"
++++
++++# Colors for output
++++RED='\033[0;31m'
++++GREEN='\033[0;32m'
++++YELLOW='\033[1;33m'
++++BLUE='\033[0;34m'
++++NC='\033[0m' # No Color
++++
++++# Print helpers
++++print_info()    { echo -e "${BLUE}ℹ️  $1${NC}"; }
++++print_success() { echo -e "${GREEN}✅ $1${NC}"; }
++++print_warning() { echo -e "${YELLOW}⚠️  $1${NC}"; }
++++print_error()   { echo -e "${RED}❌ $1${NC}"; }
++++
++++# Check if inside git repo
++++check_git_repo() {
++++    if ! git rev-parse --git-dir > /dev/null 2>&1; then
++++        print_error "Not in a git repository!"
++++        exit 1
++++    fi
++++}
++++
++++# Check if repo is GitHub
++++check_github_repo() {
++++    local remote_url
++++    remote_url=$(git remote get-url origin 2>/dev/null || echo "")
++++    if [[ ! "$remote_url" =~ github\.com ]]; then
++++        print_error "This doesn't appear to be a GitHub repository!"
++++        print_info "Remote URL: $remote_url"
++++        exit 1
++++    fi
++++    print_success "GitHub repository detected: $remote_url"
++++}
++++
++++# Warn if on protected branch
++++check_protected_branch() {
++++    local current_branch
++++    current_branch=$(git branch --show-current)
++++    for protected in "${PROTECTED_BRANCHES[@]}"; do
++++        if [[ "$current_branch" == "$protected" ]]; then
++++            print_warning "You are currently on the protected branch '$current_branch'!"
++++            read -p "Do you want to continue? (y/N): " -n 1 -r
++++            echo
++++            if [[ ! $REPLY =~ ^[Yy]$ ]]; then
++++                print_info "Operation cancelled."
++++                exit 0
++++            fi
++++        fi
++++    done
++++}
++++
++++# Extract prefix from current branch (if matches prefix-number pattern)
++++get_current_branch_prefix() {
++++    local current_branch
++++    current_branch=$(git branch --show-current)
++++    if [[ "$current_branch" =~ ^([a-zA-Z0-9_-]+)-[0-9]+$ ]]; then
++++        echo "${BASH_REMATCH[1]}"
++++    else
++++        echo "$DEFAULT_PREFIX"
++++    fi
++++}
++++
++++# Find next numeric branch for prefix
++++get_next_branch_number() {
++++    local prefix="$1"
++++    local highest=0
++++    local branches local_branches all_branches
++++
++++    branches=$(git branch -r | grep -E "origin/${prefix}-[0-9]+$" | sed 's/.*origin\///' || true)
++++    local_branches=$(git branch | grep -E "${prefix}-[0-9]+$" | sed 's/^[* ]*//' || true)
++++    all_branches="$branches"$'\n'"$local_branches"
++++
++++    while IFS= read -r branch; do
++++        if [[ "$branch" =~ ${prefix}-([0-9]+)$ ]]; then
++++            local num="${BASH_REMATCH[1]}"
++++            if (( num > highest )); then
++++                highest=$num
++++            fi
++++        fi
++++    done <<< "$all_branches"
++++
++++    echo $((highest + 1))
++++}
++++
++++# Create branch
++++create_branch() {
++++    local branch_name="$1"
++++    print_info "Creating new branch: $branch_name"
++++    git checkout -b "$branch_name"
++++    print_success "Switched to new branch: $branch_name"
++++}
++++
++++# Generate branch summary for LLM context
++++generate_branch_summary() {
++++    local branch_name="$1"
++++    local commit_message="$2"
++++    local timestamp=$(date '+%Y-%m-%d %H:%M:%S')
++++    
++++    print_info "Generating branch summary in $SUMMARY_FILE..."
++++    
++++    # Create header for this branch entry
++++    cat >> "$SUMMARY_FILE" << EOF
++++
++++---
++++## Branch: $branch_name
++++**Created:** $timestamp  
++++**Commit Message:** $commit_message
++++
++++### Files Changed:
++++\`\`\`
++++$(git diff --stat HEAD~1 HEAD 2>/dev/null || echo "No previous commit to compare")
++++\`\`\`
++++
++++### Code Changes:
++++\`\`\`diff
++++$(git diff HEAD~1 HEAD 2>/dev/null || echo "No previous commit to compare")
++++\`\`\`
++++
++++EOF
++++    
++++    print_success "Branch summary updated in $SUMMARY_FILE"
++++}
++++
++++# Stage + commit changes with prompt
++++stage_and_commit() {
++++    local branch_name="$1"
++++    if git diff --quiet && git diff --cached --quiet; then
++++        print_info "No changes to stage and commit."
++++        return
++++    fi
++++    print_info "Staging all changes..."
++++    git add .
++++    if git diff --cached --quiet; then
++++        print_info "No staged changes to commit."
++++        return
++++    fi
++++    echo
++++    print_info "Enter commit message:"
++++    read -p "Commit message (default: 'Initial commit on $branch_name'): " commit_message
++++    commit_message=${commit_message:-"Initial commit on $branch_name"}
++++
++++    # ⚡ Generate branch summary BEFORE commit
++++    branch_summary=$(generate_branch_summary "$branch_name" "$commit_message")
++++
++++    git commit -m "$commit_message"
++++    print_success "Changes committed successfully with message: '$commit_message'"
++++    
++++}
++++
++++# Push branch
++++push_branch() {
++++    local branch_name="$1"
++++    print_info "Pushing branch to remote..."
++++    git push -u origin "$branch_name"
++++    print_success "Branch pushed to GitHub successfully!"
++++}
++++
++++# Initialize summary file if it doesn't exist
++++init_summary_file() {
++++    if [[ ! -f "$SUMMARY_FILE" ]]; then
++++        cat > "$SUMMARY_FILE" << EOF
++++# Branch Development Summary
++++
++++This file tracks branch creation and changes for LLM context restoration.
++++
++++**Repository:** $(git remote get-url origin 2>/dev/null || echo "Local repository")  
++++**Generated by:** GitHub Incremental Branch Creator  
++++**Last updated:** $(date '+%Y-%m-%d %H:%M:%S')
++++
++++EOF
++++        print_info "Created new branch summary file: $SUMMARY_FILE"
++++    fi
++++}
++++
++++# Main flow
++++main() {
++++    print_info "GitHub Incremental Branch Creator"
++++    echo
++++
++++    # Initialize summary file
++++    init_summary_file
++++
++++    # Get prefix from current branch
++++    current_prefix=$(get_current_branch_prefix)
++++    read -p "Enter branch prefix (default: $current_prefix): " prefix
++++    prefix=${prefix:-$current_prefix}
++++
++++    check_git_repo
++++    check_github_repo
++++    check_protected_branch
++++
++++    print_info "Fetching latest remote branches..."
++++    git fetch origin
++++
++++    next_num=$(get_next_branch_number "$prefix")
++++    branch_name="${prefix}-${next_num}"
++++    print_info "Next branch will be: $branch_name"
++++
++++    read -p "Create branch '$branch_name'? (Y/n): " -n 1 -r
++++    echo
++++    if [[ $REPLY =~ ^[Nn]$ ]]; then
++++        print_info "Operation cancelled."
++++        exit 0
++++    fi
++++
++++    create_branch "$branch_name"
++++    stage_and_commit "$branch_name"
++++    push_branch "$branch_name"
++++
++++    print_success "Branch '$branch_name' created and pushed successfully! 🎉"
++++    print_info "You are now on the new branch and ready to work!"
++++    print_info "Branch summary saved to: $SUMMARY_FILE"
++++}
++++
++++main "$@"
+++\ No newline at end of file
+++diff --git a/docs/WarpInsight - 1 - App Specification for Subscription-Based Page Analysis Service.md b/docs/WarpInsight - 1 - App Specification for Subscription-Based Page Analysis Service.md
+++new file mode 100644
+++index 0000000..a05e494
+++--- /dev/null
++++++ b/docs/WarpInsight - 1 - App Specification for Subscription-Based Page Analysis Service.md	
+++@@ -0,0 +1,586 @@
++++# App Specification for Subscription-Based Page Analysis Service
++++
++++## Overview
++++This app allows users to subscribe to a service that analyzes web pages using PageSpeed Insights API by URL, sitemap, or CSV upload of URLs. The analysis uses Page Insight or similar tools. Results are stored in a MongoDB database with proper user isolation. Users can then interact with their data through a customized AI-powered chat interface.
++++
++++## Technology Stack
++++- **Frontend**: React (modern, futuristic, simple, accessible)
++++- **Backend**: Python (FastAPI recommended for async support)
++++- **Database**: MongoDB (single collections with userId indexing for multi-tenancy)
++++- **Cache Layer**: Redis (session storage, rate limiting, analysis caching)
++++- **Analysis Tool**: PageSpeed Insights API or equivalent
++++- **Chat/AI**: OpenAI API / Anthropic Claude (configurable)
++++- **Vector Store**: Pinecone/Weaviate (for semantic search over analysis results)
++++- **Queue System**: Celery + Redis or RQ (background job processing)
++++- **Authentication**: JWT-based with multi-factor options
++++- **Accessibility**: WCAG 2.1 AA compliance minimum
++++
++++## Development Phases
++++
++++### Phase 1: MVP (Weeks 1-4)
++++- Basic authentication (email/password)
++++- Single URL analysis
++++- Simple results dashboard
++++- One subscription tier
++++- Manual payment (validate market fit)
++++
++++### Phase 2: Core Features (Weeks 5-8)
++++- CSV upload (batch processing)
++++- Sitemap analysis
++++- Background job processing
++++- Progress tracking
++++- Basic subscription management
++++
++++### Phase 3: Advanced Features (Weeks 9-12)
++++- AI chat interface with RAG
++++- Multiple 2FA methods
++++- Remember device functionality
++++- Advanced subscription tiers
++++
++++### Phase 4: Enterprise Features (Weeks 13+)
++++- Team accounts
++++- API access
++++- White-label options
++++- Advanced analytics
++++
++++## Frontend Requirements
++++
++++### General
++++- Modern, futuristic, but simple UI design
++++- WCAG 2.1 AA accessibility standards minimum
++++- Keyboard navigation for all interactive elements
++++- Screen reader support with proper ARIA labels
++++- Color contrast ratios meeting accessibility guidelines
++++- Responsive design for desktop, tablet, and mobile
++++- Progressive Web App (PWA) considerations
++++
++++### Pages and Features
++++
++++#### 1. Welcome Page
++++- Hero section with value proposition
++++- Buttons for:
++++  - Request More Information
++++  - Request a Demo
++++  - View Subscriptions
++++  - Login
++++  - Create an Account
++++- Feature highlights with accessibility-friendly icons
++++- Social proof / testimonials section
++++
++++#### 2. Request More Information Page
++++- Form to collect user contact info and inquiry details
++++- Fields: Name, Email, Company (optional), Message
++++- Submit button with loading state
++++- Success confirmation with toast notification
++++- Error handling with descriptive messages
++++
++++#### 3. Request a Demo Page
++++- Form to schedule or request a demo
++++- Fields: Name, Email, Company, Preferred Date/Time, Use Case
++++- Calendar picker (accessible)
++++- Submit button with confirmation message
++++- Option for immediate sandbox access (Phase 2+)
++++
++++#### 4. Subscriptions Page
++++- **Subscription Tiers:**
++++  - **Starter**: 100 URL analyses/month, 7-day data retention, email support
++++  - **Professional**: 1,000 URL analyses/month, 30-day retention, chat support, CSV upload
++++  - **Enterprise**: Unlimited analyses, 1-year retention, priority support, API access, team accounts
++++- Visual comparison table (accessible)
++++- Stripe integration for payment
++++- Upgrade/downgrade flows
++++- Usage monitoring dashboard
++++
++++#### 5. Login Page
++++- User login form (email, password)
++++- "Remember this device" checkbox (Phase 3)
++++- Forgot password link
++++- 2FA challenge flow (Phase 3)
++++- Social login options (optional, Phase 4)
++++
++++#### 6. Create Account Page
++++- User registration form (name, email, password, confirm password)
++++- Password strength indicator
++++- Terms of service acceptance
++++- Email verification flow
++++- Validation and error handling
++++- Optional: Company information for trial tier qualification
++++
++++#### 7. Dashboard (Post-login)
++++- **Analysis Submission:**
++++  - Single URL input with validation
++++  - CSV upload (max 10,000 URLs, .csv format)
++++  - Sitemap URL input with auto-discovery
++++- **Job Queue Display:**
++++  - Active analyses with progress bars
++++  - Estimated completion time
++++  - Pause/resume/cancel controls
++++- **Results Summary:**
++++  - Recent analyses with key metrics
++++  - Filterable/sortable table
++++  - Export options (CSV, PDF)
++++  - Historical trend charts
++++- **Usage Statistics:**
++++  - Current month usage vs. limit
++++  - Historical usage graph
++++  - Upgrade prompts when nearing limits
++++
++++#### 8. Customized Chat Interface (Phase 3)
++++- Chat UI to interact with analyzed data
++++- **AI Integration:**
++++  - RAG (Retrieval Augmented Generation) approach
++++  - Semantic search over user's analysis results
++++  - Context-aware responses with citations to specific analyses
++++- **Features:**
++++  - Conversation history
++++  - Suggested questions/prompts
++++  - Copy/export chat responses
++++  - Accessibility: keyboard navigation, screen reader announcements
++++- **Example Queries:**
++++  - "What are my slowest pages?"
++++  - "Show trends in Core Web Vitals over the last month"
++++  - "Which pages have accessibility issues?"
++++
++++#### 9. Settings Page (Phase 3)
++++- Account information management
++++- 2FA enrollment/management
++++- Remembered devices list with revocation
++++- API key generation (Enterprise tier)
++++- Notification preferences
++++- Data export/deletion requests (GDPR compliance)
++++
++++## Backend Requirements
++++
++++### API Endpoints
++++
++++#### Authentication
++++- `POST /api/auth/register` - Create new account with email verification
++++- `POST /api/auth/login` - Login with email/password
++++- `POST /api/auth/logout` - Invalidate session
++++- `POST /api/auth/forgot-password` - Initiate password reset
++++- `POST /api/auth/reset-password` - Complete password reset
++++- `POST /api/auth/verify-email` - Confirm email address
++++- `POST /api/auth/2fa/enroll` - Enable 2FA (TOTP/SMS/Email)
++++- `POST /api/auth/2fa/verify` - Verify 2FA code
++++- `POST /api/auth/2fa/disable` - Disable 2FA
++++- `POST /api/auth/backup-codes/generate` - Generate backup codes
++++- `POST /api/auth/device/remember` - Remember device token
++++- `DELETE /api/auth/device/:deviceId` - Forget device
++++
++++#### User Data Management
++++- `GET /api/user/profile` - Fetch user profile
++++- `PUT /api/user/profile` - Update user profile
++++- `GET /api/user/usage` - Get current usage statistics
++++- `GET /api/user/analyses` - List user's analysis results (paginated, filtered)
++++- `GET /api/user/analyses/:id` - Get specific analysis details
++++- `DELETE /api/user/analyses/:id` - Delete analysis result
++++- `POST /api/user/export` - Request data export
++++
++++#### Analysis Processing
++++- `POST /api/analysis/url` - Submit single URL for analysis
++++- `POST /api/analysis/csv` - Upload CSV for batch analysis
++++- `POST /api/analysis/sitemap` - Submit sitemap URL for analysis
++++- `GET /api/analysis/jobs` - List active and completed jobs
++++- `GET /api/analysis/jobs/:jobId` - Get job status and progress
++++- `POST /api/analysis/jobs/:jobId/pause` - Pause job
++++- `POST /api/analysis/jobs/:jobId/resume` - Resume job
++++- `DELETE /api/analysis/jobs/:jobId` - Cancel job
++++
++++#### Subscriptions
++++- `GET /api/subscriptions/plans` - List available plans
++++- `POST /api/subscriptions/subscribe` - Create subscription
++++- `PUT /api/subscriptions/change-plan` - Upgrade/downgrade
++++- `DELETE /api/subscriptions/cancel` - Cancel subscription
++++- `GET /api/subscriptions/current` - Get current subscription details
++++- `POST /api/subscriptions/webhook` - Stripe webhook handler
++++
++++#### Chat Interface (Phase 3)
++++- `POST /api/chat/message` - Send message, receive AI response
++++- `GET /api/chat/history` - Retrieve conversation history
++++- `DELETE /api/chat/history` - Clear conversation history
++++- `GET /api/chat/suggestions` - Get suggested questions based on user data
++++
++++#### Public Endpoints
++++- `POST /api/public/request-info` - Submit information request
++++- `POST /api/public/request-demo` - Submit demo request
++++- `GET /api/public/health` - Health check endpoint
++++
++++### Data Storage
++++
++++#### MongoDB Collections
++++**users**
++++```javascript
++++{
++++  _id: ObjectId,
++++  email: String (unique, indexed),
++++  passwordHash: String,
++++  name: String,
++++  company: String,
++++  emailVerified: Boolean,
++++  createdAt: Date,
++++  updatedAt: Date,
++++  // 2FA fields (Phase 3)
++++  totpSecret: String (encrypted),
++++  phone: String,
++++  mfaMethods: Array<String>, // ['totp', 'email', 'sms']
++++  backupCodes: Array<String> (hashed),
++++  rememberDevices: Array<{
++++    deviceId: String,
++++    deviceName: String,
++++    createdAt: Date,
++++    lastUsed: Date,
++++    token: String (hashed)
++++  }>
++++}
++++```
++++
++++**analysis_results** (single collection, NOT per-user)
++++```javascript
++++{
++++  _id: ObjectId,
++++  userId: ObjectId (indexed),
++++  url: String (indexed),
++++  jobId: String (indexed),
++++  timestamp: Date (indexed),
++++  metrics: {
++++    performanceScore: Number,
++++    accessibilityScore: Number,
++++    bestPracticesScore: Number,
++++    seoScore: Number,
++++    lcp: Number, // Largest Contentful Paint
++++    fid: Number, // First Input Delay
++++    cls: Number, // Cumulative Layout Shift
++++    fcp: Number, // First Contentful Paint
++++    tti: Number, // Time to Interactive
++++    // ... additional PageSpeed metrics
++++  },
++++  issues: Array<{
++++    category: String,
++++    severity: String,
++++    description: String,
++++    recommendation: String
++++  }>,
++++  metadata: {
++++    device: String, // 'mobile' | 'desktop'
++++    connection: String,
++++    analysisVersion: String
++++  },
++++  rawData: Object, // Full PageSpeed response (for chat context)
++++  embeddings: Array<Number> // Vector embeddings for semantic search (Phase 3)
++++}
++++```
++++
++++**analysis_jobs**
++++```javascript
++++{
++++  _id: ObjectId,
++++  userId: ObjectId (indexed),
++++  jobId: String (unique, indexed),
++++  type: String, // 'single_url', 'csv', 'sitemap'
++++  status: String, // 'queued', 'processing', 'paused', 'completed', 'failed'
++++  progress: {
++++    total: Number,
++++    completed: Number,
++++    failed: Number,
++++    currentUrl: String
++++  },
++++  urls: Array<String>, // URLs to process
++++  results: Array<ObjectId>, // References to analysis_results
++++  createdAt: Date,
++++  startedAt: Date,
++++  completedAt: Date,
++++  estimatedCompletionTime: Date,
++++  errors: Array<{
++++    url: String,
++++    error: String,
++++    timestamp: Date
++++  }>
++++}
++++```
++++
++++**subscriptions**
++++```javascript
++++{
++++  _id: ObjectId,
++++  userId: ObjectId (unique, indexed),
++++  planId: String, // 'starter', 'professional', 'enterprise'
++++  status: String, // 'active', 'past_due', 'canceled', 'trialing'
++++  stripeCustomerId: String,
++++  stripeSubscriptionId: String,
++++  currentPeriodStart: Date,
++++  currentPeriodEnd: Date,
++++  usage: {
++++    currentMonth: Number,
++++    limit: Number,
++++    resetDate: Date
++++  },
++++  paymentMethod: Object,
++++  cancelAtPeriodEnd: Boolean,
++++  createdAt: Date,
++++  updatedAt: Date
++++}
++++```
++++
++++**requests** (info/demo requests)
++++```javascript
++++{
++++  _id: ObjectId,
++++  type: String, // 'info' | 'demo'
++++  name: String,
++++  email: String,
++++  company: String,
++++  message: String,
++++  preferredDate: Date, // for demo requests
++++  status: String, // 'new', 'contacted', 'converted', 'closed'
++++  createdAt: Date
++++}
++++```
++++
++++**chat_conversations** (Phase 3)
++++```javascript
++++{
++++  _id: ObjectId,
++++  userId: ObjectId (indexed),
++++  messages: Array<{
++++    role: String, // 'user' | 'assistant'
++++    content: String,
++++    timestamp: Date,
++++    sources: Array<ObjectId> // References to analysis_results used
++++  }>,
++++  createdAt: Date,
++++  updatedAt: Date
++++}
++++```
++++
++++### Background Job Processing
++++
++++#### Analysis Worker Architecture
++++- **Queue System**: Celery + Redis or RQ
++++- **Job Chunking**: Process URLs in batches of 10-50
++++- **Rate Limiting**: 
++++  - PageSpeed Insights API: 25,000 requests/day per project
++++  - Implement exponential backoff for rate limit errors
++++  - Queue management for concurrent users
++++- **Progress Tracking**: 
++++  - Real-time updates via WebSocket
++++  - Incremental results display
++++  - Pause/resume capability
++++- **Error Handling**:
++++  - Retry logic for transient failures (3 attempts)
++++  - Skip and log permanent failures
++++  - Continue processing remaining URLs
++++- **Caching Strategy**:
++++  - Cache PageSpeed results for 24 hours per URL
++++  - Reduce API calls for duplicate URLs
++++  - Redis for cache storage
++++
++++### Security
++++
++++#### Authentication & Authorization
++++- JWT tokens with short expiration (15 minutes)
++++- Refresh token rotation
++++- HttpOnly, Secure, SameSite cookies
++++- CSRF protection
++++- Rate limiting on authentication endpoints (5 attempts per 15 minutes)
++++
++++#### Data Protection
++++- Passwords hashed with bcrypt (cost factor 12)
++++- Sensitive data encrypted at rest (AES-256)
++++- TLS 1.3 for data in transit
++++- API key management (Enterprise tier)
++++- Input validation and sanitization on all endpoints
++++- SQL injection prevention (parameterized queries)
++++- XSS protection (Content Security Policy)
++++
++++#### Privacy & Compliance
++++- GDPR compliance:
++++  - Data export functionality
++++  - Right to deletion
++++  - Consent management
++++- Data retention policies per subscription tier
++++- Audit logging for sensitive operations
++++
++++### Rate Limiting Strategy
++++- **Authentication**: 5 attempts per 15 minutes per IP
++++- **API Endpoints**: 
++++  - Starter: 100 requests/hour
++++  - Professional: 1,000 requests/hour
++++  - Enterprise: 10,000 requests/hour
++++- **Analysis Submission**: Based on subscription tier limits
++++- **Chat Interface**: 50 messages/hour (prevent abuse)
++++
++++### Monitoring & Observability
++++- Structured logging (JSON format)
++++- Request tracing with correlation IDs
++++- Error tracking (Sentry or similar)
++++- Performance monitoring (APM)
++++- Key metrics:
++++  - API response times
++++  - PageSpeed API quota usage
++++  - Job queue length and processing time
++++  - Cache hit rates
++++  - Authentication success/failure rates
++++  - Subscription conversion funnel
++++
++++## AI Chat Interface (Phase 3)
++++
++++### Architecture
++++- **LLM Provider**: OpenAI GPT-4 or Anthropic Claude (configurable)
++++- **RAG Implementation**:
++++  - Vector embeddings of analysis results
++++  - Semantic search using Pinecone/Weaviate
++++  - Context injection with top-k relevant analyses
++++  - Citation of sources in responses
++++
++++### Data Preparation
++++- Generate embeddings for each analysis result
++++- Index by userId for efficient retrieval
++++- Update embeddings on new analyses
++++- Periodic re-indexing for schema changes
++++
++++### Prompt Engineering
++++- System prompt with role definition
++++- Context injection with relevant analysis data
++++- User intent classification
++++- Response formatting guidelines
++++- Safety guardrails
++++
++++### Features
++++- Natural language queries about PageSpeed data
++++- Trend analysis over time periods
++++- Comparative analysis across pages
++++- Actionable recommendations
++++- Export insights to reports
++++
++++## Accessibility Considerations
++++
++++### WCAG 2.1 AA Compliance
++++- Semantic HTML5 elements
++++- ARIA labels and roles where needed
++++- Keyboard navigation (Tab, Enter, Escape, Arrow keys)
++++- Focus management (visible focus indicators, focus trapping in modals)
++++- Skip links for main content
++++- Color contrast ratio ≥ 4.5:1 for normal text, ≥ 3:1 for large text
++++- Text alternatives for images and icons
++++- Captions/transcripts for media (if applicable)
++++- Responsive text sizing (support browser zoom up to 200%)
++++- No reliance on color alone for information
++++
++++### Screen Reader Support
++++- Descriptive link text (avoid "click here")
++++- Form labels properly associated
++++- Error messages announced via aria-live regions
++++- Status updates and notifications announced
++++- Table headers properly marked
++++- Heading hierarchy (h1-h6)
++++
++++### Testing
++++- Automated: axe-core, Lighthouse accessibility audit
++++- Manual: Keyboard-only navigation testing
++++- Screen reader testing: NVDA, JAWS, VoiceOver
++++- User testing with people with disabilities
++++
++++## Additional Technical Considerations
++++
++++### Cost Management
++++- **PageSpeed Insights API**: Free tier = 25,000 queries/day
++++  - Monitor daily usage
++++  - Implement quotas per subscription tier
++++  - Alert when approaching limits
++++- **LLM API Costs**: 
++++  - Estimate $0.01-0.10 per chat message (depending on context size)
++++  - Set message limits per subscription tier
++++  - Cache common queries
++++- **Infrastructure**:
++++  - MongoDB Atlas: ~$57/month (M10 cluster)
++++  - Redis: ~$15/month (managed)
++++  - Hosting: ~$50-200/month (depending on scale)
++++
++++### Scalability Plan
++++- Horizontal scaling of API servers
++++- Database read replicas for analysis queries
++++- CDN for static assets
++++- Background job worker auto-scaling
++++- Rate limiting and throttling
++++- Caching layer optimization
++++
++++### Data Retention & Archival
++++- **Starter**: 7-day rolling retention, then auto-delete
++++- **Professional**: 30-day retention
++++- **Enterprise**: 1-year retention
++++- Archive to cold storage (S3 Glacier) after retention period
++++- User-initiated export before deletion
++++
++++### Error Recovery
++++- Automatic retry for failed analyses (max 3 attempts)
++++- Graceful degradation when PageSpeed API is down
++++- Queue persistence (Redis AOF/RDB)
++++- Partial result saving (show what completed successfully)
++++- User notification on job failures with error details
++++
++++### Testing Strategy
++++- **Unit Tests**: 80%+ coverage target
++++- **Integration Tests**: API endpoint testing
++++- **E2E Tests**: Critical user flows (signup, analysis, subscription)
++++- **Accessibility Tests**: Automated (axe) + manual
++++- **Load Tests**: Simulate 100+ concurrent users
++++- **Security Tests**: OWASP Top 10 scanning
++++
++++## Deployment & DevOps
++++
++++### Environments
++++- **Development**: Local Docker Compose
++++- **Staging**: Auto-deploy on merge to `main`
++++- **Production**: Manual approval, blue-green deployment
++++
++++### CI/CD Pipeline
++++1. Lint (ESLint, Flake8)
++++2. Unit tests
++++3. Integration tests
++++4. Accessibility tests
++++5. Build Docker images
++++6. Push to registry
++++7. Deploy to staging
++++8. Smoke tests
++++9. Manual approval
++++10. Deploy to production
++++
++++### Monitoring Alerts
++++- API error rate > 5%
++++- Response time > 2 seconds (p95)
++++- PageSpeed API quota > 80%
++++- Job queue length > 1000
++++- Database connection pool exhaustion
++++- Authentication failure spike (> 20% in 5 minutes)
++++- Subscription webhook failures
++++
++++## Success Metrics
++++
++++### Product KPIs
++++- Monthly Active Users (MAU)
++++- Subscription conversion rate
++++- Customer churn rate
++++- Net Promoter Score (NPS)
++++- Average analyses per user
++++- Chat interface engagement rate
++++
++++### Technical KPIs
++++- API uptime (target: 99.9%)
++++- Average response time (target: < 500ms)
++++- Job completion rate (target: > 98%)
++++- PageSpeed API success rate
++++- Cache hit rate (target: > 60%)
++++
++++---
++++
++++## Summary
++++
++++This enhanced specification provides a comprehensive roadmap for building WarpInsight as a production-ready, scalable, accessible SaaS application. The phased approach ensures early market validation while maintaining a clear path to advanced features. Key differentiators include best-in-class accessibility, AI-powered insights, and flexible subscription tiers.
++++
++++**Next Steps:**
++++1. Set up development environment
++++2. Implement Phase 1 MVP features
++++3. Beta testing with 10-20 users
++++4. Gather feedback and iterate
++++5. Launch Phase 2 with subscription management
++++6. Scale infrastructure based on user growth
+++\ No newline at end of file
+++diff --git a/docs/WarpInsight - 2 - Project Scaffold.md b/docs/WarpInsight - 2 - Project Scaffold.md
+++new file mode 100644
+++index 0000000..79548a1
+++--- /dev/null
++++++ b/docs/WarpInsight - 2 - Project Scaffold.md	
+++@@ -0,0 +1,233 @@
++++### WarpInsight — Project Scaffold
++++
++++#### Purpose
++++This Markdown document provides a recommended project scaffold (directory + file hierarchy) with short descriptions for each entry. It covers frontend (React), backend (Python), infra/deployment, docs, and tests. Use it as a blueprint to create files and wire the app together.
++++
++++### Top-level
++++
++++warpinsight/
++++├─ README.md # project overview, dev run instructions
++++├─ LICENSE
++++├─ .env.example # example env vars for local dev
++++├─ docs/ # product/spec docs and Markdown files
++++├─ frontend/ # React application
++++├─ backend/ # Python API & worker services
++++├─ infra/ # docker / k8s / deployment scripts
++++├─ scripts/ # helper scripts (seed DB, reset env, dev helpers)
++++├─ ci/ # CI/CD pipeline configs
++++└─ tests/ # cross-cutting integration / e2e tests
++++
++++
++++### Docs
++++docs/
++++
++++
++++
++++### Frontend
++++frontend/
++++├─ package.json
++++├─ public/
++++│ ├─ index.html
++++│ ├─ manifest.json
++++│ └─ favicon.ico
++++└─ src/
++++├─ assets/ # images, icons, fonts
++++├─ styles/
++++│ ├─ variables.css
++++│ ├─ base.css
++++│ ├─ components.css
++++│ └─ accessibility.css
++++├─ i18n/ # translation JSONs for localization
++++├─ constants/
++++│ ├─ routes.js
++++│ └─ ui.js
++++├─ utils/
++++│ ├─ validators.js
++++│ ├─ formatters.js
++++│ └─ a11y.js # focus utilities, announce helpers
++++├─ services/
++++│ ├─ apiClient.js # wrapper for HTTP calls, token handling
++++│ ├─ authService.js # login, logout, token refresh helpers
++++│ ├─ subscriptionsService.js
++++│ ├─ analysisService.js # upload CSV, submit URL/sitemap
++++│ └─ chatService.js # chat interactions for user data
++++├─ hooks/
++++│ ├─ useAuth.js # auth state and guard
++++│ ├─ useFetch.js
++++│ ├─ useModal.js
++++│ └─ useRememberDevice.js
++++├─ components/
++++│ ├─ layout/
++++│ │ ├─ NavBar.jsx # accessible nav
++++│ │ ├─ Footer.jsx
++++│ │ └─ SkipLink.jsx
++++│ ├─ ui/
++++│ │ ├─ CTAButton.jsx # primary/secondary/ghost variants (ARIA)
++++│ │ ├─ AccessibleModal.jsx # focus trap, returns focus
++++│ │ ├─ Toast/StatusBanner.jsx # aria-live regions
++++│ │ └─ Spinner/Loader.jsx
++++│ ├─ hero/
++++│ │ └─ Hero.jsx # headline, subheadline, CTAs
++++│ ├─ forms/
++++│ │ ├─ LoginForm.jsx
++++│ │ ├─ RequestInfoForm.jsx
++++│ │ ├─ RequestDemoForm.jsx
++++│ │ ├─ SubscriptionCard.jsx
++++│ │ ├─ OTPInput.jsx # single-field or multi-digit variant
++++│ │ └─ BackupCodesDisplay.jsx
++++│ └─ pages/
++++│ ├─ WelcomePage.jsx
++++│ ├─ LoginPage.jsx
++++│ ├─ ForgotPasswordPage.jsx
++++│ ├─ RequestInfoPage.jsx
++++│ ├─ RequestDemoPage.jsx
++++│ ├─ SubscriptionsPage.jsx
++++│ ├─ DashboardPage.jsx # upload CSV, submit URL/sitemap, results summary
++++│ ├─ ChatPage.jsx # custom chat UI to query user data
++++│ ├─ SettingsPage.jsx # account, 2FA management, remembered devices
++++│ └─ NotFoundPage.jsx
++++├─ pages/ # routing mount points if separate
++++├─ App.jsx # top-level routing & providers
++++├─ index.jsx # app bootstrap
++++└─ tests/
++++├─ unit/ # component unit tests
++++├─ a11y/ # automated accessibility checks (axe)
++++└─ e2e/ # Cypress / Playwright stubs
++++
++++
++++### Backend
++++backend/
++++├─ pyproject.toml or requirements.txt
++++├─ .env.example
++++└─ app/
++++├─ main.py / app.py # API server bootstrap (FastAPI / Flask recommended)
++++├─ config.py # env var handling; secrets
++++├─ logging_config.py
++++├─ routes/
++++│ ├─ auth.py # login, 2FA endpoints, forgot-password
++++│ ├─ users.py # profile, account settings
++++│ ├─ subscriptions.py # plans, subscribe, manage
++++│ ├─ analysis.py # submit url, sitemap, upload csv, analysis status
++++│ ├─ chat.py # chat endpoints (prompt handling, context builder)
++++│ └─ public.py # request-info, request-demo public endpoints
++++├─ services/
++++│ ├─ auth_service.py # credential verification, session issuance
++++│ ├─ totp_service.py # TOTP secret generation & validation
++++│ ├─ otp_service.py # email/sms OTP generation & validation
++++│ ├─ email_service.py # send emails (verification, OTP, notifications)
++++│ ├─ sms_service.py # send SMS (provider abstraction)
++++│ ├─ page_insight_service.py # call Page Insight, normalize results
++++│ ├─ analysis_worker.py # background task runner for page analysis
++++│ └─ chat_service.py # LLM integration + retrieval from user collection
++++├─ models/
++++│ ├─ user.py # user model wrapper for Mongo documents
++++│ ├─ analysis_result.py # schema for stored results
++++│ └─ subscription.py # subscription status & metadata
++++├─ db/
++++│ ├─ mongo.py # connection helper, indexes
++++│ └─ migrations/ or scripts/
++++├─ auth/
++++│ ├─ jwt.py # token creation/validation
++++│ ├─ session_store.py # remember-device tokens
++++│ └─ password_utils.py # hashes, salt
++++├─ workers/
++++│ ├─ worker.py # Celery / RQ / background task runner
++++│ └─ tasks/
++++│ ├─ analyze_page.py
++++│ └─ batch_csv_processor.py
++++├─ schemas/ # Pydantic or Marshmallow request/response schemas
++++├─ utils/
++++│ ├─ validators.py
++++│ ├─ rate_limiter.py
++++│ └─ security.py # encryption helpers, KMS wrapper
++++└─ tests/
++++├─ unit/
++++├─ integration/
++++└─ e2e/
++++
++++
++++### Infra
++++infra/
++++├─ docker/
++++│ ├─ Dockerfile.frontend
++++│ ├─ Dockerfile.backend
++++│ └─ docker-compose.yml # local dev composition (frontend, backend, mongo, redis)
++++├─ k8s/ # manifests for prod
++++│ ├─ deployments/
++++│ ├─ services/
++++│ └─ ingresses/
++++├─ terraform/ # optional — cloud infra provisioning
++++├─ nginx/ or traefik/ # reverse proxy configs
++++├─ secrets/ # guidance (don’t store secrets in repo)
++++└─ certificates/ # TLS guidance
++++
++++
++++### Database & Collections (MongoDB)
++++MongoDB Collections:
++++├─ users
++++│ └─ { _id, email, passwordHash, totpSecret(encrypted), phone, methods:[], backupCodes(hashed), rememberDevices:[] }
++++├─ analysis_results
++++│ └─ { _id, userId, url, timestamp, metrics:{}, metadata:{} }
++++├─ subscriptions
++++│ └─ { _id, userId, planId, status, providerSubscriptionId, nextBillingDate }
++++├─ requests (request_info, request_demo)
++++└─ sessions / tokens (if needed for device tokens, revocation)
++++
++++
++++### API Endpoints (Concise)
++++POST /api/auth/login
++++POST /api/auth/2fa/challenge
++++POST /api/auth/2fa/verify
++++POST /api/auth/2fa/enroll
++++POST /api/auth/2fa/disable
++++POST /api/auth/backup-codes/generate
++++POST /api/request-info
++++POST /api/request-demo
++++GET /api/subscriptions/plans
++++POST /api/subscriptions/subscribe
++++GET /api/user/analysis
++++POST /api/user/analysis/submit
++++GET /api/user/analysis/status/:jobId
++++POST /api/chat/message
++++
++++
++++### Security & Secrets
++++Environment Variables (examples):
++++├─ MONGODB_URI
++++├─ JWT_SECRET
++++├─ SMTP_URL / EMAIL_API_KEY
++++├─ SMS_PROVIDER_KEY
++++├─ PAGE_INSIGHT_API_KEY
++++├─ KMS_KEY / ENCRYPTION_KEY
++++└─ STRIPE_API_KEY (for subscriptions)
++++
++++
++++### Tests & QA
++++tests/
++++├─ frontend/tests/unit
++++├─ frontend/tests/a11y
++++├─ backend/tests/unit
++++├─ backend/tests/integration
++++├─ e2e/
++++└─ perf/load tests
++++
++++
++++### CI/CD & Deployment
++++ci/
++++├─ pipeline.yml # run lint, unit tests, a11y checks, build artifacts
++++└─ publish artifacts to registry
++++Deployment stages:
++++├─ staging — automated deploy on merge to main
++++└─ production — gated deploy with manual approval
++++Monitoring & logging:
++++├─ Centralized logging (ELK/Datadog), health checks, error alerting
++++└─ Track auth and 2FA events; alert on abnormal spikes
++++
++++
++++### README (Developer Quick Start)
++++README.md should include:
++++├─ prerequisites (Node, Python, Mongo, Redis)
++++├─ local dev run (docker-compose up)
++++├─ setting environment vars (.env example)
++++├─ running tests (frontend / backend)
++++└─ how to seed sample data & create test user with 2FA enabled
+++\ No newline at end of file
+++diff --git a/docs/WarpInsight - 3 - Login Page & Authentication Flows.md b/docs/WarpInsight - 3 - Login Page & Authentication Flows.md
+++new file mode 100644
+++index 0000000..b990727
+++--- /dev/null
++++++ b/docs/WarpInsight - 3 - Login Page & Authentication Flows.md	
+++@@ -0,0 +1,316 @@
++++### LOGIN_PAGE.md — WarpInsight Login Page & Authentication Flows
++++
++++#### Purpose
++++This document is the product and implementation specification for the WarpInsight Login page and all associated authentication flows, including Two‑Factor Authentication (2FA) by TOTP (Authenticator), Email OTP, and SMS OTP. It contains detailed user flows, UI content and microcopy, accessibility requirements, backend endpoint responsibilities, security recommendations, error messages, QA checklist, telemetry events, and edge-case handling. No implementation code is included.
++++
++++#### Scope
++++Covers:
++++- Login page UX and content
++++- 2FA challenge flows (TOTP, Email OTP, SMS OTP)
++++- 2FA enrollment and management flows
++++- Backup codes, recovery, and forgot-password interactions
++++- Remember-device behavior
++++- Error handling, accessibility, security, and QA
++++
++++---
++++
++++### 1) High-level page list
++++#### Pages/Views
++++- Login Page (primary)
++++- 2FA Challenge (modal or dedicated page)
++++- Forgot Password (reset request & reset confirmation)
++++- 2FA Enrollment / Manage 2FA (Account Settings)
++++- Backup Codes Display / Regenerate
++++- 2FA Recovery / Support contact flow
++++
++++---
++++
++++### 2) Key goals & non-functional requirements
++++- Fast, accessible login flow with minimal friction.
++++- Strong security: encrypted secrets, short-lived OTPs, rate-limiting, secure session cookies.
++++- Support three 2FA methods: Authenticator (TOTP), Email OTP, and SMS OTP.
++++- Clear microcopy to reduce confusion (masked contact info, TTL timers, helpful errors).
++++- Full keyboard and screen-reader accessibility.
++++- Provide recovery options (backup codes, support) without weakening security.
++++
++++---
++++
++++### 3) Primary user flows (step-by-step)
++++
++++#### 3.1 Login flow (credential verification + conditional 2FA)
++++1. User navigates to Login page.
++++2. User enters Email and Password.
++++3. User optionally checks "Remember this device for 30 days".
++++4. User clicks “Log in”.
++++5. Backend validates credentials:
++++   - If invalid: return generic error (do not reveal account existence).
++++   - If valid and 2FA not enabled: issue session token/cookie → redirect to Dashboard.
++++   - If valid and 2FA enabled: respond with 2FA required status → show 2FA Challenge view.
++++6. On 2FA success: issue session token/cookie (HttpOnly, Secure), and apply “remember device” if selected.
++++7. On repeated failures: apply throttling/lockout, show recovery options.
++++
++++UX notes:
++++- Keep the initial login single-column and focused.
++++- After successful password verification, do not pre-fill or auto-issue session without 2FA verification.
++++- Show masked contact (e.g., email e•••@domain.com, phone +1 (•••) 555‑1234) when indicating where code was sent.
++++
++++---
++++
++++#### 3.2 2FA Challenge flow — common shell
++++(Used for TOTP, Email OTP, SMS OTP)
++++1. Present 2FA Challenge screen/modal.
++++   - Title: “Two‑Factor Authentication”
++++   - Description: “Enter the code from your Authenticator app or the code we sent to your email/phone.”
++++   - Prominent input for the verification code.
++++   - Submit button: “Verify”.
++++   - Secondary actions:
++++     - “Resend code” (for Email/SMS)
++++     - “Use a different method” (if multiple methods enrolled)
++++     - “Use a backup code”
++++     - “Cancel / Return to login”
++++2. Accept common input behaviors:
++++   - Allow paste.
++++   - Trim whitespace.
++++   - Accept numbers-only for numeric OTPs.
++++3. On success → issue session token and redirect.
++++4. On failure → show an accessible error; after N failures, throttle or lock.
++++
++++Accessibility:
++++- OTP input has aria-label: “Two-factor authentication code”.
++++- Use aria-live regions for dynamic messages (code sent, code expired, rate limits).
++++- Move focus to the OTP input upon dialog open and when new code is sent.
++++
++++---
++++
++++#### 3.3 TOTP (Authenticator app) challenge
++++1. After password verification, if Authenticator is the selected method:
++++   - Prompt: “Open your Authenticator app and enter the 6‑digit code.”
++++   - No code is sent by server; user supplies the code from their device.
++++2. Verify TOTP against stored secret (allow small time skew).
++++3. On repeated failures, suggest alternate methods or backup codes.
++++
++++Security note:
++++- Validate codes server-side using industry standard TOTP (RFC 6238) handling.
++++
++++---
++++
++++#### 3.4 Email OTP challenge
++++1. After password verification or enrollment, server sends a time-limited numeric code to the user’s email.
++++2. Display a message: “A verification code was sent to e•••@domain.com. Code expires in 5:00.”
++++3. Provide “Resend code” with rate limits and countdown until next allowed resend.
++++4. On verify success → continue to session issuance.
++++
++++Rate limiting:
++++- Default: allow a resend every 30–60 seconds; max X attempts per hour (configurable).
++++
++++---
++++
++++#### 3.5 SMS OTP challenge
++++1. After password verification or enrollment, server sends a time-limited numeric code to the user’s phone number.
++++2. UI displays masked phone and TTL, with “Resend code” and “Use a different method” options.
++++3. On verify success → issue session.
++++
++++Security note:
++++- Recommend TOTP as stronger option; show informational microcopy about SMS risks (SIM swap).
++++
++++---
++++
++++### 4) 2FA Enrollment & Management flows
++++
++++#### 4.1 Enrollment overview
++++- Location: Settings → Security → Two‑Factor Authentication
++++- Steps:
++++  1. User selects method(s) to enroll: Authenticator (TOTP), Email, SMS.
++++  2. For each selected method, require verification before marking as active.
++++  3. After at least one method verified, allow generation of Backup Codes.
++++  4. Show list of active methods with last-used timestamps.
++++
++++#### 4.2 Authenticator (TOTP) enrollment steps
++++1. Show QR payload (QR code) and plain secret string (both).
++++2. Provide alt text for QR and a plaintext secret for users who cannot scan.
++++3. Require the user to confirm by entering a current TOTP code from their app.
++++4. On successful verification → mark TOTP method active.
++++
++++Microcopy:
++++- “Scan this QR code with your Authenticator app. If you cannot scan, copy this code: XXXXXX.”
++++- QR alt text: “QR code to add WarpInsight to your authenticator app. If you cannot scan, copy this code: XXXXXX.”
++++
++++#### 4.3 Email enrollment
++++1. Send a one-time verification code to the user’s email.
++++2. Ask user to enter code in the UI to confirm.
++++3. On success → email method active.
++++
++++#### 4.4 SMS enrollment
++++1. Ask for phone number (E.164 validated); include country code UI.
++++2. Send verification SMS and require entry.
++++3. On success → SMS method active.
++++
++++#### 4.5 Backup codes generation
++++- After enabling 2FA, generate a set (e.g., 10) of single-use backup codes.
++++- Show them once with strong copy to save offline.
++++- Provide “Download” and “Copy” options and require a confirmation click (e.g., “I have saved these codes”) to dismiss.
++++
++++Management:
++++- Provide ability to regenerate (invalidates prior codes).
++++- Show timestamp of last generation.
++++
++++---
++++
++++### 5) Forgot password & Recovery flows
++++
++++#### 5.1 Forgot password (initial)
++++1. User requests password reset by entering email.
++++2. Send secure password reset link to email with short TTL.
++++3. On link click, allow user to set a new password.
++++
++++2FA considerations:
++++- After a password reset, if 2FA is enabled, require 2FA at next login.
++++- For high-risk contexts, require additional verification during reset (e.g., email + verification code).
++++
++++#### 5.2 Recovery when all 2FA methods are lost
++++1. Provide “I don’t have access to my 2FA methods” option which starts recovery.
++++2. Route to a documented support/recovery path requiring identity verification (manual process).
++++3. Record and log recovery requests; notify user by email when recovery completed.
++++4. Do not automate bypass of 2FA without robust verification.
++++
++++---
++++
++++### 6) Remember-device behavior
++++- Provide a “Remember this device for 30 days” checkbox on login.
++++- Implementation concept:
++++  - If selected, set a revokable long-lived device token tied to device fingerprint.
++++  - On subsequent logins from remembered device, do not require 2FA for the remember window.
++++  - Allow user to view and revoke remembered devices in Account Settings.
++++- Security:
++++  - Tokens must be revokable and stored securely.
++++  - Consider shortening or requiring re-2FA for high-risk actions.
++++
++++---
++++
++++### 7) Disable 2FA / Remove method flow
++++- Require re-authentication for disabling a method (password + 2FA).
++++- Show clear warnings about removing a method and prompt to confirm.
++++- Log the event and send notification email when 2FA changes are made.
++++
++++---
++++
++++### 8) Error messages & microcopy (recommended text)
++++- Invalid credentials (generic): “Invalid email or password. Please try again.”
++++- Password show/hide aria-labels: “Show password”, “Hide password”
++++- 2FA code invalid: “Verification code incorrect. Please try again.”
++++- 2FA code expired: “This code has expired. Request a new code.”
++++- Resend rate limit: “You can request another code in 45 seconds.”
++++- Account locked: “Too many failed attempts. Please try again in 15 minutes or reset your password.”
++++- Backup code used: “Backup code accepted. This code cannot be used again.”
++++- 2FA disabled confirmation: “Two‑factor authentication has been disabled for your account.”
++++
++++Accessibility: Use role="alert" for high-severity errors and aria-live regions for status updates.
++++
++++---
++++
++++### 9) Accessibility requirements (must-haves)
++++- Semantic HTML landmarks and form labels.
++++- OTP input:
++++  - Prefer single-field input accepting full code (better for assistive tech), or if multi-field digits used, ensure predictable focus behavior and ARIA labels.
++++- Screen reader announcements:
++++  - Use aria-live for “Code sent”, “Code expired”, “Verification successful/failed”.
++++  - Provide alt text and plain-secret fallback for QR codes.
++++- Keyboard navigation:
++++  - Logical tab order and visible high-contrast focus indicators.
++++  - All interactive controls reachable by keyboard only.
++++- Motion:
++++  - Respect prefers-reduced-motion (no mandatory animations).
++++- Color contrast:
++++  - Ensure all text and focus indicators meet WCAG AA/AAA.
++++- Forms:
++++  - Each input must have associated label and aria-describedby linking to error/help text.
++++- Focus management:
++++  - On modal open, move focus into modal and trap focus until closed.
++++  - After action completes, return focus to logical element.
++++
++++---
++++
++++### 10) Backend endpoints (suggested responsibilities — names only)
++++- POST /api/auth/login — validate credentials; indicate 2FA required or issue session.
++++- POST /api/auth/2fa/challenge — create and (for Email/SMS) send OTP; enforce rate limits.
++++- POST /api/auth/2fa/verify — verify code (TOTP, Email, SMS, or backup code) and issue session token.
++++- POST /api/auth/2fa/enroll — start enrollment (return TOTP secret or send verification to email/sms).
++++- POST /api/auth/2fa/disable — disable a method (require re-authentication).
++++- POST /api/auth/backup-codes/generate — generate and return backup codes (present once).
++++- POST /api/auth/forgot-password — send password reset link to email.
++++- POST /api/auth/password-reset — set new password (consume reset token).
++++
++++Implementation guidance:
++++- All endpoints must be served over HTTPS.
++++- Use strong server-side validation and enforce rate limits and attempt counters.
++++
++++---
++++
++++### 11) Security best practices & parameters
++++- Secrets/storage:
++++  - Store TOTP shared secrets encrypted at rest.
++++  - Store OTPs only as ephemeral hashed tokens with TTL; never plaintext.
++++  - Hash or encrypt backup codes.
++++- OTP parameters (recommended defaults):
++++  - TOTP: 6 digits, 30-second default window; accept ±1 interval if needed with logging.
++++  - Email/SMS OTP TTL: 5–10 minutes.
++++  - Resend cooldown: 30–60 seconds; max sends per hour configurable.
++++  - Verification attempts per code: e.g., 5 before temporary block.
++++- Sessions:
++++  - Use HttpOnly, Secure cookies with proper SameSite settings or secure access tokens.
++++  - Limit session lifetime; implement refresh token rotation if applicable.
++++- Rate limiting and lockout:
++++  - Lock or throttle after N failed attempts (e.g., 5), exponential backoff thereafter.
++++- Logging:
++++  - Log auth events (success/failure, 2FA enroll/disable, backup generation) with IP, timestamp, device.
++++- SMS caveat:
++++  - Warn users about SMS risk (SIM swap) and recommend Authenticator.
++++- Privacy & compliance:
++++  - Handle phone/email per GDPR/CCPA requirements; keep minimal personally identifiable info.
++++
++++---
++++
++++### 12) QA & testing checklist
++++Authentication functional tests:
++++- Login with no 2FA enabled.
++++- Login with TOTP, Email OTP, SMS OTP enabled.
++++- Enrollment flows for TOTP, Email, SMS.
++++- Backup codes: generation, use, regeneration.
++++- Forgot password with 2FA enabled and disabled scenarios.
++++- Disable 2FA and ensure re-authentication required.
++++- Remember-device: assert remembered behavior and revocation.
++++
++++Accessibility tests:
++++- Keyboard-only navigation through all steps.
++++- Screen reader flow for login, 2FA challenge, TOTP enrollment (including QR alt text), and backup codes.
++++- Contrast checks, focus indicators, and aria-live announcements.
++++
++++Security & load tests:
++++- Rate limit tests for OTP sends and verification attempts.
++++- Penetration tests around session token, CSRF, and brute force vectors.
++++
++++Localization tests:
++++- Verify all microcopy and error messages translate properly.
++++- Ensure date/time/timezone fields are localized and accessible.
++++
++++---
++++
++++#### 13) Telemetry & Analytics (event examples)
++++Track these events (without logging sensitive values):
++++- auth.login.attempt (success/failure, method: password)
++++- auth.2fa.challenge.sent (method: email/sms)
++++- auth.2fa.verify (success/failure, method)
++++- auth.2fa.enroll (method)
++++- auth.backup_codes.generated
++++- auth.remember_device.enabled/disabled
++++- auth.account.locked
++++Include non-sensitive metadata: timestamp, userId or anonymous id, IP, device type, geo (if allowed), and outcome codes.
++++
++++---
++++
++++#### 14) Implementation Notes Summary (priorities)
++++- MVP: email/password login + optional TOTP and Email OTP; SMS optional later if desired.
++++- Strongly encourage Authenticator/TOTP as the primary 2FA method in UI.
++++- Provide clear enrollment, backup code generation, and recovery guidance.
++++- Protect endpoints, encrypt secrets, rate-limit OTPs, and log events for monitoring.
++++- Design all screens and interactions to be fully accessible.
+++\ No newline at end of file
+++diff --git a/docs/WarpInsight - 4 - Welcome Page & Related Pages Implementation Guide.md b/docs/WarpInsight - 4 - Welcome Page & Related Pages Implementation Guide.md
+++new file mode 100644
+++index 0000000..fc07f68
+++--- /dev/null
++++++ b/docs/WarpInsight - 4 - Welcome Page & Related Pages Implementation Guide.md	
+++@@ -0,0 +1,150 @@
++++### WarpInsight — Welcome Page & Related Pages Implementation Guide
++++
++++#### Purpose
++++This document outlines the structure and requirements for building the Welcome (hero) page, along with the Request More Information, Request a Demo, and Subscriptions pages for the WarpInsight application. The focus is on a modern, futuristic, yet simple UI, with a strong emphasis on accessibility for users with disabilities. It includes structural guidance, component suggestions, accessibility notes, and backend integration points.
++++
++++#### Goals
++++- Deliver a fast, intuitive, and visually appealing user experience with a futuristic aesthetic.
++++- Ensure full accessibility for keyboard navigation and screen reader users.
++++- Clearly present primary Call-to-Action (CTA) buttons: Request More Information, Request a Demo, Subscriptions, Login, and Create Account.
++++- Implement functional forms that submit data to the appropriate backend endpoints.
++++- Utilize reusable components for consistent styling, behavior, and ARIA microcopy across the application.
++++
++++### Project Structure (Suggested)
++++Organize your React project with a clear separation of concerns:
++++-   `src/`
++++    -   `components/`: Reusable UI elements (e.g., Hero, NavBar, CTAButton, forms, modals).
++++    -   `pages/`: Top-level page components (e.g., Welcome, RequestInfo, RequestDemo, SubscriptionsPage, Login, CreateAccount).
++++    -   `styles/`: CSS files for global styles, variables, and component-specific styling.
++++    -   `services/`: API client for backend communication.
++++    -   `utils/`: Utility functions, especially for accessibility.
++++    -   `App.jsx`: Main application component.
++++    -   `index.jsx`: Entry point of the React application.
++++
++++### Visual & User Experience Guidelines
++++-   **Aesthetic:** Employ a dark, high-contrast base with vibrant neon accents (e.g., blues, cyans, magentas) to achieve a futuristic and modern feel.
++++-   **Layout:** The Welcome page should feature a centered hero section with a prominent headline, a concise subheadline, and two primary CTAs. A navigation bar should be present at the top, containing additional links.
++++-   **Motion:** Incorporate subtle particle or glow effects to enhance the futuristic theme. Crucially, respect the `prefers-reduced-motion` media query to disable non-essential animations for users who prefer reduced motion.
++++-   **Typography:** Use large, highly readable font sizes (minimum 16px base) with generous line-heights for optimal legibility.
++++-   **Color Contrast:** Adhere strictly to WCAG AA/AAA guidelines for color contrast to ensure readability for all users. Utilize online tools to verify contrast ratios.
++++-   **Focus Styling:** Implement a highly visible focus indicator (e.g., a distinct outline or glow) for all interactive elements to aid keyboard navigation. Avoid `outline: none`.
++++
++++**Suggested Color Palette (Example):**
++++-   Background: Very dark blue (`#071122`)
++++-   Primary Accent: Cyan (`#00E5FF`)
++++-   Secondary Accent: Violet (`#7C4DFF`)
++++-   Accent Hover: Slightly darker cyan (`#00B4D8`)
++++-   Text: Off-white (`#E6F0FF`)
++++-   Error Messages: Red (`#FF6B6B`)
++++
++++### Hero Block (Welcome Page Content)
++++This content should be prominently displayed on the main welcome page.
++++
++++**Headline:**
++++WarpInsight — Your data: the final frontier. Embark on a mission of discovery and understanding.
++++
++++**Subheadline:**
++++Embark on a mission to discover, understand, and optimize your site content. Fast, secure, and accessible — with an AI co‑pilot built for your data.
++++
++++**Primary Call-to-Action (CTA):**
++++Request a demo — *aria-label: "Open scheduler: request a demo"*
++++
++++**Secondary Call-to-Action (CTA):**
++++Request more info — *aria-label: "Open form: request more information"*
++++
++++**Other Navigation Links (smaller, typically in a header/navbar):**
++++-   Subscriptions — *aria-label: "View subscription plans"*
++++-   Login — *aria-label: "Log in to your WarpInsight account"*
++++-   Create account — *aria-label: "Create a new WarpInsight account"*
++++
++++### Accessible Microcopy (ARIA-friendly)
++++These `aria-label` attributes are crucial for screen reader users to understand the purpose of interactive elements.
++++
++++-   **Request more info:** `aria-label="Open form: request more information"`
++++-   **Request a demo:** `aria-label="Open scheduler: request a demo"`
++++-   **Subscriptions:** `aria-label="View subscription plans"`
++++-   **Login:** `aria-label="Log in to your WarpInsight account"`
++++-   **Create account:** `aria-label="Create a new WarpInsight account"`
++++
++++### Welcome Page Implementation Notes
++++-   The main hero section should be a `<header>` element with `role="banner"` and `aria-labelledby` pointing to the main headline.
++++-   The primary and secondary CTAs should be implemented using a reusable `CTAButton` component that can render either a native `<button>` or an `<a>` tag, depending on whether it triggers an action (like opening a modal) or navigates to a new page.
++++-   Ensure all interactive elements are focusable and have clear focus styles.
++++-   The navigation for the "Login" and "Create Account" links should be part of a global navigation bar, separate from the hero's primary CTAs.
++++
++++### Request More Information Page
++++This page will host a form for users to submit inquiries.
++++
++++**Form Fields:**
++++-   Full name (required)
++++-   Email (required, use `type="email"`)
++++-   Organization (optional)
++++-   Message / Inquiry details (required, use a `<textarea>`)
++++-   Opt-in checkbox (e.g., "I'd like to receive updates")
++++-   Submit button
++++
++++**Backend Endpoint (Example):**
++++-   `POST /api/request-info`
++++-   **Payload:** `{ name, email, organization, message, optIn }`
++++
++++**User Experience Notes:**
++++-   Implement clear, inline error messages for form validation.
++++-   Use `aria-live="polite"` on status messages (e.g., "Submitting...", "Thanks — we'll contact you soon.") to inform screen reader users of changes.
++++-   Upon successful submission, display a confirmation message and provide options to navigate back (e.g., "Return to Welcome Page") or to other relevant sections.
++++
++++### Request a Demo Page
++++This page will facilitate scheduling or requesting a demo.
++++
++++**Form Fields:**
++++-   Name, Email (required)
++++-   Preferred date/time (consider an accessible date/time picker or clear text input with format guidance)
++++-   Timezone (a dropdown select, defaulting to the user's detected timezone)
++++-   Additional notes (optional, use a `<textarea>`)
++++-   Submit button
++++
++++**Backend Endpoint (Example):**
++++-   `POST /api/request-demo`
++++-   **Payload:** `{ name, email, preferredDateTime, timezone, notes }`
++++
++++**User Experience Notes:**
++++-   Consider integrating with a third-party scheduling tool (like Calendly) for a seamless experience. If so, ensure the integration is accessible.
++++-   Provide an alternative method for scheduling (e.g., direct email contact) for users who might face difficulties with an automated scheduler.
++++
++++### Subscriptions Page
++++This page will display available subscription plans and allow users to manage their subscriptions.
++++
++++**Content:**
++++-   A clear grid or list of subscription plans, detailing:
++++    -   Plan name (e.g., "Explorer," "Voyager," "Starfleet")
++++    -   Price (monthly/annually)
++++    -   Key features included in each plan
++++-   A "Manage Billing" Call-to-Action (for logged-in users with existing subscriptions).
++++-   "Subscribe" Call-to-Action buttons for each plan, leading to a secure checkout process.
++++
++++**Backend Endpoints (Suggested):**
++++-   `GET /api/subscriptions/plans`: To fetch the list of available plans.
++++-   `POST /api/subscriptions/subscribe`: To initiate a subscription, typically returning a session or redirect URL for a payment provider (e.g., Stripe Checkout).
++++-   `GET /api/subscriptions`: To retrieve and manage the user's current subscription details (requires authentication).
++++
++++**User Experience Notes:**
++++-   **Payment Integration:** Do not handle sensitive payment information directly on your server. Utilize secure client-side SDKs and APIs from reputable payment providers (e.g., Stripe, PayPal).
++++-   **Accessibility:** Ensure the plan selection process is fully keyboard-navigable. Provide clear visual focus indicators for selected plans and buttons.
++++
++++### Backend Wiring (Basic Overview)
++++-   **Request Info:** The backend endpoint (`POST /api/request-info`) should process the form data, potentially send an email notification to the sales/support team, and persist the request in a database for tracking.
++++-   **Request Demo:** The backend endpoint (`POST /api/request-demo`) should store the demo request and could integrate with a calendar system to automatically schedule or suggest times.
++++-   **Subscriptions:** The backend will interact with your chosen payment gateway (e.g., Stripe). It will fetch plan details, create checkout sessions, and manage subscription statuses.
++++-   **Authentication:** All endpoints requiring user-specific data (like managing subscriptions or accessing the dashboard) must be protected by an authentication mechanism (e.g., JWT or session-based authentication).
++++
++++### Accessibility Specifics (Critical Requirements)
++++-   **Semantic HTML:** Always use appropriate HTML5 semantic elements (e.g., `<header>`, `<main>`, `<nav>`, `<footer>`, `<form>`, `<button>`, `<a>`, `<label>`) to convey meaning and structure to assistive technologies.
++++-   **Skip Link:** Implement a "Skip to main content" link as the very first focusable element on every page. This allows keyboard and screen reader users to bypass repetitive navigation.
++++-   **ARIA Attributes:** Use ARIA roles and attributes judiciously. Examples include `aria-label` for descriptive button text, `role="status"` and `aria-live="polite"` for dynamic content updates (like form submission messages), and `aria-describedby` for linking form fields to their descriptions or error messages.
++++-   **Focus Management:**
++++    -   When a modal or dialog opens, programmatically move keyboard focus into the modal.
++++    -   Ensure focus is "trapped" within the modal while it's open, preventing users from tabbing outside of it.
++++    -   When a modal closes, return keyboard focus to the element that triggered its opening.
++++-   **Color and Contrast:** Strictly adhere to WCAG guidelines for text and interactive element contrast ratios.
++++-   **Keyboard Navigation:** All interactive elements (buttons, links, form fields) must be reachable and operable using only the keyboard. Ensure a logical tab order.
++++-   **Form Labels:** Every form input must have an associated `<label>` element, correctly linked using `for` and `id` attributes.
++++-   **Error Handling:** Provide clear, descriptive, and accessible error messages for form validation. Link error messages to their respective input fields using `aria-describedby`.
+++\ No newline at end of file
+++diff --git a/docs/WarpInsight - Critical Analysis & Gap Report.md b/docs/WarpInsight - Critical Analysis & Gap Report.md
+++new file mode 100644
+++index 0000000..0edd8cd
+++--- /dev/null
++++++ b/docs/WarpInsight - Critical Analysis & Gap Report.md	
+++@@ -0,0 +1,1002 @@
++++# WarpInsight - Critical Analysis & Gap Report
++++
++++**Date**: October 5, 2025  
++++**Version**: 1.0  
++++**Status**: 🔴 Critical Gaps Identified
++++
++++---
++++
++++## Executive Summary
++++
++++After deep analysis of both specification and scaffold documents, **26 significant gaps and concerns** have been identified across architecture, scalability, and implementation details. While the project shows strong fundamentals (accessibility focus, security depth, clean structure), there's a dangerous gap between "what to build" and "how to build it."
++++
++++**Revised Project Assessment**: 6.5/10 (down from initial 7.5/10)
++++
++++**Key Concerns**:
++++- Too many unspecified technical decisions
++++- Underestimated complexity (MVP: 4 weeks → Reality: 8-10 weeks)
++++- Missing operational details
++++- Scalability concerns not addressed
++++
++++---
++++
++++## 🔴 Critical Missing Pieces (10 Items)
++++
++++### 1. Real-Time Architecture Undefined
++++**Problem**: Spec mentions "real-time progress tracking" but doesn't specify implementation.
++++
++++**Questions**:
++++- WebSockets vs Server-Sent Events vs polling?
++++- How does frontend subscribe to job updates?
++++- Connection management for long-running analyses?
++++- Reconnection strategy?
++++
++++**Impact**: Could build the wrong infrastructure  
++++**Priority**: HIGH  
++++**Phase**: MVP (Phase 1)
++++
++++---
++++
++++### 2. State Management Strategy Absent
++++**Problem**: Scaffold shows components but no centralized state management.
++++
++++**Questions**:
++++- How do multiple components share subscription data?
++++- Where does job queue state live?
++++- How to handle optimistic updates?
++++- Redux vs Zustand vs Context API?
++++
++++**Impact**: Prop drilling hell, inconsistent state  
++++**Priority**: HIGH  
++++**Phase**: MVP (Phase 1)
++++
++++**Recommendation**: Add Zustand (lightweight) or Redux Toolkit (full-featured)
++++
++++---
++++
++++### 3. File Storage Strategy Missing
++++**Problem**: CSV uploads destination unclear.
++++
++++**Options**:
++++- ❌ Local filesystem (doesn't scale, lost on container restart)
++++- ✅ S3/Cloud Storage (scalable, durable)
++++- ⚠️ MongoDB GridFS (performance concerns for large files)
++++
++++**Questions**:
++++- Stream processing or full upload first?
++++- Pre-signed URLs for direct upload?
++++- File size limits? (suggest: 10MB max)
++++- Virus scanning?
++++
++++**Impact**: 10,000 URL CSV handling breaks  
++++**Priority**: HIGH  
++++**Phase**: Phase 2 (Core Features)
++++
++++**Recommendation**: S3 with streaming upload from day 1
++++
++++---
++++
++++### 4. Database Migration Strategy Gap
++++**Problem**: No schema versioning or migration approach defined.
++++
++++**Questions**:
++++- How to add new fields to existing documents?
++++- Data backfill strategy?
++++- Zero-downtime migration approach?
++++- Migration rollback plan?
++++
++++**Impact**: Breaking changes in production  
++++**Priority**: MEDIUM  
++++**Phase**: Before Phase 2
++++
++++**Recommendation**: 
++++- Add `backend/app/db/migrations/` directory
++++- Use MongoDB change streams for zero-downtime
++++- Version all documents with `schemaVersion` field
++++
++++---
++++
++++### 5. API Versioning Strategy
++++**Problem**: No `/v1/` in endpoint paths.
++++
++++**Current**: `/api/auth/login`  
++++**Should be**: `/api/v1/auth/login`
++++
++++**Questions**:
++++- How to handle breaking API changes?
++++- Mobile app backwards compatibility?
++++- Version deprecation timeline?
++++
++++**Impact**: Can't evolve API without breaking clients  
++++**Priority**: HIGH  
++++**Phase**: MVP (Phase 1)
++++
++++**Recommendation**: Add API versioning from day 1
++++
++++---
++++
++++### 6. Logging/Observability Integration Undefined
++++**Problem**: No structured logging format or integration points.
++++
++++**Missing**:
++++- Log format (JSON with correlation IDs?)
++++- Where logs go (CloudWatch, DataDog, ELK?)
++++- Trace context propagation
++++- Error aggregation (Sentry?)
++++- Performance monitoring (APM?)
++++
++++**Impact**: Can't debug production issues  
++++**Priority**: MEDIUM  
++++**Phase**: MVP (Phase 1)
++++
++++**Recommendation**: 
++++- JSON structured logging from day 1
++++- Add correlation ID middleware
++++- Integrate Sentry for error tracking
++++
++++---
++++
++++### 7. Local Development Environment Incomplete
++++**Problem**: README mentions docker-compose but details missing.
++++
++++**Missing**:
++++- Exact Docker Compose services needed
++++- Environment variable setup guide
++++- Seed data scripts
++++- How to run tests locally
++++- Hot reload configuration
++++
++++**Impact**: New developers can't onboard  
++++**Priority**: HIGH  
++++**Phase**: MVP (Phase 1)
++++
++++**Recommendation**: Create complete `docker-compose.yml` with all services
++++
++++---
++++
++++### 8. File Upload Size Limits Unclear
++++**Problem**: No specified limits on CSV uploads.
++++
++++**Questions**:
++++- Max file size? (suggest: 10MB)
++++- Max URLs per CSV? (spec says 10,000 but no enforcement)
++++- Memory limits for parsing?
++++- Timeout limits?
++++
++++**Impact**: Memory exhaustion, DoS vulnerability  
++++**Priority**: HIGH  
++++**Phase**: MVP (Phase 1)
++++
++++**Recommendation**: 
++++- 10MB file size limit
++++- 10,000 URL limit per CSV
++++- Streaming parser (no full load into memory)
++++
++++---
++++
++++### 9. Sitemap Parsing Complexity Underestimated
++++**Problem**: "Sitemap URL input with auto-discovery" sounds simple but isn't.
++++
++++**Challenges**:
++++- Nested sitemaps (sitemap index files)
++++- Large sitemaps (50,000+ URLs)
++++- Gzipped sitemaps
++++- Rate limiting when fetching
++++- Invalid XML handling
++++- Robots.txt parsing
++++
++++**Impact**: Feature doesn't work for real-world sitemaps  
++++**Priority**: MEDIUM  
++++**Phase**: Phase 2 (Core Features)
++++
++++**Recommendation**: Use existing library (e.g., `sitemap-parser`) and add comprehensive error handling
++++
++++---
++++
++++### 10. Vector Database Choice Impacts Architecture
++++**Problem**: Spec lists "Pinecone/Weaviate" without deciding.
++++
++++**Options**:
++++- Pinecone: Managed, expensive at scale ($70+/month)
++++- Weaviate: Self-hosted, complex setup
++++- MongoDB Atlas Vector Search: Same database, simpler
++++- pgvector (PostgreSQL): If considering DB switch
++++
++++**Impact**: Different SDKs, query patterns, costs  
++++**Priority**: MEDIUM  
++++**Phase**: Phase 3 (Advanced Features)
++++
++++**Recommendation**: MongoDB Atlas Vector Search (consolidate tech stack)
++++
++++---
++++
++++## ⚠️ Architectural Concerns (8 Items)
++++
++++### 1. Celery + FastAPI Async Mismatch
++++**Problem**: FastAPI is async/await native, Celery is synchronous.
++++
++++**Conflict**:
++++```python
++++# FastAPI route (async)
++++@app.post("/api/analysis/url")
++++async def analyze_url(url: str):
++++    # How to call Celery task?
++++    task = analyze_task.delay(url)  # This is sync call
++++```
++++
++++**Options**:
++++- Keep Celery, use sync functions in routes (loses FastAPI benefit)
++++- Switch to `arq` (async task queue for Python)
++++- Use `dramatiq` with async support
++++
++++**Impact**: Not leveraging FastAPI's async capabilities  
++++**Priority**: MEDIUM  
++++**Phase**: MVP (Phase 1)
++++
++++**Recommendation**: Evaluate `arq` as alternative to Celery
++++
++++---
++++
++++### 2. Dual Database Complexity
++++**Problem**: MongoDB for data + Pinecone/Weaviate for vectors = complexity.
++++
++++**Challenges**:
++++- Data consistency between systems
++++- Two sets of credentials/connections
++++- Embeddings out of sync with source data
++++- More infrastructure to manage
++++
++++**Impact**: Increased operational complexity  
++++**Priority**: MEDIUM  
++++**Phase**: Phase 3 (Advanced Features)
++++
++++**Recommendation**: Use MongoDB Atlas Vector Search (unified solution)
++++
++++---
++++
++++### 3. JWT Short Expiration + Remember Device Conflict
++++**Problem**: 15-minute JWT expiration contradicts "remember this device" UX.
++++
++++**User Experience**:
++++- User checks "Remember this device"
++++- Gets logged out every 15 minutes anyway
++++- Defeats the purpose
++++
++++**Solution Needed**:
++++- Refresh token with longer expiration (30 days)
++++- Silent token refresh in background
++++- Remember device = skip 2FA, not extend session
++++
++++**Impact**: Poor user experience  
++++**Priority**: HIGH  
++++**Phase**: Phase 3 (Advanced Features)
++++
++++**Recommendation**: Implement refresh token strategy with clear documentation
++++
++++---
++++
++++### 4. Stripe Webhook Reliability Not Addressed
++++**Problem**: Webhooks can fail, retry, or arrive out of order.
++++
++++**Scenarios**:
++++- Webhook never arrives → subscription active but not recorded
++++- Webhook arrives twice → duplicate processing
++++- Webhooks arrive out of order → incorrect state
++++
++++**Missing**:
++++- Idempotency key handling
++++- Webhook signature verification
++++- Retry logic
++++- Manual reconciliation process
++++- Event deduplication
++++
++++**Impact**: Billing inconsistencies, support burden  
++++**Priority**: HIGH  
++++**Phase**: Phase 2 (Core Features)
++++
++++**Recommendation**: 
++++- Store webhook events in `stripe_events` collection
++++- Idempotent processing with event ID
++++- Daily reconciliation job
++++
++++---
++++
++++### 5. PageSpeed API Rate Limit Recovery Not Specified
++++**Problem**: 25,000 requests/day limit across all users.
++++
++++**What happens when limit hit?**
++++- Queue jobs until next day?
++++- Show error to users?
++++- Upgrade to paid PageSpeed API tier?
++++- Use alternative service?
++++
++++**Missing**:
++++- Quota monitoring
++++- User notification strategy
++++- Graceful degradation
++++- Alternative service fallback
++++
++++**Impact**: Service outage for all users  
++++**Priority**: HIGH  
++++**Phase**: MVP (Phase 1)
++++
++++**Recommendation**: 
++++- Monitor daily quota usage
++++- Alert at 80% threshold
++++- Queue jobs with "quota exceeded" status
++++- Display ETA to users
++++
++++---
++++
++++### 6. Multi-Device 2FA Enrollment Flow Unclear
++++**Problem**: How does 2FA work across multiple devices?
++++
++++**Questions**:
++++- User enrolls TOTP on phone, can they use it on tablet?
++++- How to add second TOTP device?
++++- What if user loses device with TOTP?
++++- Backup codes workflow?
++++
++++**Missing**:
++++- Device management UI
++++- Backup code generation/usage flow
++++- Recovery process
++++- Support documentation
++++
++++**Impact**: Users get locked out  
++++**Priority**: MEDIUM  
++++**Phase**: Phase 3 (Advanced Features)
++++
++++**Recommendation**: Design complete 2FA enrollment and recovery flow before implementation
++++
++++---
++++
++++### 7. Chat Context Window Management Strategy Missing
++++**Problem**: LLMs have token limits (e.g., GPT-4: 128K tokens).
++++
++++**Challenges**:
++++- Long conversations exceed limit
++++- User has 10,000 analyses → can't fit all in context
++++- How to summarize previous turns?
++++- How to select relevant analyses?
++++
++++**Missing**:
++++- Context pruning strategy
++++- Conversation summarization
++++- Relevance ranking for retrieved documents
++++- Token counting and budgeting
++++
++++**Impact**: Chat breaks on long conversations  
++++**Priority**: MEDIUM  
++++**Phase**: Phase 3 (Advanced Features)
++++
++++**Recommendation**: 
++++- Implement sliding window (last 10 messages)
++++- Summarize older conversation
++++- Top-5 relevant analysis results only
++++
++++---
++++
++++### 8. Background Job Cancellation/Cleanup Logic Undefined
++++**Problem**: User cancels 5,000 URL job after 1,000 complete.
++++
++++**Questions**:
++++- How to stop worker mid-processing?
++++- Keep completed results or delete all?
++++- Refund unused API credits?
++++- Clean up partial results?
++++- Update job status atomically?
++++
++++**Missing**:
++++- Cancellation signal handling in worker
++++- Partial result handling
++++- Status update logic
++++- UI feedback
++++
++++**Impact**: Zombie jobs, resource leaks  
++++**Priority**: MEDIUM  
++++**Phase**: Phase 2 (Core Features)
++++
++++**Recommendation**: 
++++- Implement graceful shutdown in workers
++++- Store partial results
++++- Mark job as `cancelled` with progress saved
++++
++++---
++++
++++## 🚨 Scalability Red Flags (8 Items)
++++
++++### 1. 10,000 URL CSV Processing Memory Issue
++++**Problem**: Loading entire CSV into memory won't scale.
++++
++++**Bad Approach**:
++++```python
++++df = pd.read_csv(uploaded_file)  # Loads all 10,000 rows
++++for url in df['url']:
++++    analyze(url)
++++```
++++
++++**Issues**:
++++- 10MB file fully loaded
++++- Memory spike per user
++++- Crashes on concurrent uploads
++++
++++**Good Approach**:
++++```python
++++for chunk in pd.read_csv(uploaded_file, chunksize=100):
++++    for url in chunk['url']:
++++        enqueue_analysis(url)
++++```
++++
++++**Priority**: HIGH  
++++**Phase**: Phase 2 (Core Features)
++++
++++**Recommendation**: Streaming CSV parser with chunked processing
++++
++++---
++++
++++### 2. MongoDB Without Sharding Plan
++++**Problem**: Single collection will grow unbounded.
++++
++++**Estimates**:
++++- 1,000 users × 1,000 analyses/month = 1M documents/month
++++- ~10KB per document = 10GB/month
++++- 1 year = 120GB
++++
++++**Missing**:
++++- Sharding key strategy (userId?)
++++- Index optimization
++++- Query performance monitoring
++++- TTL indexes for auto-deletion
++++
++++**Priority**: MEDIUM  
++++**Phase**: Phase 2 (Core Features)
++++
++++**Recommendation**: 
++++- Add TTL index on timestamp field
++++- Shard by userId when > 100M documents
++++- Monitor index usage
++++
++++---
++++
++++### 3. Redis Single Point of Failure
++++**Problem**: Redis used for cache, sessions, AND job queue.
++++
++++**If Redis crashes**:
++++- All sessions lost → all users logged out
++++- Job queue lost → all in-progress analyses lost
++++- Cache lost → performance degradation
++++
++++**Missing**:
++++- High availability setup (Redis Sentinel)
++++- Persistence configuration (AOF/RDB)
++++- Backup strategy
++++- Separate Redis instances per concern
++++
++++**Priority**: HIGH  
++++**Phase**: Phase 2 (Core Features)
++++
++++**Recommendation**: 
++++- Redis Sentinel (3 nodes minimum)
++++- Enable AOF persistence
++++- Consider separate Redis for sessions vs cache
++++
++++---
++++
++++### 4. Worker Scaling Strategy Unclear
++++**Problem**: No auto-scaling defined for background workers.
++++
++++**Questions**:
++++- How many workers to start with? (1, 5, 10?)
++++- When to add workers? (queue length threshold?)
++++- When to remove workers? (idle time?)
++++- Max worker count?
++++- Worker health checks?
++++
++++**Missing**:
++++- Auto-scaling rules
++++- Worker metrics
++++- Dead letter queue for failed jobs
++++- Worker restart policy
++++
++++**Priority**: MEDIUM  
++++**Phase**: Phase 2 (Core Features)
++++
++++**Recommendation**: 
++++- Start with 2-3 workers
++++- Auto-scale based on queue length (>100 jobs → add worker)
++++- Max 10 workers (cost control)
++++
++++---
++++
++++### 5. No CDN/Asset Strategy
++++**Problem**: React build served from where?
++++
++++**Typical React Build**:
++++- 2-5MB total (JS + CSS + fonts)
++++- Without CDN: slow global loading
++++- Without caching: repeated downloads
++++
++++**Missing**:
++++- CDN configuration (CloudFront, Cloudflare)
++++- Asset versioning for cache busting
++++- Compression (Brotli, gzip)
++++- Image optimization
++++
++++**Priority**: MEDIUM  
++++**Phase**: Phase 2 (Core Features)
++++
++++**Recommendation**: 
++++- Use CloudFront with S3 origin
++++- Enable Brotli compression
++++- Set long cache headers (1 year)
++++
++++---
++++
++++### 6. Database Connection Pool Exhaustion Risk
++++**Problem**: No connection pool limits specified.
++++
++++**Scenario**:
++++- MongoDB default connection pool: 100
++++- 50 concurrent API requests
++++- Each creates 2 connections (read + write)
++++- Pool exhausted → requests timeout
++++
++++**Missing**:
++++- Pool size configuration
++++- Connection lifecycle management
++++- Slow query monitoring
++++- Connection leak detection
++++
++++**Priority**: MEDIUM  
++++**Phase**: MVP (Phase 1)
++++
++++**Recommendation**: 
++++- Set max pool size: 50
++++- Connection timeout: 10 seconds
++++- Monitor active connections
++++
++++---
++++
++++### 7. No API Gateway/Load Balancer Mentioned
++++**Problem**: How do multiple backend instances work?
++++
++++**Missing**:
++++- Load balancer setup (ALB, NGINX)
++++- Health check endpoints
++++- Session affinity (sticky sessions?)
++++- SSL termination
++++- Rate limiting at edge
++++
++++**Priority**: MEDIUM  
++++**Phase**: Phase 2 (Core Features)
++++
++++**Recommendation**: 
++++- Use AWS ALB or NGINX
++++- Implement health check at `/api/health`
++++- No sticky sessions (JWT is stateless)
++++
++++---
++++
++++### 8. Job Queue Priority System Missing
++++**Problem**: All jobs treated equally.
++++
++++**Scenario**:
++++- Enterprise user submits 10,000 URL job
++++- Starter user submits 1 URL
++++- Starter user waits behind enterprise job
++++
++++**Missing**:
++++- Priority queue system
++++- Job scheduling algorithm
++++- Fair use policy
++++- Queue jumping for small jobs
++++
++++**Priority**: LOW  
++++**Phase**: Phase 3 (Advanced Features)
++++
++++**Recommendation**: 
++++- Implement priority queues by subscription tier
++++- Small jobs (<10 URLs) get priority
++++- Round-robin between users
++++
++++---
++++
++++## 🎯 What Documents DO Well
++++
++++### Specification Document Strengths
++++✅ Phased development approach (MVP → Enterprise)  
++++✅ Detailed user flows for each page  
++++✅ WCAG 2.1 AA accessibility requirements  
++++✅ Clear subscription tier definitions  
++++✅ GDPR compliance considerations  
++++✅ Success metrics and KPIs defined  
++++
++++### Scaffold Document Strengths
++++✅ Clean separation of concerns (frontend/backend/infra)  
++++✅ Comprehensive directory structure  
++++✅ Dedicated accessibility utilities and components  
++++✅ Security depth (multiple auth methods, encryption)  
++++✅ Testing structure (unit/integration/e2e/a11y)  
++++✅ Service layer pattern for abstraction  
++++
++++---
++++
++++## 🔧 Missing Technical Details Checklist
++++
++++### Frontend
++++- [ ] Bundle size budgets (recommend: <500KB initial, <2MB total)
++++- [ ] Code splitting strategy (route-based minimum)
++++- [ ] Image optimization approach (WebP, lazy loading)
++++- [ ] Service Worker for PWA
++++- [ ] Error boundary implementation
++++- [ ] Analytics integration points (Google Analytics, Mixpanel?)
++++- [ ] State management library choice
++++- [ ] Form validation library (React Hook Form, Formik?)
++++
++++### Backend
++++- [ ] Request/response logging format (JSON with correlation ID)
++++- [ ] Correlation ID propagation across services
++++- [ ] Database connection pool size and settings
++++- [ ] Worker concurrency settings (threads per worker)
++++- [ ] Memory limits per container (recommend: 512MB-1GB)
++++- [ ] Health check endpoint implementation details
++++- [ ] Graceful shutdown handling
++++- [ ] Request timeout limits
++++
++++### DevOps
++++- [ ] Backup/restore procedures (database, Redis, files)
++++- [ ] Disaster recovery plan (RTO/RPO targets)
++++- [ ] Database snapshot schedule (daily? hourly?)
++++- [ ] Log retention policy (30 days? 90 days?)
++++- [ ] Secret rotation strategy (quarterly? annually?)
++++- [ ] Certificate renewal automation (Let's Encrypt?)
++++- [ ] Incident response runbook
++++- [ ] On-call rotation setup
++++
++++---
++++
++++## 💡 Phased Implementation Recommendations
++++
++++### Phase 1: MVP (Weeks 1-4 → Reality: 8-10 weeks)
++++
++++**Infrastructure**:
++++- ✅ Single Redis instance (Redis Cloud free tier)
++++- ✅ MongoDB Atlas M10 cluster
++++- ✅ Basic error logging to stdout (captured by Docker)
++++- ✅ Manual payment tracking (spreadsheet for validation)
++++- ✅ Polling for job status (every 5 seconds, not real-time)
++++- ✅ Local file storage for CSV (<1MB limit, S3 in Phase 2)
++++- ✅ Environment variables in `.env` file
++++
++++**Features**:
++++- ✅ Email/password authentication only
++++- ✅ Single URL analysis
++++- ✅ Basic results table
++++- ✅ One subscription tier (manual)
++++- ❌ No 2FA
++++- ❌ No CSV upload
++++- ❌ No chat interface
++++
++++**Tech Decisions**:
++++- State management: React Context API (upgrade to Zustand in Phase 2)
++++- API versioning: `/api/v1/` from day 1
++++- Task queue: Celery with Redis (2 workers)
++++- File upload: Not in MVP
++++
++++---
++++
++++### Phase 2: Core Features (Weeks 5-8 → Reality: 10-12 weeks)
++++
++++**Infrastructure**:
++++- ✅ Server-Sent Events for real-time updates
++++- ✅ S3 for file storage (streaming upload)
++++- ✅ Structured JSON logging (CloudWatch)
++++- ✅ Redis Sentinel for high availability
++++- ✅ Automated Stripe subscription
++++- ✅ Worker auto-scaling (2-5 workers based on queue)
++++- ✅ CDN for static assets (CloudFront)
++++
++++**Features**:
++++- ✅ CSV upload (max 10MB, 10,000 URLs)
++++- ✅ Sitemap analysis
++++- ✅ Job pause/resume
++++- ✅ Progress tracking
++++- ✅ Subscription management UI
++++- ✅ Usage monitoring
++++
++++**Tech Decisions**:
++++- State management: Upgrade to Zustand
++++- Real-time: Server-Sent Events (simpler than WebSockets)
++++- File storage: S3 with streaming parser
++++- Monitoring: Sentry for errors, basic CloudWatch metrics
++++
++++---
++++
++++### Phase 3: Advanced Features (Weeks 9-12 → Reality: 14-18 weeks)
++++
++++**Infrastructure**:
++++- ✅ MongoDB Atlas Vector Search (not separate vector DB)
++++- ✅ APM monitoring (DataDog or New Relic)
++++- ✅ Database read replicas
++++- ✅ Advanced caching strategies (Redis cache aside)
++++- ✅ Rate limiting per tier
++++- ✅ API gateway (AWS API Gateway or NGINX)
++++
++++**Features**:
++++- ✅ AI chat interface with RAG
++++- ✅ TOTP 2FA (authenticator apps)
++++- ✅ Email/SMS OTP options
++++- ✅ Remember device functionality
++++- ✅ Backup codes
++++- ✅ Multiple subscription tiers
++++- ✅ API access (Enterprise tier)
++++
++++**Tech Decisions**:
++++- LLM: OpenAI GPT-4o-mini (cost-effective)
++++- Vector DB: MongoDB Atlas Vector Search
++++- Embeddings: text-embedding-3-small
++++- Chat context: Sliding window (last 10 messages, top-5 documents)
++++
++++---
++++
++++### Phase 4: Enterprise (Weeks 13+ → Reality: 20-24 weeks)
++++
++++**Infrastructure**:
++++- ✅ Multi-region deployment
++++- ✅ Database sharding
++++- ✅ Advanced monitoring dashboards
++++- ✅ SLA tracking and reporting
++++- ✅ White-label infrastructure
++++
++++**Features**:
++++- ✅ Team accounts with role-based access
++++- ✅ Advanced API with webhooks
++++- ✅ White-label options
++++- ✅ Custom domains
++++- ✅ SSO integration (SAML)
++++- ✅ Advanced analytics and reporting
++++
++++---
++++
++++## 🚨 Biggest Risks
++++
++++### 1. Chat Interface Underestimation (Phase 3)
++++**Risk Level**: 🔴 HIGH
++++
++++The chat interface is the most underspecified and complex feature:
++++- RAG implementation is non-trivial
++++- Cost per message: $0.01-0.10 (with context)
++++- 1,000 active users × 50 messages/month = $500-5,000/month in LLM costs
++++- Context window management is complex
++++- Quality of responses depends on embedding strategy
++++
++++**Mitigation**:
++++- Start with simple keyword search, not RAG
++++- Add RAG incrementally
++++- Implement strict rate limits (50 messages/hour)
++++- Cache common queries aggressively
++++
++++---
++++
++++### 2. PageSpeed API Quota Exhaustion
++++**Risk Level**: 🔴 HIGH
++++
++++25,000 requests/day across ALL users:
++++- 100 users × 100 analyses/day = 10,000 requests (40% of quota)
++++- Growth to 500 users = 50,000 requests needed (2× over quota)
++++- No alternative service mentioned
++++- No graceful degradation
++++
++++**Mitigation**:
++++- Implement strict per-user daily limits
++++- Cache results for 24 hours (deduplicate URLs)
++++- Monitor quota usage in real-time
++++- Have backup plan (Lighthouse CI alternative)
++++
++++---
++++
++++### 3. Stripe Webhook Reliability
++++**Risk Level**: 🟡 MEDIUM
++++
++++Webhooks are notoriously unreliable:
++++- Network issues cause missed webhooks
++++- Retries cause duplicate processing
++++- Out-of-order delivery causes state issues
++++
++++**Mitigation**:
++++- Store all webhook events
++++- Idempotent processing with event ID
++++- Daily reconciliation job
++++- Manual admin interface for corrections
++++
++++---
++++
++++### 4. Real-time Updates at Scale
++++**Risk Level**: 🟡 MEDIUM
++++
++++Long-running jobs need real-time updates:
++++- 1,000 concurrent jobs = 1,000 open connections
++++- Server resource consumption
++++- Connection stability over hours
++++- Mobile app background connections
++++
++++**Mitigation**:
++++- Start with polling (Phase 1)
++++- Use Server-Sent Events over WebSockets (simpler)
++++- Implement connection pooling
++++- Fallback to polling if SSE fails
++++
++++---
++++
++++## 📊 Revised Complexity Estimates
++++
++++| Component | Original Estimate | Realistic Estimate | Risk Level |
++++|-----------|-------------------|-------------------|------------|
++++| **Auth System** | 2 weeks | 3-4 weeks | 🟡 Medium |
++++| - Basic email/password | 1 week | 1-2 weeks | 🟢 Low |
++++| - 2FA (TOTP + OTP + backup codes) | 1 week | 2-3 weeks | 🟡 Medium |
++++| - Remember device | - | 1 week | 🟡 Medium |
++++| **Analysis Worker** | 2 weeks | 4-5 weeks | 🔴 High |
++++| - Single URL analysis | 1 week | 1-2 weeks | 🟢 Low |
++++| - CSV upload + batch processing | 1 week | 2-3 weeks | 🟡 Medium |
++++| - Sitemap parsing | - | 1-2 weeks | 🟡 Medium |
++++| - Progress tracking + pause/resume | - | 1 week | 🟡 Medium |
++++| **Chat Interface** | 2 weeks | 5-6 weeks | 🔴 High |
++++| - Basic chat UI | 1 week | 1-2 weeks | 🟢 Low |
++++| - RAG implementation | 1 week | 3-4 weeks | 🔴 High |
++++| - Vector embeddings setup | - | 1 week | 🟡 Medium |
++++| - Context management | - | 1 week | 🟡 Medium |
++++| **Subscription Management** | 1 week | 2-3 weeks | 🟡 Medium |
++++| - Stripe integration | 1 week | 1-2 weeks | 🟢 Low |
++++| - Webhook handling | - | 1 week | 🟡 Medium |
++++| - Usage tracking | - | 1 week | 🟢 Low |
++++| **Real-time Updates** | 1 week | 2 weeks | 🟡 Medium |
++++| - Server-Sent Events setup | 1 week | 1-2 weeks | 🟢 Low |
++++| - Connection management | - | 1 week | 🟡 Medium |
++++
++++**Original Total (Phase 1 MVP)**: 4 weeks  
++++**Realistic Total (Phase 1 MVP)**: **8-10 weeks**
++++
++++**Original Total (Through Phase 3)**: 12 weeks  
++++**Realistic Total (Through Phase 3)**: **20-24 weeks**
++++
++++---
++++
++++## ✅ Immediate Action Items
++++
++++### Priority 1 (Before Writing Any Code)
++++
++++1. **Create Technical Decisions Document**
++++   - Choose state management: Zustand
++++   - Choose real-time: Server-Sent Events
++++   - Choose file storage: S3
++++   - Choose task queue: Celery
++++   - Choose vector DB: MongoDB Atlas Vector Search
++++   - Choose LLM: OpenAI GPT-4o-mini
++++   - Choose API versioning: `/api/v1/`
++++
++++2. **Update Scaffold**
++++   - Add `backend/app/middleware/` directory
++++   - Add `backend/app/sse/` directory (for real-time)
++++   - Add `backend/app/storage/` directory (for file handling)
++++   - Add `frontend/src/store/` directory (for Zustand)
++++   - Add `frontend/src/config/` directory (for constants)
++++
++++3. **Update Specification**
++++   - Add file upload limits: 10MB max, 10,000 URLs
++++   - Add job timeout: 24 hours max
++++   - Add error message standards
++++   - Add API versioning paths
++++   - Add PageSpeed quota management plan
++++
++++### Priority 2 (During MVP Development)
++++
++++4. **Create Complete Docker Compose**
++++   - All services (frontend, backend, mongo, redis, workers)
++++   - Environment variables documented
++++   - Seed data script included
++++   - Health checks configured
++++
++++5. **Implement Observability**
++++   - Structured JSON logging
++++   - Correlation ID middleware
++++   - Sentry error tracking
++++   - Basic CloudWatch metrics
++++
++++6. **Design Database Indexes**
++++   - userId on analysis_results
++++   - Compound index on (userId, timestamp)
++++   - TTL index for auto-deletion
++++   - Index monitoring plan
++++
++++### Priority 3 (Before Phase 2)
++++
++++7. **Document Recovery Procedures**
++++   - Database backup/restore
++++   - Redis failover process
++++   - Job queue recovery
++++   - Incident response runbook
++++
++++8. **Load Testing Plan**
++++   - Test with 100 concurrent users
++++   - Test with 1,000 URL CSV
++++   - Test PageSpeed API rate limiting
++++   - Test database query performance
++++
++++9. **Cost Analysis**
++++   - PageSpeed API usage projections
++++   - LLM API cost estimates
++++   - Infrastructure costs per user
++++   - Break-even analysis
++++
++++---
++++
++++## 📋 Gap Summary
++++
++++- **Critical Gaps**: 10 items
++++- **Architectural Concerns**: 8 items
++++- **Scalability Issues**: 8 items
++++- **Total Issues Identified**: 26 items
++++
++++**Categories**:
++++- 🔴 HIGH Priority: 12 items
++++- 🟡 MEDIUM Priority: 12 items
++++- 🟢 LOW Priority: 2 items
++++
++++**Phase Impact**:
++++- MVP (Phase 1): 8 high-priority items must be addressed
++++- Phase 2: 6 medium-priority items needed
++++- Phase 3: 12 items (chat interface complexity)
++++
++++---
++++
++++## 🎯 Final Recommendation
++++
++++**DO NOT start coding until**:
++++1. ✅ Technical decisions documented
++++2. ✅ Scaffold updated with missing directories
++++3. ✅ Spec updated with operational details
++++4. ✅ Docker Compose environment complete
++++5. ✅ Observability strategy defined
++++
++++**Start with a Minimum Lovable Product**:
++++- ✅ Email/password auth only
++++- ✅ Single URL analysis (manual entry)
++++- ✅ Simple results table
++++- ✅ Manual subscription (spreadsheet tracking)
++++- ❌ No 2FA (add in Phase 3)
++++- ❌ No CSV upload (add in Phase 2)
++++- ❌ No chat interface (add in Phase 3)
++++- ❌ No real-time updates (polling is fine for MVP)
++++
++++**Validate core value proposition** (PageSpeed analysis + insights) before building all supporting features.
++++
++++---
++++
++++## 📚 Next Steps
++++
++++Choose one or more:
++++
++++1. **Create Technical Decisions Document** (`WarpInsight - 3 - Technical Decisions.md`)
++++   - Finalize all architectural choices
++++   - Document rationale for each decision
++++   - Include alternatives considered
++++
++++2. **Update Project Scaffold** (`WarpInsight - 2 - Project Scaffold.md`)
++++   - Add missing directories
++++   - Add middleware layer
++++   - Add state management
++++   - Add real-time update strategy
++++
++++3. **Update Specification** (`WarpInsight - 1 - App Specification.md`)
++++   - Add operational limits
++++   - Add error handling details
++++   - Add recovery procedures
++++   - Add cost estimates
++++
++++4. **All of the Above** (Recommended)
++++
++++---
++++
++++**End of Critical Analysis Report**
+++\ No newline at end of file
+++diff --git a/frontend/.gitignore b/frontend/.gitignore
+++new file mode 100644
+++index 0000000..901a006
+++--- /dev/null
++++++ b/frontend/.gitignore
+++@@ -0,0 +1,258 @@
++++# .gitignore - WarpInsight Frontend Only
++++# Path: warpinsight/frontend/.gitignore
++++
++++# ==================== DEPENDENCIES ====================
++++
++++node_modules/
++++/.pnp
++++.pnp.js
++++.yarn/cache
++++.yarn/unplugged
++++.yarn/build-state.yml
++++.yarn/install-state.gz
++++.pnp.*
++++
++++# ==================== TESTING ====================
++++
++++/coverage
++++.nyc_output
++++*.lcov
++++
++++# Playwright
++++/playwright-report/
++++/playwright/.cache/
++++/test-results/
++++
++++# Jest
++++__snapshots__/
++++
++++# ==================== PRODUCTION BUILD ====================
++++
++++/dist
++++/build
++++.vite
++++
++++# ==================== ENVIRONMENT ====================
++++
++++.env
++++.env.local
++++.env.development.local
++++.env.test.local
++++.env.production.local
++++
++++# Keep the example
++++!.env.example
++++
++++# ==================== LOGS ====================
++++
++++npm-debug.log*
++++yarn-debug.log*
++++yarn-error.log*
++++lerna-debug.log*
++++pnpm-debug.log*
++++
++++# ==================== EDITOR ====================
++++
++++# VSCode
++++.vscode/*
++++!.vscode/settings.json
++++!.vscode/tasks.json
++++!.vscode/launch.json
++++!.vscode/extensions.json
++++!.vscode/*.code-snippets
++++*.code-workspace
++++
++++# Local History for Visual Studio Code
++++.history/
++++
++++# Built Visual Studio Code Extensions
++++*.vsix
++++
++++# WebStorm / IntelliJ
++++.idea/
++++*.iml
++++*.iws
++++*.ipr
++++
++++# Sublime Text
++++*.sublime-project
++++*.sublime-workspace
++++
++++# Vim
++++[._]*.s[a-v][a-z]
++++[._]*.sw[a-p]
++++[._]s[a-rt-v][a-z]
++++[._]ss[a-gi-z]
++++[._]sw[a-p]
++++*.swp
++++*.swo
++++*~
++++
++++# ==================== OS ====================
++++
++++# macOS
++++.DS_Store
++++.AppleDouble
++++.LSOverride
++++Icon
++++._*
++++.DocumentRevisions-V100
++++.fseventsd
++++.Spotlight-V100
++++.TemporaryItems
++++.Trashes
++++.VolumeIcon.icns
++++.com.apple.timemachine.donotpresent
++++.AppleDB
++++.AppleDesktop
++++Network Trash Folder
++++Temporary Items
++++.apdisk
++++
++++# Windows
++++Thumbs.db
++++Thumbs.db:encryptable
++++ehthumbs.db
++++ehthumbs_vista.db
++++*.stackdump
++++[Dd]esktop.ini
++++$RECYCLE.BIN/
++++*.cab
++++*.msi
++++*.msix
++++*.msm
++++*.msp
++++*.lnk
++++
++++# Linux
++++*~
++++.fuse_hidden*
++++.directory
++++.Trash-*
++++.nfs*
++++
++++# ==================== MISC ====================
++++
++++# Debug
++++*.log
++++*.pid
++++*.seed
++++*.pid.lock
++++
++++# Diagnostic reports
++++report.[0-9]*.[0-9]*.[0-9]*.[0-9]*.json
++++
++++# Runtime data
++++pids
++++*.pid
++++*.seed
++++*.pid.lock
++++
++++# Cache
++++.npm
++++.eslintcache
++++.stylelintcache
++++.rpt2_cache/
++++.rts2_cache_cjs/
++++.rts2_cache_es/
++++.rts2_cache_umd/
++++
++++# Optional npm cache directory
++++.npm
++++
++++# Optional eslint cache
++++.eslintcache
++++
++++# Optional stylelint cache
++++.stylelintcache
++++
++++# Microbundle cache
++++.rpt2_cache/
++++.rts2_cache_cjs/
++++.rts2_cache_es/
++++.rts2_cache_umd/
++++
++++# Optional REPL history
++++.node_repl_history
++++
++++# Output of 'npm pack'
++++*.tgz
++++
++++# Yarn Integrity file
++++.yarn-integrity
++++
++++# parcel-bundler cache
++++.cache
++++.parcel-cache
++++
++++# Next.js
++++.next/
++++out/
++++
++++# Nuxt.js
++++.nuxt
++++dist
++++
++++# Gatsby files
++++.cache/
++++public
++++
++++# vuepress build output
++++.vuepress/dist
++++
++++# vuepress v2.x temp and cache directory
++++.temp
++++.cache
++++
++++# Docusaurus cache and generated files
++++.docusaurus
++++
++++# Serverless directories
++++.serverless/
++++
++++# FuseBox cache
++++.fusebox/
++++
++++# DynamoDB Local files
++++.dynamodb/
++++
++++# TernJS port file
++++.tern-port
++++
++++# Stores VSCode versions used for testing VSCode extensions
++++.vscode-test
++++
++++# Temporary folders
++++tmp/
++++temp/
++++
++++# Storybook
++++storybook-static
++++
++++# ==================== VITE SPECIFIC ====================
++++
++++# Vite cache
++++*.local
++++
++++# Vite build info
++++.vite/
++++
++++# ==================== TURBOPACK / TURBOREPO ====================
++++
++++.turbo/
++++
++++# ==================== VERCEL ====================
++++
++++.vercel
++++
++++# ==================== SENTRY ====================
++++
++++.sentryclirc
++++
++++# ==================== GENERATED FILES ====================
++++
++++# Auto-generated API clients
++++src/api/generated/
++++
++++# Auto-generated types
++++src/types/generated/
+++\ No newline at end of file
+++diff --git a/frontend/components/hero/Hero.jsx b/frontend/components/hero/Hero.jsx
+++new file mode 100644
+++index 0000000..2e46014
+++--- /dev/null
++++++ b/frontend/components/hero/Hero.jsx
+++@@ -0,0 +1,96 @@
++++// Hero.jsx - WarpInsight Hero Component
++++// Path: frontend/src/components/hero/Hero.jsx
++++
++++import React, { useEffect, useRef, forwardRef } from 'react';
++++import { prefersReducedMotion } from '../../utils/a11y';
++++
++++const Hero = forwardRef(({ onRequestDemo, onRequestInfo }, ref) => {
++++  const particlesRef = useRef(null);
++++  
++++  useEffect(() => {
++++    // Only create particles if user doesn't prefer reduced motion
++++    if (prefersReducedMotion() || !particlesRef.current) {
++++      return;
++++    }
++++    
++++    // Create animated particles
++++    const particleCount = 30;
++++    const particles = [];
++++    
++++    for (let i = 0; i < particleCount; i++) {
++++      const particle = document.createElement('div');
++++      particle.className = 'particle';
++++      
++++      // Random positioning
++++      particle.style.left = `${Math.random() * 100}%`;
++++      particle.style.top = `${Math.random() * 100}%`;
++++      
++++      // Random animation delay and duration
++++      particle.style.animationDelay = `${Math.random() * 20}s`;
++++      particle.style.animationDuration = `${15 + Math.random() * 10}s`;
++++      
++++      // Random opacity
++++      particle.style.opacity = (0.2 + Math.random() * 0.3).toString();
++++      
++++      particlesRef.current.appendChild(particle);
++++      particles.push(particle);
++++    }
++++    
++++    // Cleanup
++++    return () => {
++++      particles.forEach(particle => particle.remove());
++++    };
++++  }, []);
++++  
++++  return (
++++    <section 
++++      ref={ref}
++++      className="hero" 
++++      role="banner"
++++      aria-labelledby="hero-headline"
++++    >
++++      {/* Animated Background Particles */}
++++      <div 
++++        ref={particlesRef} 
++++        className="hero-particles" 
++++        aria-hidden="true"
++++      />
++++      
++++      {/* Hero Content */}
++++      <div className="hero-content">
++++        <h1 id="hero-headline" className="hero-headline">
++++          WarpInsight — Your data: the final frontier
++++        </h1>
++++        
++++        <p className="hero-subheadline">
++++          Embark on a mission to discover, understand, and optimize your site content. 
++++          Fast, secure, and accessible — with an AI co-pilot built for your data.
++++        </p>
++++        
++++        <div className="hero-cta">
++++          <button
++++            className="btn btn-primary btn-lg"
++++            onClick={onRequestDemo}
++++            aria-label="Open scheduler: request a demo"
++++          >
++++            Request a Demo
++++          </button>
++++          
++++          <button
++++            className="btn btn-secondary btn-lg"
++++            onClick={onRequestInfo}
++++            aria-label="Open form: request more information"
++++          >
++++            Request More Info
++++          </button>
++++        </div>
++++      </div>
++++    </section>
++++  );
++++});
++++
++++Hero.displayName = 'Hero';
++++
++++export default Hero;
++++
++++//
+++\ No newline at end of file
+++diff --git a/frontend/components/layout/Footer.jsx b/frontend/components/layout/Footer.jsx
+++new file mode 100644
+++index 0000000..9e6b255
+++--- /dev/null
++++++ b/frontend/components/layout/Footer.jsx
+++@@ -0,0 +1,65 @@
++++// Footer.jsx - WarpInsight Footer Component
++++import React from 'react';
++++import { Link } from 'react-router-dom';
++++
++++const Footer = () => {
++++  const currentYear = new Date().getFullYear();
++++  
++++  return (
++++    <footer className="footer" role="contentinfo">
++++      <div className="container">
++++        <div className="footer-content">
++++          {/* Copyright */}
++++          <div className="footer-text">
++++            <p>© {currentYear} WarpInsight. All rights reserved.</p>
++++          </div>
++++          
++++          {/* Footer Links */}
++++          <ul className="footer-links" role="list">
++++            <li>
++++              <Link 
++++                to="/privacy" 
++++                className="footer-link"
++++                aria-label="View privacy policy"
++++              >
++++                Privacy Policy
++++              </Link>
++++            </li>
++++            
++++            <li>
++++              <Link 
++++                to="/terms" 
++++                className="footer-link"
++++                aria-label="View terms of service"
++++              >
++++                Terms of Service
++++              </Link>
++++            </li>
++++            
++++            <li>
++++              <Link 
++++                to="/accessibility" 
++++                className="footer-link"
++++                aria-label="View accessibility statement"
++++              >
++++                Accessibility
++++              </Link>
++++            </li>
++++            
++++            <li>
++++              <Link 
++++                to="/contact" 
++++                className="footer-link"
++++                aria-label="Contact support"
++++              >
++++                Contact
++++              </Link>
++++            </li>
++++          </ul>
++++        </div>
++++      </div>
++++    </footer>
++++  );
++++};
++++
++++export default Footer;
+++\ No newline at end of file
+++diff --git a/frontend/components/layout/NavBar.jsx b/frontend/components/layout/NavBar.jsx
+++new file mode 100644
+++index 0000000..fd9448a
+++--- /dev/null
++++++ b/frontend/components/layout/NavBar.jsx
+++@@ -0,0 +1,124 @@
++++// NavBar.jsx - WarpInsight Navigation Component
++++// Path: frontend/src/components/layout/NavBar.jsx
++++
++++import React, { useState, useEffect } from 'react';
++++import { Link, useNavigate } from 'react-router-dom';
++++import { announceToScreenReader } from '../../utils/a11y';
++++import { ROUTES } from '../../constants/routes';
++++
++++const NavBar = () => {
++++  const [isMenuOpen, setIsMenuOpen] = useState(false);
++++  const navigate = useNavigate();
++++  
++++  const toggleMenu = () => {
++++    setIsMenuOpen(!isMenuOpen);
++++    announceToScreenReader(
++++      isMenuOpen ? 'Menu closed' : 'Menu opened',
++++      'polite'
++++    );
++++  };
++++  
++++  const closeMenu = () => {
++++    setIsMenuOpen(false);
++++  };
++++  
++++  // Close menu on escape key
++++  useEffect(() => {
++++    const handleEscape = (e) => {
++++      if (e.key === 'Escape' && isMenuOpen) {
++++        closeMenu();
++++      }
++++    };
++++    
++++    document.addEventListener('keydown', handleEscape);
++++    return () => document.removeEventListener('keydown', handleEscape);
++++  }, [isMenuOpen]);
++++  
++++  // Close menu when clicking outside
++++  useEffect(() => {
++++    const handleClickOutside = (e) => {
++++      if (isMenuOpen && !e.target.closest('.navbar')) {
++++        closeMenu();
++++      }
++++    };
++++    
++++    document.addEventListener('click', handleClickOutside);
++++    return () => document.removeEventListener('click', handleClickOutside);
++++  }, [isMenuOpen]);
++++  
++++  return (
++++    <nav className="navbar" role="navigation" aria-label="Main navigation">
++++      <div className="navbar-container container">
++++        {/* Logo / Brand */}
++++        <Link 
++++          to={ROUTES.HOME}
++++          className="navbar-brand"
++++          onClick={closeMenu}
++++        >
++++          <span aria-hidden="true">🚀</span>
++++          WarpInsight
++++        </Link>
++++        
++++        {/* Mobile Menu Toggle */}
++++        <button
++++          className="navbar-toggle"
++++          onClick={toggleMenu}
++++          aria-expanded={isMenuOpen}
++++          aria-controls="navbar-menu"
++++          aria-label={isMenuOpen ? 'Close menu' : 'Open menu'}
++++        >
++++          <span></span>
++++          <span></span>
++++          <span></span>
++++        </button>
++++        
++++        {/* Navigation Links */}
++++        <ul 
++++          id="navbar-menu"
++++          className={`navbar-nav ${isMenuOpen ? 'active' : ''}`}
++++          role="menubar"
++++        >
++++          <li role="none">
++++            <Link 
++++              to={ROUTES.SUBSCRIPTIONS}
++++              className="navbar-link"
++++              onClick={closeMenu}
++++              aria-label="View subscription plans"
++++              role="menuitem"
++++            >
++++              Subscriptions
++++            </Link>
++++          </li>
++++          
++++          <li role="none">
++++            <Link 
++++              to={ROUTES.LOGIN}
++++              className="navbar-link"
++++              onClick={closeMenu}
++++              aria-label="Log in to your WarpInsight account"
++++              role="menuitem"
++++            >
++++              Login
++++            </Link>
++++          </li>
++++          
++++          <li role="none">
++++            <button
++++              className="btn btn-primary btn-sm"
++++              onClick={() => {
++++                navigate(ROUTES.CREATE_ACCOUNT);
++++                closeMenu();
++++              }}
++++              aria-label="Create a new WarpInsight account"
++++              role="menuitem"
++++            >
++++              Create Account
++++            </button>
++++          </li>
++++        </ul>
++++      </div>
++++    </nav>
++++  );
++++};
++++
++++export default NavBar;
+++\ No newline at end of file
+++diff --git a/frontend/index-simple.html b/frontend/index-simple.html
+++new file mode 100644
+++index 0000000..c48754d
+++--- /dev/null
++++++ b/frontend/index-simple.html
+++@@ -0,0 +1 @@
++++<!doctype html><meta charset="utf-8"><title>Vite Test</title><div id="app">OK here I am</div>
+++diff --git a/frontend/index.html b/frontend/index.html
+++new file mode 100644
+++index 0000000..28f1610
+++--- /dev/null
++++++ b/frontend/index.html
+++@@ -0,0 +1,60 @@
++++<!DOCTYPE html>
++++<html lang="en">
++++<head>
++++  <meta charset="UTF-8">
++++  <meta name="viewport" content="width=device-width, initial-scale=1.0">
++++  <meta name="description" content="WarpInsight - Your data: the final frontier. Analyze, understand, and optimize your site content with AI-powered insights.">
++++  <meta name="theme-color" content="#071122">
++++  
++++  <!-- Accessibility -->
++++  <meta name="color-scheme" content="dark">
++++  
++++  <!-- Open Graph / Social Media -->
++++  <meta property="og:type" content="website">
++++  <meta property="og:title" content="WarpInsight - PageSpeed Analysis Platform">
++++  <meta property="og:description" content="Embark on a mission to discover, understand, and optimize your site content with AI-powered insights.">
++++  <meta property="og:image" content="/og-image.png">
++++  
++++  <!-- Twitter Card -->
++++  <meta name="twitter:card" content="summary_large_image">
++++  <meta name="twitter:title" content="WarpInsight - PageSpeed Analysis Platform">
++++  <meta name="twitter:description" content="AI-powered PageSpeed analysis with accessibility-first design.">
++++  
++++  <!-- Favicon -->
++++  <link rel="icon" type="image/svg+xml" href="/favicon.svg">
++++  <link rel="alternate icon" href="/favicon.ico">
++++  
++++  <!-- Preconnect to external resources -->
++++  <link rel="preconnect" href="https://fonts.googleapis.com">
++++  <link rel="dns-prefetch" href="https://fonts.googleapis.com">
++++  
++++  <title>WarpInsight - Your Data: The Final Frontier</title>
++++</head>
++++<body>
++++  <!-- Skip to main content for accessibility -->
++++  <a href="#root" class="skip-link">Skip to main content</a>
++++  
++++  <!-- React App Root -->
++++  <div id="root"></div>
++++  
++++  <!-- Screen Reader Announcements -->
++++  <div 
++++    id="screen-reader-announcements" 
++++    class="sr-only" 
++++    role="status" 
++++    aria-live="polite" 
++++    aria-atomic="true"
++++  ></div>
++++  
++++  <!-- JavaScript Entry Point -->
++++  <script type="module" src="/src/index.jsx"></script>
++++
++++  <!-- Noscript fallback -->
++++  <noscript>
++++    <div style="padding: 2rem; text-align: center; font-family: sans-serif;">
++++      <h1>JavaScript Required</h1>
++++      <p>WarpInsight requires JavaScript to be enabled. Please enable JavaScript in your browser settings to continue.</p>
++++    </div>
++++  </noscript>
++++</body>
++++</html>
+++\ No newline at end of file
+++diff --git a/frontend/index.jsx b/frontend/index.jsx
+++new file mode 100644
+++index 0000000..d05a499
+++--- /dev/null
++++++ b/frontend/index.jsx
+++@@ -0,0 +1,14 @@
++++// index.jsx - WarpInsight Application Entry Point
++++import React from 'react';
++++import ReactDOM from 'react-dom/client';
++++import App from './App';
++++
++++// Get root element
++++const root = ReactDOM.createRoot(document.getElementById('root'));
++++
++++// Render app
++++root.render(
++++  <React.StrictMode>
++++    <App />
++++  </React.StrictMode>
++++);
+++\ No newline at end of file
+++diff --git a/frontend/package.json b/frontend/package.json
+++new file mode 100644
+++index 0000000..29e30c9
+++--- /dev/null
++++++ b/frontend/package.json
+++@@ -0,0 +1,39 @@
++++{
++++  "name": "warpinsight-frontend",
++++  "version": "0.1.0",
++++  "type": "module",
++++  "private": true,
++++  "description": "WarpInsight - PageSpeed Analysis Platform",
++++  "dependencies": {
++++    "react": "^18.2.0",
++++    "react-dom": "^18.2.0",
++++    "react-router-dom": "^6.20.0",
++++    "axios": "^1.6.2"
++++  },
++++  "devDependencies": {
++++    "@vitejs/plugin-react": "^4.2.1",
++++    "vite": "^5.0.8",
++++    "eslint": "^8.55.0",
++++    "eslint-plugin-react": "^7.33.2",
++++    "eslint-plugin-jsx-a11y": "^6.8.0"
++++  },
++++  "scripts": {
++++    "dev": "vite",
++++    "build": "vite build",
++++    "preview": "vite preview",
++++    "lint": "eslint src --ext js,jsx",
++++    "lint:fix": "eslint src --ext js,jsx --fix"
++++  },
++++  "browserslist": {
++++    "production": [
++++      ">0.2%",
++++      "not dead",
++++      "not op_mini all"
++++    ],
++++    "development": [
++++      "last 1 chrome version",
++++      "last 1 firefox version",
++++      "last 1 safari version"
++++    ]
++++  }
++++}
+++\ No newline at end of file
+++diff --git a/frontend/src/App-minimal.jsx b/frontend/src/App-minimal.jsx
+++new file mode 100644
+++index 0000000..f0a032d
+++--- /dev/null
++++++ b/frontend/src/App-minimal.jsx
+++@@ -0,0 +1,31 @@
++++// App-minimal.jsx - Minimal Test Version
++++// Path: frontend/src/App-minimal.jsx
++++// TEMPORARY FILE FOR DEBUGGING
++++
++++import React from 'react';
++++
++++function App() {
++++  return (
++++    <div style={{
++++      minHeight: '100vh',
++++      backgroundColor: '#071122',
++++      color: '#E6F0FF',
++++      padding: '2rem',
++++      fontFamily: 'system-ui, sans-serif'
++++    }}>
++++      <h1 style={{ fontSize: '3rem', marginBottom: '1rem' }}>
++++        ✅ WarpInsight is Working!
++++      </h1>
++++      <p style={{ fontSize: '1.5rem' }}>
++++        If you see this message, React is rendering correctly.
++++      </p>
++++      <ul style={{ fontSize: '1.2rem', marginTop: '2rem' }}>
++++        <li>✅ React loaded</li>
++++        <li>✅ Vite working</li>
++++        <li>✅ JavaScript executing</li>
++++      </ul>
++++    </div>
++++  );
++++}
++++
++++export default App;
+++\ No newline at end of file
+++diff --git a/frontend/src/App.jsx b/frontend/src/App.jsx
+++new file mode 100644
+++index 0000000..01d0c40
+++--- /dev/null
++++++ b/frontend/src/App.jsx
+++@@ -0,0 +1,61 @@
++++// App.jsx - WarpInsight Main Application Component
++++import React from 'react';
++++import { BrowserRouter as Router, Routes, Route } from 'react-router-dom';
++++
++++// Import Pages
++++import WelcomePage from './pages/WelcomePage';
++++import RequestInfoPage from './pages/RequestInfoPage';
++++import RequestDemoPage from './pages/RequestDemoPage';
++++import SubscriptionsPage from './pages/SubscriptionsPage';
++++import LoginPage from './pages/LoginPage';
++++import CreateAccountPage from './pages/CreateAccountPage';
++++import NotFoundPage from './pages/NotFoundPage';
++++
++++// Import Styles
++++import '../styles/variables.css';
++++import '../styles/base.css';
++++import '../styles/components.css';
++++import '../styles/accessibility.css';
++++import '../styles/welcome.css';
++++
++++function App() {
++++  return (
++++    <Router>
++++      <div className="app">
++++        <Routes>
++++          {/* Public Routes */}
++++          <Route path="/" element={<WelcomePage />} />
++++          <Route path="/request-info" element={<RequestInfoPage />} />
++++          <Route path="/request-demo" element={<RequestDemoPage />} />
++++          <Route path="/subscriptions" element={<SubscriptionsPage />} />
++++          <Route path="/login" element={<LoginPage />} />
++++          <Route path="/create-account" element={<CreateAccountPage />} />
++++          
++++          {/* Placeholder routes for footer links */}
++++          <Route path="/privacy" element={<PlaceholderPage title="Privacy Policy" />} />
++++          <Route path="/terms" element={<PlaceholderPage title="Terms of Service" />} />
++++          <Route path="/accessibility" element={<PlaceholderPage title="Accessibility Statement" />} />
++++          <Route path="/contact" element={<PlaceholderPage title="Contact Us" />} />
++++          
++++          {/* 404 Not Found */}
++++          <Route path="*" element={<NotFoundPage />} />
++++        </Routes>
++++      </div>
++++    </Router>
++++  );
++++}
++++
++++// Temporary placeholder component for routes not yet implemented
++++const PlaceholderPage = ({ title }) => {
++++  return (
++++    <div className="container" style={{ paddingTop: 'var(--spacing-4xl)', minHeight: '100vh' }}>
++++      <h1>{title}</h1>
++++      <p>This page is under construction. Please check back later.</p>
++++      <a href="/" className="btn btn-primary" style={{ marginTop: 'var(--spacing-lg)' }}>
++++        Return to Home
++++      </a>
++++    </div>
++++  );
++++};
++++
++++export default App;
+++\ No newline at end of file
+++diff --git a/frontend/src/index.jsx b/frontend/src/index.jsx
+++new file mode 100644
+++index 0000000..706b332
+++--- /dev/null
++++++ b/frontend/src/index.jsx
+++@@ -0,0 +1,34 @@
++++// index.jsx - Simplified Debug Version
++++// Path: frontend/src/index.jsx
++++
++++import React from 'react';
++++import ReactDOM from 'react-dom/client';
++++import App from './App';
++++
++++// Simple test component
++++function TestApp() {
++++  return (
++++    <div style={{ 
++++      padding: '2rem', 
++++      fontFamily: 'sans-serif',
++++      color: 'white',
++++      backgroundColor: '#071122'
++++    }}>
++++      <h1>WarpInsight Test</h1>
++++      <p>If you see this, React is working!</p>
++++      <p>Current time: {new Date().toLocaleTimeString()}</p>
++++    </div>
++++  );
++++}
++++
++++// Get root element
++++const root = ReactDOM.createRoot(document.getElementById('root'));
++++
++++// Render test app
++++root.render(
++++  <React.StrictMode>
++++    <App />
++++  </React.StrictMode>
++++);
++++
++++console.log('✅ index.jsx loaded successfully');
+++\ No newline at end of file
+++diff --git a/frontend/src/pages/CreateAccountPage.jsx b/frontend/src/pages/CreateAccountPage.jsx
+++new file mode 100644
+++index 0000000..e69de29
+++diff --git a/frontend/src/pages/LoginPage.jsx b/frontend/src/pages/LoginPage.jsx
+++new file mode 100644
+++index 0000000..072c5fd
+++--- /dev/null
++++++ b/frontend/src/pages/LoginPage.jsx
+++@@ -0,0 +1,134 @@
++++// frontend/src/pages/LoginPage.jsx
++++import React, { useState } from 'react';
++++
++++export default function LoginPage() {
++++  const [email, setEmail] = useState('');
++++  const [password, setPassword] = useState('');
++++  const [remember, setRemember] = useState(false);
++++  const [loading, setLoading] = useState(false);
++++  const [error, setError] = useState(null);
++++  const [successMsg, setSuccessMsg] = useState(null);
++++
++++  const handleSubmit = async (e) => {
++++    e.preventDefault();
++++    setError(null);
++++    setSuccessMsg(null);
++++
++++    // Simple client-side validation
++++    if (!email) return setError('Please enter your email.');
++++    if (!password) return setError('Please enter your password.');
++++
++++    setLoading(true);
++++    try {
++++      // Replace the URL with your real auth endpoint
++++      const res = await fetch('/api/auth/login', {
++++        method: 'POST',
++++        headers: { 'Content-Type': 'application/json' },
++++        body: JSON.stringify({ email, password, remember }),
++++      });
++++
++++      if (!res.ok) {
++++        const body = await res.json().catch(() => ({}));
++++        throw new Error(body.message || `Login failed (${res.status})`);
++++      }
++++
++++      const body = await res.json();
++++      setSuccessMsg('Signed in successfully.');
++++      // TODO: Save token / redirect / update auth state
++++      // e.g., localStorage.setItem('token', body.token);
++++      // navigate to dashboard: window.location.href = '/dashboard';
++++    } catch (err) {
++++      setError(err.message || 'An unexpected error occurred.');
++++    } finally {
++++      setLoading(false);
++++    }
++++  };
++++
++++  return (
++++    <main style={{ padding: '2rem', fontFamily: 'system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial' }}>
++++      <div style={{ maxWidth: 520, margin: '0 auto', background: '#fff', padding: '2rem', borderRadius: 8, boxShadow: '0 6px 18px rgba(7,17,34,0.08)' }}>
++++        <h1 style={{ marginTop: 0 }}>Sign in</h1>
++++        <p style={{ marginTop: 0, color: '#555' }}>Use your WarpInsight account to access the dashboard.</p>
++++
++++        <form onSubmit={handleSubmit} aria-label="Login form" noValidate>
++++          {error && (
++++            <div role="alert" style={{ background: '#ffe6e6', color: '#900', padding: '0.75rem', borderRadius: 6, marginBottom: '1rem' }}>
++++              {error}
++++            </div>
++++          )}
++++
++++          {successMsg && (
++++            <div role="status" style={{ background: '#e6ffed', color: '#084', padding: '0.75rem', borderRadius: 6, marginBottom: '1rem' }}>
++++              {successMsg}
++++            </div>
++++          )}
++++
++++          <label htmlFor="email" style={{ display: 'block', fontWeight: 600, marginBottom: 6 }}>
++++            Email
++++          </label>
++++          <input
++++            id="email"
++++            name="email"
++++            type="email"
++++            value={email}
++++            onChange={(e) => setEmail(e.target.value)}
++++            required
++++            autoComplete="email"
++++            style={{ width: '100%', padding: '0.75rem', borderRadius: 6, border: '1px solid #ddd', marginBottom: '1rem' }}
++++          />
++++
++++          <label htmlFor="password" style={{ display: 'block', fontWeight: 600, marginBottom: 6 }}>
++++            Password
++++          </label>
++++          <input
++++            id="password"
++++            name="password"
++++            type="password"
++++            value={password}
++++            onChange={(e) => setPassword(e.target.value)}
++++            required
++++            autoComplete="current-password"
++++            style={{ width: '100%', padding: '0.75rem', borderRadius: 6, border: '1px solid #ddd', marginBottom: '0.75rem' }}
++++          />
++++
++++          <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: '1rem' }}>
++++            <label style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
++++              <input
++++                type="checkbox"
++++                checked={remember}
++++                onChange={(e) => setRemember(e.target.checked)}
++++                aria-label="Remember me"
++++              />
++++              <span>Remember me</span>
++++            </label>
++++
++++            <a href="/forgot-password" style={{ color: '#007bff', textDecoration: 'none' }}>
++++              Forgot password?
++++            </a>
++++          </div>
++++
++++          <button
++++            type="submit"
++++            disabled={loading}
++++            style={{
++++              width: '100%',
++++              padding: '0.9rem',
++++              backgroundColor: loading ? '#7aa7ff' : '#007bff',
++++              color: '#fff',
++++              border: 'none',
++++              borderRadius: 6,
++++              cursor: loading ? 'default' : 'pointer',
++++              fontWeight: 700,
++++            }}
++++          >
++++            {loading ? 'Signing in…' : 'Sign in'}
++++          </button>
++++        </form>
++++
++++        <p style={{ marginTop: '1rem', color: '#666' }}>
++++          New to WarpInsight? <a href="/create-account" style={{ color: '#007bff' }}>Create an account</a>
++++        </p>
++++      </div>
++++    </main>
++++  );
++++}
+++\ No newline at end of file
+++diff --git a/frontend/src/pages/NotFoundPage.jsx b/frontend/src/pages/NotFoundPage.jsx
+++new file mode 100644
+++index 0000000..3b72afa
+++--- /dev/null
++++++ b/frontend/src/pages/NotFoundPage.jsx
+++@@ -0,0 +1,68 @@
++++// frontend/src/pages/NotFoundPage.jsx
++++import React from 'react';
++++import { useNavigate } from 'react-router-dom';
++++
++++export default function NotFoundPage() {
++++  const navigate = useNavigate();
++++
++++  return (
++++    <main
++++      style={{
++++        minHeight: '100vh',
++++        display: 'flex',
++++        alignItems: 'center',
++++        justifyContent: 'center',
++++        padding: '2rem',
++++        fontFamily: 'system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial',
++++        background: 'linear-gradient(180deg,#f7fbff,#eef6ff)'
++++      }}
++++      role="main"
++++    >
++++      <div style={{ maxWidth: 720, textAlign: 'center', padding: '2rem', borderRadius: 8 }}>
++++        <h1 style={{ fontSize: 'clamp(2rem, 4vw, 3rem)', margin: 0 }}>404</h1>
++++        <h2 style={{ marginTop: '0.5rem' }}>Page not found</h2>
++++        <p style={{ color: '#444', marginTop: '0.75rem' }}>
++++          The page you’re looking for doesn’t exist or has been moved. Try returning to the home page or checking the URL.
++++        </p>
++++
++++        <div style={{ display: 'flex', gap: '1rem', justifyContent: 'center', marginTop: '1.5rem' }}>
++++          <button
++++            onClick={() => navigate('/')}
++++            style={{
++++              padding: '0.75rem 1.25rem',
++++              backgroundColor: '#007bff',
++++              color: '#fff',
++++              border: 'none',
++++              borderRadius: 6,
++++              cursor: 'pointer',
++++              fontWeight: 700
++++            }}
++++            aria-label="Return to home"
++++          >
++++            Return Home
++++          </button>
++++
++++          <button
++++            onClick={() => window.history.back()}
++++            style={{
++++              padding: '0.75rem 1.25rem',
++++              backgroundColor: '#eef2ff',
++++              color: '#0b3a8a',
++++              border: '1px solid #dbe4ff',
++++              borderRadius: 6,
++++              cursor: 'pointer',
++++              fontWeight: 600
++++            }}
++++            aria-label="Go back"
++++          >
++++            Go back
++++          </button>
++++        </div>
++++
++++        <p style={{ marginTop: '1.25rem', color: '#666', fontSize: '0.95rem' }}>
++++          If you believe this is an error, contact support or try navigating from the site menu.
++++        </p>
++++      </div>
++++    </main>
++++  );
++++}
+++\ No newline at end of file
+++diff --git a/frontend/src/pages/RequestDemoPage.jsx b/frontend/src/pages/RequestDemoPage.jsx
+++new file mode 100644
+++index 0000000..9d85869
+++--- /dev/null
++++++ b/frontend/src/pages/RequestDemoPage.jsx
+++@@ -0,0 +1,75 @@
++++// frontend/src/pages/RequestDemoPage.jsx
++++import React from 'react';
++++
++++function RequestDemoPage() {
++++  return (
++++    <div style={{ padding: '2rem', fontFamily: 'sans-serif', maxWidth: 800, margin: '0 auto' }}>
++++      <h1>Request a Demo</h1>
++++      <p>Schedule a demo to see WarpInsight in action — tell us a little about your needs and preferred times.</p>
++++
++++      <form
++++        onSubmit={(e) => {
++++          e.preventDefault();
++++          // Replace with real submit handler
++++          alert('Demo request submitted (demo only).');
++++        }}
++++        style={{ display: 'grid', gap: '1rem', marginTop: '1.5rem' }}
++++        aria-label="Request a demo form"
++++      >
++++        <div>
++++          <label htmlFor="name" style={{ display: 'block', fontWeight: 600, marginBottom: 6 }}>
++++            Full name
++++          </label>
++++          <input id="name" name="name" required style={{ width: '100%', padding: '0.6rem', borderRadius: 6, border: '1px solid #ccc' }} />
++++        </div>
++++
++++        <div>
++++          <label htmlFor="email" style={{ display: 'block', fontWeight: 600, marginBottom: 6 }}>
++++            Email
++++          </label>
++++          <input id="email" name="email" type="email" required style={{ width: '100%', padding: '0.6rem', borderRadius: 6, border: '1px solid #ccc' }} />
++++        </div>
++++
++++        <div>
++++          <label htmlFor="company" style={{ display: 'block', fontWeight: 600, marginBottom: 6 }}>
++++            Company (optional)
++++          </label>
++++          <input id="company" name="company" style={{ width: '100%', padding: '0.6rem', borderRadius: 6, border: '1px solid #ccc' }} />
++++        </div>
++++
++++        <div>
++++          <label htmlFor="preferred" style={{ display: 'block', fontWeight: 600, marginBottom: 6 }}>
++++            Preferred date/time (optional)
++++          </label>
++++          <input id="preferred" name="preferred" placeholder="e.g. Tue 10am-12pm" style={{ width: '100%', padding: '0.6rem', borderRadius: 6, border: '1px solid #ccc' }} />
++++        </div>
++++
++++        <div>
++++          <label htmlFor="message" style={{ display: 'block', fontWeight: 600, marginBottom: 6 }}>
++++            Additional details
++++          </label>
++++          <textarea id="message" name="message" rows="5" style={{ width: '100%', padding: '0.6rem', borderRadius: 6, border: '1px solid #ccc' }} />
++++        </div>
++++
++++        <div>
++++          <button
++++            type="submit"
++++            style={{
++++              padding: '0.75rem 1.25rem',
++++              backgroundColor: '#0066ff',
++++              color: '#fff',
++++              border: 'none',
++++              borderRadius: 6,
++++              cursor: 'pointer',
++++              fontWeight: 700
++++            }}
++++          >
++++            Request Demo
++++          </button>
++++        </div>
++++      </form>
++++    </div>
++++  );
++++}
++++
++++export default RequestDemoPage;
+++\ No newline at end of file
+++diff --git a/frontend/src/pages/RequestInfoPage.jsx b/frontend/src/pages/RequestInfoPage.jsx
+++new file mode 100644
+++index 0000000..d1b3e8d
+++--- /dev/null
++++++ b/frontend/src/pages/RequestInfoPage.jsx
+++@@ -0,0 +1,60 @@
++++// frontend/src/pages/RequestInfoPage.jsx
++++import React from 'react';
++++
++++function RequestInfoPage() {
++++  return (
++++    <div style={{ padding: '2rem', fontFamily: 'sans-serif', maxWidth: '800px', margin: '0 auto' }}>
++++      <h1>Request Information</h1>
++++      <p>Please fill out the form below to request more information about WarpInsight.</p>
++++
++++      <form style={{ display: 'grid', gap: '1rem', marginTop: '2rem' }}>
++++        <div>
++++          <label htmlFor="name" style={{ display: 'block', marginBottom: '0.5rem', fontWeight: 'bold' }}>Name:</label>
++++          <input 
++++            type="text" 
++++            id="name" 
++++            name="name" 
++++            required 
++++            style={{ width: '100%', padding: '0.75rem', border: '1px solid #ccc', borderRadius: '4px' }} 
++++          />
++++        </div>
++++        <div>
++++          <label htmlFor="email" style={{ display: 'block', marginBottom: '0.5rem', fontWeight: 'bold' }}>Email:</label>
++++          <input 
++++            type="email" 
++++            id="email" 
++++            name="email" 
++++            required 
++++            style={{ width: '100%', padding: '0.75rem', border: '1px solid #ccc', borderRadius: '4px' }} 
++++          />
++++        </div>
++++        <div>
++++          <label htmlFor="message" style={{ display: 'block', marginBottom: '0.5rem', fontWeight: 'bold' }}>Your Message:</label>
++++          <textarea 
++++            id="message" 
++++            name="message" 
++++            rows="5" 
++++            style={{ width: '100%', padding: '0.75rem', border: '1px solid #ccc', borderRadius: '4px' }}
++++          ></textarea>
++++        </div>
++++        <button 
++++          type="submit" 
++++          style={{ 
++++            padding: '1rem 1.5rem', 
++++            backgroundColor: '#007bff', 
++++            color: 'white', 
++++            border: 'none', 
++++            borderRadius: '4px', 
++++            cursor: 'pointer', 
++++            fontSize: '1rem',
++++            fontWeight: 'bold'
++++          }}
++++        >
++++          Submit Request
++++        </button>
++++      </form>
++++    </div>
++++  );
++++}
++++
++++export default RequestInfoPage;
+++\ No newline at end of file
+++diff --git a/frontend/src/pages/SubscriptionsPage.jsx b/frontend/src/pages/SubscriptionsPage.jsx
+++new file mode 100644
+++index 0000000..fbd4acf
+++--- /dev/null
++++++ b/frontend/src/pages/SubscriptionsPage.jsx
+++@@ -0,0 +1,61 @@
++++// frontend/src/pages/SubscriptionsPage.jsx
++++import React from 'react';
++++
++++const plans = [
++++  { id: 'free', title: 'Free', price: '$0', features: ['Basic analytics', 'Community support'] },
++++  { id: 'pro', title: 'Pro', price: '$19/mo', features: ['Advanced reports', 'Priority support', 'Custom dashboards'] },
++++  { id: 'enterprise', title: 'Enterprise', price: 'Contact us', features: ['SLA', 'Dedicated account', 'Onboarding'] }
++++];
++++
++++function SubscriptionsPage() {
++++  return (
++++    <main style={{ padding: '2rem', fontFamily: 'system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial', color: '#071122' }}>
++++      <h1>Subscriptions</h1>
++++      <p>Choose a plan that fits your team's needs. You can upgrade or cancel anytime.</p>
++++
++++      <section aria-labelledby="plans-heading" style={{ display: 'grid', gap: '1rem', gridTemplateColumns: 'repeat(auto-fit, minmax(220px, 1fr))', marginTop: '1.5rem' }}>
++++        <h2 id="plans-heading" style={{ position: 'absolute', left: '-9999px', top: 'auto', width: '1px', height: '1px', overflow: 'hidden' }}>Available plans</h2>
++++
++++        {plans.map(plan => (
++++          <article key={plan.id} style={{ border: '1px solid #e6eef6', borderRadius: 8, padding: '1rem', background: '#fff' }}>
++++            <header>
++++              <h3 style={{ margin: 0 }}>{plan.title}</h3>
++++              <p style={{ margin: '0.25rem 0 1rem', fontWeight: 700 }}>{plan.price}</p>
++++            </header>
++++
++++            <ul style={{ margin: 0, paddingLeft: '1.25rem' }}>
++++              {plan.features.map((f, i) => (
++++                <li key={i}>{f}</li>
++++              ))}
++++            </ul>
++++
++++            <div style={{ marginTop: '1rem' }}>
++++              <button
++++                onClick={() => alert(`Selected plan: ${plan.title}`)}
++++                style={{
++++                  padding: '0.6rem 0.9rem',
++++                  backgroundColor: '#007bff',
++++                  color: '#fff',
++++                  border: 'none',
++++                  borderRadius: 6,
++++                  cursor: 'pointer',
++++                  fontWeight: 700
++++                }}
++++                aria-label={`Subscribe to ${plan.title} plan`}
++++              >
++++                {plan.price === '$0' ? 'Get started' : plan.price === 'Contact us' ? 'Contact sales' : 'Subscribe'}
++++              </button>
++++            </div>
++++          </article>
++++        ))}
++++      </section>
++++
++++      <section style={{ marginTop: '2rem', maxWidth: 720 }}>
++++        <h2>Billing details</h2>
++++        <p style={{ marginTop: 0 }}>Billing functionality is not yet connected — this is a demo UI. If you want, I can wire this up to your billing API (Stripe, Paddle, etc.).</p>
++++      </section>
++++    </main>
++++  );
++++}
++++
++++export default SubscriptionsPage;
+++\ No newline at end of file
+++diff --git a/frontend/src/pages/WelcomePage.jsx b/frontend/src/pages/WelcomePage.jsx
+++new file mode 100644
+++index 0000000..71403ee
+++--- /dev/null
++++++ b/frontend/src/pages/WelcomePage.jsx
+++@@ -0,0 +1,53 @@
++++// src/pages/WelcomePage.jsx
++++
++++import React from 'react';
++++import { Link } from 'react-router-dom';
++++import '../../styles/welcome.css';
++++
++++export default function WelcomePage() {
++++  return (
++++    <div className="welcome-root">
++++      <a className="skip-link" href="#main-content">Skip to main content</a>
++++
++++      <header className="hero" role="banner" aria-labelledby="hero-title">
++++        <nav className="top-nav" aria-label="Primary navigation">
++++          <div className="brand">WarpInsight</div>
++++          <div className="nav-links">
++++            <Link to="/subscriptions" aria-label="View subscription plans">Subscriptions</Link>
++++            <Link to="/login" aria-label="Log in to your WarpInsight account">Login</Link>
++++            <Link to="/signup" aria-label="Create a new WarpInsight account">Create account</Link>
++++          </div>
++++        </nav>
++++
++++        <div className="hero-inner" id="main-content">
++++          <h1 id="hero-title">WarpInsight — Your data: the final frontier.</h1>
++++          <p className="subheadline">
++++            Embark on a mission to discover, understand, and optimize your site content.
++++            Fast, secure, and accessible — with an AI co‑pilot built for your data.
++++          </p>
++++
++++          <div className="cta-row" role="region" aria-label="Primary actions">
++++            <Link className="btn primary" to="/request-demo" aria-label="Open scheduler: request a demo">
++++              Request a demo
++++            </Link>
++++            <Link className="btn secondary" to="/request-info" aria-label="Open form: request more information">
++++              Request more info
++++            </Link>
++++          </div>
++++
++++          <div className="feature-spotlight" aria-hidden="false">
++++            <ul>
++++              <li>Analyze URLs, sitemaps or CSV uploads</li>
++++              <li>Accessible UI (WCAG 2.1 AA)</li>
++++              <li>AI-powered insights and trends</li>
++++            </ul>
++++          </div>
++++        </div>
++++      </header>
++++
++++      <main>
++++        {/* For a small welcome we keep the rest minimal; dashboard is behind login */}
++++      </main>
++++    </div>
++++  );
++++}
+++\ No newline at end of file
+++diff --git a/frontend/styles/accessibility.css b/frontend/styles/accessibility.css
+++new file mode 100644
+++index 0000000..aef6cce
+++--- /dev/null
++++++ b/frontend/styles/accessibility.css
+++@@ -0,0 +1,309 @@
++++/* ./frontend/styles/accessibility.css - WarpInsight Accessibility Enhancements */
++++
++++/* ==================== FOCUS STYLES ==================== */
++++
++++/* Enhanced focus visible for all interactive elements */
++++:focus-visible {
++++  outline: var(--focus-outline);
++++  outline-offset: var(--focus-outline-offset);
++++  border-radius: var(--radius-sm);
++++}
++++
++++/* Remove default outline for mouse users, keep for keyboard */
++++:focus:not(:focus-visible) {
++++  outline: none;
++++}
++++
++++/* High contrast focus for buttons */
++++button:focus-visible,
++++a:focus-visible,
++++input:focus-visible,
++++textarea:focus-visible,
++++select:focus-visible {
++++  outline: 3px solid var(--color-accent-primary);
++++  outline-offset: 2px;
++++}
++++
++++/* ==================== SKIP LINKS ==================== */
++++
++++.skip-link {
++++  position: absolute;
++++  top: -100px;
++++  left: var(--spacing-md);
++++  background-color: var(--color-accent-primary);
++++  color: var(--color-bg-primary);
++++  padding: var(--spacing-sm) var(--spacing-md);
++++  border-radius: var(--radius-md);
++++  font-weight: var(--font-weight-semibold);
++++  text-decoration: none;
++++  z-index: 9999;
++++  transition: top var(--transition-fast);
++++}
++++
++++.skip-link:focus {
++++  top: var(--spacing-md);
++++  outline: 3px solid var(--color-bg-primary);
++++  outline-offset: 2px;
++++}
++++
++++/* ==================== SCREEN READER ONLY ==================== */
++++
++++.sr-only {
++++  position: absolute;
++++  width: 1px;
++++  height: 1px;
++++  padding: 0;
++++  margin: -1px;
++++  overflow: hidden;
++++  clip: rect(0, 0, 0, 0);
++++  white-space: nowrap;
++++  border-width: 0;
++++}
++++
++++/* Allow content to be focusable when navigated to via keyboard */
++++.sr-only-focusable:focus,
++++.sr-only-focusable:active {
++++  position: static;
++++  width: auto;
++++  height: auto;
++++  overflow: visible;
++++  clip: auto;
++++  white-space: normal;
++++}
++++
++++/* ==================== ARIA LIVE REGIONS ==================== */
++++
++++/* Status messages for screen readers */
++++[role="status"],
++++[role="alert"],
++++[aria-live] {
++++  position: relative;
++++}
++++
++++/* Ensure live regions are not hidden */
++++[aria-live="polite"],
++++[aria-live="assertive"] {
++++  position: relative !important;
++++}
++++
++++/* ==================== HIGH CONTRAST MODE ==================== */
++++
++++@media (prefers-contrast: high) {
++++  /* Increase border visibility */
++++  .card,
++++  .modal,
++++  input,
++++  textarea,
++++  select,
++++  button {
++++    border-width: 2px;
++++    border-color: currentColor;
++++  }
++++  
++++  /* Enhance focus indicators */
++++  :focus-visible {
++++    outline-width: 4px;
++++    outline-offset: 3px;
++++  }
++++  
++++  /* Ensure text has maximum contrast */
++++  body {
++++    color: #FFFFFF;
++++    background-color: #000000;
++++  }
++++}
++++
++++/* ==================== REDUCED MOTION ==================== */
++++
++++@media (prefers-reduced-motion: reduce) {
++++  /* Disable all animations */
++++  *,
++++  *::before,
++++  *::after {
++++    animation-duration: 0.01ms !important;
++++    animation-iteration-count: 1 !important;
++++    transition-duration: 0.01ms !important;
++++    scroll-behavior: auto !important;
++++  }
++++  
++++  /* Hide decorative animations */
++++  .hero-particles,
++++  .particle {
++++    display: none;
++++  }
++++}
++++
++++/* ==================== KEYBOARD NAVIGATION ==================== */
++++
++++/* Visible focus for keyboard navigation */
++++.keyboard-user *:focus {
++++  outline: 3px solid var(--color-accent-primary);
++++  outline-offset: 2px;
++++}
++++
++++/* Tab order indicators for complex interfaces */
++++[tabindex]:not([tabindex="-1"]) {
++++  position: relative;
++++}
++++
++++/* ==================== ACCESSIBLE FORMS ==================== */
++++
++++/* Required field indicator */
++++.required-indicator {
++++  color: var(--color-error);
++++  margin-left: var(--spacing-xs);
++++}
++++
++++/* Error state styling */
++++.form-input[aria-invalid="true"],
++++.form-textarea[aria-invalid="true"],
++++.form-select[aria-invalid="true"] {
++++  border-color: var(--color-error);
++++  border-width: 2px;
++++}
++++
++++.form-input[aria-invalid="true"]:focus,
++++.form-textarea[aria-invalid="true"]:focus,
++++.form-select[aria-invalid="true"]:focus {
++++  box-shadow: 0 0 0 3px rgba(255, 107, 107, 0.2);
++++}
++++
++++/* Success state styling */
++++.form-input[aria-invalid="false"],
++++.form-textarea[aria-invalid="false"],
++++.form-select[aria-invalid="false"] {
++++  border-color: var(--color-success);
++++}
++++
++++/* ==================== ACCESSIBLE MODALS ==================== */
++++
++++/* Prevent background scrolling when modal is open */
++++body.modal-open {
++++  overflow: hidden;
++++}
++++
++++/* Focus trap styles */
++++.modal[role="dialog"] {
++++  position: relative;
++++}
++++
++++/* First and last focusable element markers */
++++.modal-focus-start,
++++.modal-focus-end {
++++  position: absolute;
++++  width: 1px;
++++  height: 1px;
++++  opacity: 0;
++++  pointer-events: none;
++++}
++++
++++/* ==================== COLOR CONTRAST UTILITIES ==================== */
++++
++++/* Ensure minimum contrast ratios */
++++.contrast-high {
++++  color: #FFFFFF;
++++  background-color: #000000;
++++}
++++
++++.contrast-enhanced {
++++  text-shadow: 0 0 4px rgba(0, 0, 0, 0.8);
++++}
++++
++++/* ==================== ACCESSIBLE LOADING STATES ==================== */
++++
++++/* Loading spinner with proper ARIA */
++++.loading-spinner {
++++  display: inline-block;
++++  width: 2rem;
++++  height: 2rem;
++++  border: 3px solid rgba(255, 255, 255, 0.3);
++++  border-top-color: var(--color-accent-primary);
++++  border-radius: 50%;
++++  animation: spin 0.8s linear infinite;
++++}
++++
++++@keyframes spin {
++++  to { transform: rotate(360deg); }
++++}
++++
++++/* Loading state for buttons */
++++.btn[aria-busy="true"] {
++++  position: relative;
++++  color: transparent;
++++  pointer-events: none;
++++}
++++
++++.btn[aria-busy="true"]::after {
++++  content: "";
++++  position: absolute;
++++  top: 50%;
++++  left: 50%;
++++  transform: translate(-50%, -50%);
++++  width: 1.2em;
++++  height: 1.2em;
++++  border: 2px solid currentColor;
++++  border-top-color: transparent;
++++  border-radius: 50%;
++++  animation: spin 0.8s linear infinite;
++++  color: var(--color-text-primary);
++++}
++++
++++/* ==================== ACCESSIBLE LINKS ==================== */
++++
++++/* External link indicator */
++++a[target="_blank"]::after {
++++  content: "";
++++  display: inline-block;
++++  width: 0.8em;
++++  height: 0.8em;
++++  margin-left: 0.2em;
++++  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%2300E5FF' stroke-width='2'%3E%3Cpath d='M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6M15 3h6v6M10 14L21 3'/%3E%3C/svg%3E");
++++  background-size: contain;
++++  background-repeat: no-repeat;
++++}
++++
++++/* ==================== TOUCH TARGET SIZE ==================== */
++++
++++/* Ensure minimum touch target size of 44x44px */
++++@media (pointer: coarse) {
++++  button,
++++  a,
++++  input[type="checkbox"],
++++  input[type="radio"],
++++  select {
++++    min-width: 44px;
++++    min-height: 44px;
++++  }
++++  
++++  .btn {
++++    min-height: 44px;
++++    padding: var(--spacing-md) var(--spacing-xl);
++++  }
++++}
++++
++++/* ==================== PRINT STYLES ==================== */
++++
++++@media print {
++++  /* Hide interactive elements */
++++  .navbar,
++++  .navbar-toggle,
++++  .skip-link,
++++  .modal-backdrop,
++++  button,
++++  .hero-particles {
++++    display: none !important;
++++  }
++++  
++++  /* Ensure readable text */
++++  body {
++++    color: #000000;
++++    background: #FFFFFF;
++++  }
++++  
++++  /* Show link URLs */
++++  a[href^="http"]::after {
++++    content: " (" attr(href) ")";
++++    font-size: 0.8em;
++++    color: #666;
++++  }
++++}
+++\ No newline at end of file
+++diff --git a/frontend/styles/base.css b/frontend/styles/base.css
+++new file mode 100644
+++index 0000000..ff80d94
+++--- /dev/null
++++++ b/frontend/styles/base.css
+++@@ -0,0 +1,233 @@
++++/* .frontend/syles/base.css - WarpInsight Global Base Styles */
++++/* Path: frontend/src/styles/base.css */
++++
++++/* CSS Reset & Base */
++++*, *::before, *::after {
++++  box-sizing: border-box;
++++  margin: 0;
++++  padding: 0;
++++}
++++
++++html {
++++  font-size: 16px;
++++  scroll-behavior: smooth;
++++}
++++
++++@media (prefers-reduced-motion: reduce) {
++++  html {
++++    scroll-behavior: auto;
++++  }
++++}
++++
++++body {
++++  font-family: var(--font-family-primary);
++++  font-size: var(--font-size-base);
++++  line-height: var(--line-height-normal);
++++  color: var(--color-text-primary);
++++  background-color: var(--color-bg-primary);
++++  background-image: 
++++    radial-gradient(circle at 20% 50%, rgba(124, 77, 255, 0.1) 0%, transparent 50%),
++++    radial-gradient(circle at 80% 80%, rgba(0, 229, 255, 0.1) 0%, transparent 50%);
++++  background-attachment: fixed;
++++  min-height: 100vh;
++++  -webkit-font-smoothing: antialiased;
++++  -moz-osx-font-smoothing: grayscale;
++++}
++++
++++/* Typography Base */
++++h1, h2, h3, h4, h5, h6 {
++++  font-family: var(--font-family-heading);
++++  font-weight: var(--font-weight-bold);
++++  line-height: var(--line-height-tight);
++++  color: var(--color-text-primary);
++++  margin-bottom: var(--spacing-md);
++++}
++++
++++h1 {
++++  font-size: var(--font-size-5xl);
++++}
++++
++++h2 {
++++  font-size: var(--font-size-4xl);
++++}
++++
++++h3 {
++++  font-size: var(--font-size-3xl);
++++}
++++
++++h4 {
++++  font-size: var(--font-size-2xl);
++++}
++++
++++h5 {
++++  font-size: var(--font-size-xl);
++++}
++++
++++h6 {
++++  font-size: var(--font-size-lg);
++++}
++++
++++p {
++++  margin-bottom: var(--spacing-md);
++++}
++++
++++a {
++++  color: var(--color-accent-primary);
++++  text-decoration: none;
++++  transition: color var(--transition-fast);
++++}
++++
++++a:hover {
++++  color: var(--color-accent-primary-hover);
++++}
++++
++++a:focus {
++++  outline: var(--focus-outline);
++++  outline-offset: var(--focus-outline-offset);
++++}
++++
++++/* Lists */
++++ul, ol {
++++  list-style-position: inside;
++++  margin-bottom: var(--spacing-md);
++++}
++++
++++/* Images */
++++img {
++++  max-width: 100%;
++++  height: auto;
++++  display: block;
++++}
++++
++++/* Buttons Base */
++++button {
++++  font-family: inherit;
++++  font-size: inherit;
++++  cursor: pointer;
++++  border: none;
++++  background: none;
++++  color: inherit;
++++}
++++
++++button:focus {
++++  outline: var(--focus-outline);
++++  outline-offset: var(--focus-outline-offset);
++++}
++++
++++button:disabled {
++++  cursor: not-allowed;
++++  opacity: 0.6;
++++}
++++
++++/* Form Elements Base */
++++input, textarea, select {
++++  font-family: inherit;
++++  font-size: var(--font-size-base);
++++  color: var(--color-text-primary);
++++  background-color: var(--color-bg-elevated);
++++  border: 1px solid rgba(255, 255, 255, 0.1);
++++  border-radius: var(--radius-md);
++++  padding: var(--spacing-sm) var(--spacing-md);
++++  width: 100%;
++++  transition: border-color var(--transition-fast), box-shadow var(--transition-fast);
++++}
++++
++++input:focus, textarea:focus, select:focus {
++++  outline: none;
++++  border-color: var(--color-accent-primary);
++++  box-shadow: 0 0 0 3px rgba(0, 229, 255, 0.2);
++++}
++++
++++input::placeholder, textarea::placeholder {
++++  color: var(--color-text-muted);
++++}
++++
++++label {
++++  display: block;
++++  font-weight: var(--font-weight-medium);
++++  margin-bottom: var(--spacing-xs);
++++  color: var(--color-text-secondary);
++++}
++++
++++/* Container */
++++.container {
++++  width: 100%;
++++  max-width: var(--container-max-width);
++++  margin-left: auto;
++++  margin-right: auto;
++++  padding-left: var(--spacing-lg);
++++  padding-right: var(--spacing-lg);
++++}
++++
++++/* Utility Classes */
++++.sr-only {
++++  position: absolute;
++++  width: 1px;
++++  height: 1px;
++++  padding: 0;
++++  margin: -1px;
++++  overflow: hidden;
++++  clip: rect(0, 0, 0, 0);
++++  white-space: nowrap;
++++  border-width: 0;
++++}
++++
++++.skip-link {
++++  position: absolute;
++++  top: -40px;
++++  left: 0;
++++  background: var(--color-accent-primary);
++++  color: var(--color-bg-primary);
++++  padding: var(--spacing-sm) var(--spacing-md);
++++  border-radius: var(--radius-md);
++++  font-weight: var(--font-weight-semibold);
++++  z-index: 9999;
++++}
++++
++++.skip-link:focus {
++++  top: var(--spacing-md);
++++  left: var(--spacing-md);
++++}
++++
++++.text-center {
++++  text-align: center;
++++}
++++
++++.text-muted {
++++  color: var(--color-text-muted);
++++}
++++
++++/* Focus visible polyfill for keyboard users */
++++.js-focus-visible :focus:not(.focus-visible) {
++++  outline: none;
++++}
++++
++++/* Loading State */
++++.loading {
++++  display: inline-block;
++++  width: 1em;
++++  height: 1em;
++++  border: 2px solid var(--color-accent-primary);
++++  border-radius: 50%;
++++  border-top-color: transparent;
++++  animation: spin 0.8s linear infinite;
++++}
++++
++++@keyframes spin {
++++  to { transform: rotate(360deg); }
++++}
++++
++++/* Responsive Typography */
++++@media (max-width: 768px) {
++++  html {
++++    font-size: 14px;
++++  }
++++  
++++  h1 {
++++    font-size: var(--font-size-4xl);
++++  }
++++  
++++  h2 {
++++    font-size: var(--font-size-3xl);
++++  }
++++}
+++\ No newline at end of file
+++diff --git a/frontend/styles/components.css b/frontend/styles/components.css
+++new file mode 100644
+++index 0000000..35734b8
+++--- /dev/null
++++++ b/frontend/styles/components.css
+++@@ -0,0 +1,719 @@
++++/* components.css - WarpInsight Reusable Components */
++++/* Path: frontend/src/styles/components.css */
++++
++++/* ==================== BUTTONS ==================== */
++++
++++/* Base Button Styles */
++++.btn {
++++  display: inline-flex;
++++  align-items: center;
++++  justify-content: center;
++++  gap: var(--spacing-sm);
++++  padding: var(--spacing-md) var(--spacing-xl);
++++  font-size: var(--font-size-base);
++++  font-weight: var(--font-weight-semibold);
++++  line-height: 1;
++++  border-radius: var(--radius-lg);
++++  transition: all var(--transition-base);
++++  text-decoration: none;
++++  border: none;
++++  cursor: pointer;
++++  white-space: nowrap;
++++}
++++
++++.btn:disabled {
++++  cursor: not-allowed;
++++  opacity: 0.5;
++++}
++++
++++/* Primary Button */
++++.btn-primary {
++++  background: linear-gradient(135deg, var(--color-accent-primary) 0%, var(--color-accent-secondary) 100%);
++++  color: var(--color-bg-primary);
++++  box-shadow: var(--shadow-glow);
++++}
++++
++++.btn-primary:hover:not(:disabled) {
++++  transform: translateY(-2px);
++++  box-shadow: 0 0 30px rgba(0, 229, 255, 0.5);
++++}
++++
++++.btn-primary:active:not(:disabled) {
++++  transform: translateY(0);
++++}
++++
++++/* Secondary Button */
++++.btn-secondary {
++++  background-color: transparent;
++++  color: var(--color-accent-primary);
++++  border: 2px solid var(--color-accent-primary);
++++}
++++
++++.btn-secondary:hover:not(:disabled) {
++++  background-color: rgba(0, 229, 255, 0.1);
++++  border-color: var(--color-accent-primary-hover);
++++  color: var(--color-accent-primary-hover);
++++}
++++
++++/* Ghost Button */
++++.btn-ghost {
++++  background-color: transparent;
++++  color: var(--color-text-secondary);
++++  padding: var(--spacing-sm) var(--spacing-md);
++++}
++++
++++.btn-ghost:hover:not(:disabled) {
++++  color: var(--color-accent-primary);
++++  background-color: rgba(0, 229, 255, 0.05);
++++}
++++
++++/* Danger Button */
++++.btn-danger {
++++  background: linear-gradient(135deg, #FF6B6B 0%, #EE5A6F 100%);
++++  color: white;
++++}
++++
++++.btn-danger:hover:not(:disabled) {
++++  transform: translateY(-2px);
++++  box-shadow: 0 0 20px rgba(255, 107, 107, 0.4);
++++}
++++
++++/* Success Button */
++++.btn-success {
++++  background: linear-gradient(135deg, #00E676 0%, #00C853 100%);
++++  color: var(--color-bg-primary);
++++}
++++
++++.btn-success:hover:not(:disabled) {
++++  transform: translateY(-2px);
++++  box-shadow: 0 0 20px rgba(0, 230, 118, 0.4);
++++}
++++
++++/* Button Sizes */
++++.btn-sm {
++++  padding: var(--spacing-sm) var(--spacing-md);
++++  font-size: var(--font-size-sm);
++++}
++++
++++.btn-lg {
++++  padding: var(--spacing-lg) var(--spacing-2xl);
++++  font-size: var(--font-size-lg);
++++}
++++
++++/* Button full width */
++++.btn-block {
++++  width: 100%;
++++}
++++
++++/* ==================== NAVBAR ==================== */
++++
++++.navbar {
++++  position: fixed;
++++  top: 0;
++++  left: 0;
++++  right: 0;
++++  height: var(--header-height);
++++  background-color: rgba(7, 17, 34, 0.9);
++++  backdrop-filter: blur(10px);
++++  border-bottom: 1px solid rgba(255, 255, 255, 0.05);
++++  z-index: var(--z-sticky);
++++}
++++
++++.navbar-container {
++++  display: flex;
++++  align-items: center;
++++  justify-content: space-between;
++++  height: 100%;
++++}
++++
++++.navbar-brand {
++++  display: flex;
++++  align-items: center;
++++  gap: var(--spacing-sm);
++++  font-size: var(--font-size-xl);
++++  font-weight: var(--font-weight-bold);
++++  color: var(--color-text-primary);
++++  text-decoration: none;
++++}
++++
++++.navbar-brand:hover {
++++  color: var(--color-accent-primary);
++++}
++++
++++.navbar-nav {
++++  display: flex;
++++  align-items: center;
++++  gap: var(--spacing-lg);
++++  list-style: none;
++++  margin: 0;
++++}
++++
++++.navbar-link {
++++  color: var(--color-text-secondary);
++++  font-weight: var(--font-weight-medium);
++++  transition: color var(--transition-fast);
++++  padding: var(--spacing-sm) var(--spacing-md);
++++  border-radius: var(--radius-md);
++++}
++++
++++.navbar-link:hover {
++++  color: var(--color-accent-primary);
++++  background-color: rgba(0, 229, 255, 0.05);
++++}
++++
++++/* Mobile Menu Toggle */
++++.navbar-toggle {
++++  display: none;
++++  flex-direction: column;
++++  gap: 4px;
++++  padding: var(--spacing-sm);
++++  background: transparent;
++++  border: none;
++++  cursor: pointer;
++++}
++++
++++.navbar-toggle span {
++++  display: block;
++++  width: 24px;
++++  height: 2px;
++++  background-color: var(--color-text-primary);
++++  transition: all var(--transition-fast);
++++}
++++
++++@media (max-width: 768px) {
++++  .navbar-nav {
++++    position: fixed;
++++    top: var(--header-height);
++++    left: 0;
++++    right: 0;
++++    flex-direction: column;
++++    background-color: var(--color-bg-secondary);
++++    padding: var(--spacing-lg);
++++    gap: var(--spacing-md);
++++    transform: translateY(-100%);
++++    opacity: 0;
++++    visibility: hidden;
++++    transition: all var(--transition-base);
++++  }
++++  
++++  .navbar-nav.active {
++++    transform: translateY(0);
++++    opacity: 1;
++++    visibility: visible;
++++  }
++++  
++++  .navbar-toggle {
++++    display: flex;
++++  }
++++}
++++
++++/* ==================== HERO SECTION ==================== */
++++
++++.hero {
++++  min-height: 100vh;
++++  display: flex;
++++  align-items: center;
++++  justify-content: center;
++++  text-align: center;
++++  padding: var(--spacing-4xl) var(--spacing-lg);
++++  position: relative;
++++  overflow: hidden;
++++}
++++
++++.hero-content {
++++  position: relative;
++++  z-index: var(--z-base);
++++  max-width: 900px;
++++}
++++
++++.hero-headline {
++++  font-size: var(--font-size-5xl);
++++  margin-bottom: var(--spacing-lg);
++++  background: linear-gradient(135deg, var(--color-text-primary) 0%, var(--color-accent-primary) 100%);
++++  -webkit-background-clip: text;
++++  -webkit-text-fill-color: transparent;
++++  background-clip: text;
++++}
++++
++++.hero-subheadline {
++++  font-size: var(--font-size-xl);
++++  color: var(--color-text-secondary);
++++  margin-bottom: var(--spacing-2xl);
++++  line-height: var(--line-height-relaxed);
++++}
++++
++++.hero-cta {
++++  display: flex;
++++  gap: var(--spacing-lg);
++++  justify-content: center;
++++  flex-wrap: wrap;
++++}
++++
++++/* Animated Background Particles */
++++.hero-particles {
++++  position: absolute;
++++  top: 0;
++++  left: 0;
++++  width: 100%;
++++  height: 100%;
++++  pointer-events: none;
++++  overflow: hidden;
++++}
++++
++++.particle {
++++  position: absolute;
++++  width: 2px;
++++  height: 2px;
++++  background-color: var(--color-accent-primary);
++++  border-radius: 50%;
++++  opacity: 0.3;
++++  animation: float 20s infinite ease-in-out;
++++}
++++
++++@keyframes float {
++++  0%, 100% {
++++    transform: translate(0, 0);
++++  }
++++  25% {
++++    transform: translate(20px, -20px);
++++  }
++++  50% {
++++    transform: translate(-20px, 20px);
++++  }
++++  75% {
++++    transform: translate(20px, 20px);
++++  }
++++}
++++
++++@media (max-width: 768px) {
++++  .hero-headline {
++++    font-size: var(--font-size-4xl);
++++  }
++++  
++++  .hero-subheadline {
++++    font-size: var(--font-size-lg);
++++  }
++++  
++++  .hero-cta {
++++    flex-direction: column;
++++  }
++++}
++++
++++/* ==================== FORMS ==================== */
++++
++++.form-group {
++++  margin-bottom: var(--spacing-lg);
++++}
++++
++++.form-label {
++++  display: block;
++++  font-weight: var(--font-weight-medium);
++++  margin-bottom: var(--spacing-xs);
++++  color: var(--color-text-secondary);
++++}
++++
++++.form-input,
++++.form-textarea,
++++.form-select {
++++  width: 100%;
++++  padding: var(--spacing-md);
++++  background-color: var(--color-bg-elevated);
++++  border: 1px solid rgba(255, 255, 255, 0.1);
++++  border-radius: var(--radius-md);
++++  color: var(--color-text-primary);
++++  font-size: var(--font-size-base);
++++  transition: all var(--transition-fast);
++++}
++++
++++.form-input:focus,
++++.form-textarea:focus,
++++.form-select:focus {
++++  border-color: var(--color-accent-primary);
++++  box-shadow: 0 0 0 3px rgba(0, 229, 255, 0.2);
++++  outline: none;
++++}
++++
++++.form-textarea {
++++  min-height: 120px;
++++  resize: vertical;
++++}
++++
++++.form-error {
++++  color: var(--color-error);
++++  font-size: var(--font-size-sm);
++++  margin-top: var(--spacing-xs);
++++  display: flex;
++++  align-items: center;
++++  gap: var(--spacing-xs);
++++}
++++
++++.form-help {
++++  color: var(--color-text-muted);
++++  font-size: var(--font-size-sm);
++++  margin-top: var(--spacing-xs);
++++}
++++
++++.form-checkbox,
++++.form-radio {
++++  display: flex;
++++  align-items: center;
++++  gap: var(--spacing-sm);
++++  cursor: pointer;
++++}
++++
++++.form-checkbox input,
++++.form-radio input {
++++  width: auto;
++++  cursor: pointer;
++++}
++++
++++/* Invalid state */
++++.form-input.invalid,
++++.form-textarea.invalid,
++++.form-select.invalid {
++++  border-color: var(--color-error);
++++  border-width: 2px;
++++}
++++
++++.form-input.invalid:focus,
++++.form-textarea.invalid:focus,
++++.form-select.invalid:focus {
++++  box-shadow: 0 0 0 3px rgba(255, 107, 107, 0.2);
++++}
++++
++++/* Valid state */
++++.form-input.valid,
++++.form-textarea.valid,
++++.form-select.valid {
++++  border-color: var(--color-success);
++++}
++++
++++/* ==================== CARDS ==================== */
++++
++++.card {
++++  background-color: var(--color-bg-elevated);
++++  border: 1px solid rgba(255, 255, 255, 0.05);
++++  border-radius: var(--radius-xl);
++++  padding: var(--spacing-xl);
++++  box-shadow: var(--shadow-lg);
++++}
++++
++++.card-header {
++++  margin-bottom: var(--spacing-lg);
++++  padding-bottom: var(--spacing-lg);
++++  border-bottom: 1px solid rgba(255, 255, 255, 0.05);
++++}
++++
++++.card-title {
++++  font-size: var(--font-size-2xl);
++++  font-weight: var(--font-weight-bold);
++++  color: var(--color-text-primary);
++++  margin-bottom: 0;
++++}
++++
++++.card-body {
++++  color: var(--color-text-secondary);
++++}
++++
++++.card-footer {
++++  margin-top: var(--spacing-lg);
++++  padding-top: var(--spacing-lg);
++++  border-top: 1px solid rgba(255, 255, 255, 0.05);
++++}
++++
++++/* ==================== MODALS ==================== */
++++
++++.modal-backdrop {
++++  position: fixed;
++++  top: 0;
++++  left: 0;
++++  right: 0;
++++  bottom: 0;
++++  background-color: rgba(0, 0, 0, 0.8);
++++  backdrop-filter: blur(4px);
++++  z-index: var(--z-modal-backdrop);
++++  display: flex;
++++  align-items: center;
++++  justify-content: center;
++++  padding: var(--spacing-lg);
++++  animation: fadeIn 0.2s ease-out;
++++}
++++
++++@keyframes fadeIn {
++++  from {
++++    opacity: 0;
++++  }
++++  to {
++++    opacity: 1;
++++  }
++++}
++++
++++.modal {
++++  background-color: var(--color-bg-elevated);
++++  border: 1px solid rgba(255, 255, 255, 0.1);
++++  border-radius: var(--radius-xl);
++++  max-width: 600px;
++++  width: 100%;
++++  max-height: 90vh;
++++  overflow-y: auto;
++++  box-shadow: var(--shadow-xl);
++++  position: relative;
++++  z-index: var(--z-modal);
++++  animation: slideUp 0.3s ease-out;
++++}
++++
++++@keyframes slideUp {
++++  from {
++++    opacity: 0;
++++    transform: translateY(20px);
++++  }
++++  to {
++++    opacity: 1;
++++    transform: translateY(0);
++++  }
++++}
++++
++++.modal-sm {
++++  max-width: 400px;
++++}
++++
++++.modal-lg {
++++  max-width: 800px;
++++}
++++
++++.modal-xl {
++++  max-width: 1200px;
++++}
++++
++++.modal-header {
++++  padding: var(--spacing-xl);
++++  border-bottom: 1px solid rgba(255, 255, 255, 0.05);
++++  display: flex;
++++  align-items: center;
++++  justify-content: space-between;
++++}
++++
++++.modal-title {
++++  font-size: var(--font-size-2xl);
++++  font-weight: var(--font-weight-bold);
++++  margin: 0;
++++}
++++
++++.modal-close {
++++  background: transparent;
++++  border: none;
++++  color: var(--color-text-muted);
++++  cursor: pointer;
++++  font-size: var(--font-size-2xl);
++++  line-height: 1;
++++  padding: var(--spacing-xs);
++++  transition: color var(--transition-fast);
++++}
++++
++++.modal-close:hover {
++++  color: var(--color-text-primary);
++++}
++++
++++.modal-body {
++++  padding: var(--spacing-xl);
++++}
++++
++++.modal-footer {
++++  padding: var(--spacing-xl);
++++  border-top: 1px solid rgba(255, 255, 255, 0.05);
++++  display: flex;
++++  justify-content: flex-end;
++++  gap: var(--spacing-md);
++++}
++++
++++/* ==================== TOASTS / STATUS BANNERS ==================== */
++++
++++.toast-container {
++++  position: fixed;
++++  bottom: var(--spacing-lg);
++++  right: var(--spacing-lg);
++++  z-index: var(--z-toast);
++++  display: flex;
++++  flex-direction: column;
++++  gap: var(--spacing-md);
++++  pointer-events: none;
++++}
++++
++++.toast {
++++  background-color: var(--color-bg-elevated);
++++  border: 1px solid rgba(255, 255, 255, 0.1);
++++  border-radius: var(--radius-lg);
++++  padding: var(--spacing-md) var(--spacing-lg);
++++  box-shadow: var(--shadow-xl);
++++  min-width: 300px;
++++  max-width: 400px;
++++  animation: slideIn 0.3s ease-out;
++++  pointer-events: all;
++++  display: flex;
++++  align-items: flex-start;
++++  gap: var(--spacing-md);
++++}
++++
++++@keyframes slideIn {
++++  from {
++++    transform: translateX(400px);
++++    opacity: 0;
++++  }
++++  to {
++++    transform: translateX(0);
++++    opacity: 1;
++++  }
++++}
++++
++++.toast.toast-exit {
++++  animation: slideOut 0.3s ease-out forwards;
++++}
++++
++++@keyframes slideOut {
++++  from {
++++    transform: translateX(0);
++++    opacity: 1;
++++  }
++++  to {
++++    transform: translateX(400px);
++++    opacity: 0;
++++  }
++++}
++++
++++.toast-success {
++++  border-left: 4px solid var(--color-success);
++++}
++++
++++.toast-error {
++++  border-left: 4px solid var(--color-error);
++++}
++++
++++.toast-warning {
++++  border-left: 4px solid var(--color-warning);
++++}
++++
++++.toast-info {
++++  border-left: 4px solid var(--color-accent-primary);
++++}
++++
++++.toast-content {
++++  flex: 1;
++++}
++++
++++.toast-title {
++++  font-weight: var(--font-weight-semibold);
++++  margin-bottom: var(--spacing-xs);
++++  color: var(--color-text-primary);
++++}
++++
++++.toast-message {
++++  color: var(--color-text-secondary);
++++  font-size: var(--font-size-sm);
++++}
++++
++++.toast-close {
++++  background: transparent;
++++  border: none;
++++  color: var(--color-text-muted);
++++  cursor: pointer;
++++  padding: 0;
++++  font-size: var(--font-size-lg);
++++  line-height: 1;
++++  transition: color var(--transition-fast);
++++}
++++
++++.toast-close:hover {
++++  color: var(--color-text-primary);
++++}
++++
++++/* ==================== SPINNER / LOADER ==================== */
++++
++++.spinner {
++++  display: inline-block;
++++  width: 2rem;
++++  height: 2rem;
++++  border: 3px solid rgba(255, 255, 255, 0.3);
++++  border-top-color: var(--color-accent-primary);
++++  border-radius: 50%;
++++  animation: spin 0.8s linear infinite;
++++}
++++
++++.spinner-sm {
++++  width: 1rem;
++++  height: 1rem;
++++  border-width: 2px;
++++}
++++
++++.spinner-lg {
++++  width: 3rem;
++++  height: 3rem;
++++  border-width: 4px;
++++}
++++
++++@keyframes spin {
++++  to { transform: rotate(360deg); }
++++}
++++
++++/* Center spinner */
++++.spinner-center {
++++  display: flex;
++++  align-items: center;
++++  justify-content: center;
++++  min-height: 200px;
++++}
++++
++++/* ==================== FOOTER ==================== */
++++
++++.footer {
++++  background-color: var(--color-bg-secondary);
++++  border-top: 1px solid rgba(255, 255, 255, 0.05);
++++  padding: var(--spacing-2xl) 0;
++++  margin-top: var(--spacing-4xl);
++++}
++++
++++.footer-content {
++++  display: flex;
++++  justify-content: space-between;
++++  align-items: center;
++++  flex-wrap: wrap;
++++  gap: var(--spacing-lg);
++++}
++++
++++.footer-text {
++++  color: var(--color-text-muted);
++++  font-size: var(--font-size-sm);
++++}
++++
++++.footer-text p {
++++  margin: 0;
++++}
++++
++++.footer-links {
++++  display: flex;
++++  gap: var(--spacing-lg);
++++  list-style: none;
++++  margin: 0;
++++}
++++
++++.footer-link {
++++  color: var(--color-text-muted);
++++  font-size: var(--font-size-sm);
++++  transition: color var(--transition-fast);
++++}
++++
++++.footer-link:hover {
++++  color: var(--color-accent-primary);
++++}
++++
++++@media (max-width: 768px) {
++++  .footer-content {
++++    flex-direction: column;
++++    text-align: center;
++++  }
++++  
++++  .footer-links {
++++    flex-direction: column;
++++    align-items: center;
++++    gap: var(--spacing-md);
++++  }
++++}
+++\ No newline at end of file
+++diff --git a/frontend/styles/variables.css b/frontend/styles/variables.css
+++new file mode 100644
+++index 0000000..04b71a2
+++--- /dev/null
++++++ b/frontend/styles/variables.css
+++@@ -0,0 +1,113 @@
++++/* ./frontend/styles/variables.css - WarpInsight Design Tokens */
++++
++++:root {
++++  /* Colors - Futuristic Dark Theme */
++++  --color-bg-primary: #071122;
++++  --color-bg-secondary: #0a1929;
++++  --color-bg-elevated: #0d2138;
++++  
++++  --color-accent-primary: #00E5FF;
++++  --color-accent-primary-hover: #00B4D8;
++++  --color-accent-secondary: #7C4DFF;
++++  --color-accent-secondary-hover: #6A3DE8;
++++  
++++  --color-text-primary: #E6F0FF;
++++  --color-text-secondary: #A0B4D0;
++++  --color-text-muted: #6B8099;
++++  
++++  --color-error: #FF6B6B;
++++  --color-success: #00E676;
++++  --color-warning: #FFB74D;
++++  
++++  /* Typography */
++++  --font-family-primary: -apple-system, BlinkMacSystemFont, 'Segoe UI', 'Roboto', 'Oxygen', 'Ubuntu', 'Cantarell', sans-serif;
++++  --font-family-heading: 'Inter', var(--font-family-primary);
++++  
++++  --font-size-xs: 0.75rem;    /* 12px */
++++  --font-size-sm: 0.875rem;   /* 14px */
++++  --font-size-base: 1rem;     /* 16px */
++++  --font-size-lg: 1.125rem;   /* 18px */
++++  --font-size-xl: 1.25rem;    /* 20px */
++++  --font-size-2xl: 1.5rem;    /* 24px */
++++  --font-size-3xl: 1.875rem;  /* 30px */
++++  --font-size-4xl: 2.25rem;   /* 36px */
++++  --font-size-5xl: 3rem;      /* 48px */
++++  
++++  --font-weight-normal: 400;
++++  --font-weight-medium: 500;
++++  --font-weight-semibold: 600;
++++  --font-weight-bold: 700;
++++  
++++  --line-height-tight: 1.25;
++++  --line-height-normal: 1.5;
++++  --line-height-relaxed: 1.75;
++++  
++++  /* Spacing */
++++  --spacing-xs: 0.25rem;   /* 4px */
++++  --spacing-sm: 0.5rem;    /* 8px */
++++  --spacing-md: 1rem;      /* 16px */
++++  --spacing-lg: 1.5rem;    /* 24px */
++++  --spacing-xl: 2rem;      /* 32px */
++++  --spacing-2xl: 3rem;     /* 48px */
++++  --spacing-3xl: 4rem;     /* 64px */
++++  --spacing-4xl: 6rem;     /* 96px */
++++  
++++  /* Border Radius */
++++  --radius-sm: 0.25rem;    /* 4px */
++++  --radius-md: 0.5rem;     /* 8px */
++++  --radius-lg: 0.75rem;    /* 12px */
++++  --radius-xl: 1rem;       /* 16px */
++++  --radius-full: 9999px;
++++  
++++  /* Shadows */
++++  --shadow-sm: 0 1px 2px 0 rgba(0, 0, 0, 0.3);
++++  --shadow-md: 0 4px 6px -1px rgba(0, 0, 0, 0.4);
++++  --shadow-lg: 0 10px 15px -3px rgba(0, 0, 0, 0.5);
++++  --shadow-xl: 0 20px 25px -5px rgba(0, 0, 0, 0.6);
++++  --shadow-glow: 0 0 20px rgba(0, 229, 255, 0.3);
++++  
++++  /* Transitions */
++++  --transition-fast: 150ms ease-in-out;
++++  --transition-base: 200ms ease-in-out;
++++  --transition-slow: 300ms ease-in-out;
++++  
++++  /* Z-index layers */
++++  --z-base: 1;
++++  --z-dropdown: 1000;
++++  --z-sticky: 1100;
++++  --z-modal-backdrop: 1200;
++++  --z-modal: 1300;
++++  --z-toast: 1400;
++++  
++++  /* Layout */
++++  --container-max-width: 1280px;
++++  --header-height: 4rem;
++++  
++++  /* Focus outline */
++++  --focus-outline: 2px solid var(--color-accent-primary);
++++  --focus-outline-offset: 2px;
++++}
++++
++++/* Reduced motion preferences */
++++@media (prefers-reduced-motion: reduce) {
++++  :root {
++++    --transition-fast: 0ms;
++++    --transition-base: 0ms;
++++    --transition-slow: 0ms;
++++  }
++++  
++++  * {
++++    animation-duration: 0.01ms !important;
++++    animation-iteration-count: 1 !important;
++++    transition-duration: 0.01ms !important;
++++  }
++++}
++++
++++/* High contrast mode adjustments */
++++@media (prefers-contrast: high) {
++++  :root {
++++    --color-text-primary: #FFFFFF;
++++    --color-bg-primary: #000000;
++++    --focus-outline: 3px solid var(--color-accent-primary);
++++  }
++++}
+++\ No newline at end of file
+++diff --git a/frontend/styles/welcome.css b/frontend/styles/welcome.css
+++new file mode 100644
+++index 0000000..9920c52
+++--- /dev/null
++++++ b/frontend/styles/welcome.css
+++@@ -0,0 +1,209 @@
++++/* ./frontend/styles/welcome.css - WarpInsight Welcome Page Specific Styles */
++++
++++/* ==================== FEATURES SECTION ==================== */
++++
++++.features-section {
++++  padding: var(--spacing-4xl) 0;
++++  background: linear-gradient(180deg, transparent 0%, var(--color-bg-secondary) 100%);
++++}
++++
++++.features-section h2 {
++++  margin-bottom: var(--spacing-3xl);
++++  font-size: var(--font-size-4xl);
++++  background: linear-gradient(135deg, var(--color-text-primary) 0%, var(--color-accent-primary) 100%);
++++  -webkit-background-clip: text;
++++  -webkit-text-fill-color: transparent;
++++  background-clip: text;
++++}
++++
++++.features-grid {
++++  display: grid;
++++  grid-template-columns: repeat(auto-fit, minmax(300px, 1fr));
++++  gap: var(--spacing-xl);
++++  margin-top: var(--spacing-3xl);
++++}
++++
++++.feature-card {
++++  text-align: center;
++++  transition: transform var(--transition-base), box-shadow var(--transition-base);
++++  border: 1px solid rgba(255, 255, 255, 0.05);
++++}
++++
++++.feature-card:hover {
++++  transform: translateY(-4px);
++++  box-shadow: var(--shadow-glow);
++++  border-color: rgba(0, 229, 255, 0.2);
++++}
++++
++++.feature-icon {
++++  font-size: 3rem;
++++  margin-bottom: var(--spacing-lg);
++++  display: block;
++++}
++++
++++.feature-title {
++++  font-size: var(--font-size-xl);
++++  margin-bottom: var(--spacing-md);
++++  color: var(--color-text-primary);
++++}
++++
++++.feature-description {
++++  color: var(--color-text-secondary);
++++  line-height: var(--line-height-relaxed);
++++  margin-bottom: 0;
++++}
++++
++++/* ==================== SOCIAL PROOF SECTION ==================== */
++++
++++.social-proof-section {
++++  padding: var(--spacing-4xl) 0;
++++  background-color: var(--color-bg-secondary);
++++}
++++
++++.social-proof-section h2 {
++++  margin-bottom: var(--spacing-3xl);
++++  font-size: var(--font-size-4xl);
++++}
++++
++++.testimonials-grid {
++++  display: grid;
++++  grid-template-columns: repeat(auto-fit, minmax(300px, 1fr));
++++  gap: var(--spacing-xl);
++++  margin-top: var(--spacing-3xl);
++++}
++++
++++.testimonial-card {
++++  display: flex;
++++  flex-direction: column;
++++  gap: var(--spacing-lg);
++++  border-left: 3px solid var(--color-accent-primary);
++++}
++++
++++.testimonial-quote {
++++  font-size: var(--font-size-lg);
++++  font-style: italic;
++++  color: var(--color-text-secondary);
++++  line-height: var(--line-height-relaxed);
++++  margin: 0;
++++}
++++
++++.testimonial-quote p {
++++  margin: 0;
++++}
++++
++++.testimonial-author {
++++  display: flex;
++++  flex-direction: column;
++++  gap: var(--spacing-xs);
++++}
++++
++++.testimonial-author cite {
++++  font-style: normal;
++++}
++++
++++.testimonial-author strong {
++++  color: var(--color-text-primary);
++++  font-weight: var(--font-weight-semibold);
++++  display: block;
++++}
++++
++++.testimonial-role {
++++  color: var(--color-text-muted);
++++  font-size: var(--font-size-sm);
++++  display: block;
++++}
++++
++++/* ==================== CTA SECTION ==================== */
++++
++++.cta-section {
++++  padding: var(--spacing-4xl) 0;
++++  background: radial-gradient(circle at center, rgba(0, 229, 255, 0.05) 0%, transparent 70%);
++++}
++++
++++.cta-section h2 {
++++  font-size: var(--font-size-4xl);
++++  margin-bottom: var(--spacing-lg);
++++}
++++
++++.cta-description {
++++  font-size: var(--font-size-xl);
++++  color: var(--color-text-secondary);
++++  margin-bottom: var(--spacing-2xl);
++++  max-width: 600px;
++++  margin-left: auto;
++++  margin-right: auto;
++++}
++++
++++.cta-buttons {
++++  display: flex;
++++  gap: var(--spacing-lg);
++++  justify-content: center;
++++  flex-wrap: wrap;
++++}
++++
++++/* ==================== RESPONSIVE ADJUSTMENTS ==================== */
++++
++++@media (max-width: 768px) {
++++  .features-section,
++++  .social-proof-section,
++++  .cta-section {
++++    padding: var(--spacing-3xl) 0;
++++  }
++++  
++++  .features-section h2,
++++  .social-proof-section h2,
++++  .cta-section h2 {
++++    font-size: var(--font-size-3xl);
++++  }
++++  
++++  .features-grid,
++++  .testimonials-grid {
++++    grid-template-columns: 1fr;
++++    gap: var(--spacing-lg);
++++  }
++++  
++++  .cta-description {
++++    font-size: var(--font-size-lg);
++++  }
++++  
++++  .cta-buttons {
++++    flex-direction: column;
++++    width: 100%;
++++  }
++++  
++++  .cta-buttons .btn {
++++    width: 100%;
++++  }
++++}
++++
++++/* ==================== ANIMATIONS ==================== */
++++
++++@keyframes fadeInUp {
++++  from {
++++    opacity: 0;
++++    transform: translateY(30px);
++++  }
++++  to {
++++    opacity: 1;
++++    transform: translateY(0);
++++  }
++++}
++++
++++/* Add fade-in animation to sections when they come into view */
++++.features-section,
++++.social-proof-section,
++++.cta-section {
++++  animation: fadeInUp 0.6s ease-out;
++++}
++++
++++@media (prefers-reduced-motion: reduce) {
++++  .features-section,
++++  .social-proof-section,
++++  .cta-section {
++++    animation: none;
++++  }
++++  
++++  .feature-card:hover {
++++    transform: none;
++++  }
++++}
+++\ No newline at end of file
+++diff --git a/frontend/utils/a11y.jsx b/frontend/utils/a11y.jsx
+++new file mode 100644
+++index 0000000..931fe1d
+++--- /dev/null
++++++ b/frontend/utils/a11y.jsx
+++@@ -0,0 +1,221 @@
++++// .frontend/utils/a11y.js - WarpInsight Accessibility Utilities
++++
++++/**
++++ * Announce message to screen readers using aria-live region
++++ * @param {string} message - Message to announce
++++ * @param {string} priority - 'polite' or 'assertive'
++++ */
++++export function announceToScreenReader(message, priority = 'polite') {
++++  const announcement = document.getElementById('screen-reader-announcements');
++++  if (!announcement) {
++++    console.warn('Screen reader announcement region not found');
++++    return;
++++  }
++++  
++++  announcement.setAttribute('aria-live', priority);
++++  announcement.textContent = message;
++++  
++++  // Clear after announcement
++++  setTimeout(() => {
++++    announcement.textContent = '';
++++  }, 1000);
++++}
++++
++++/**
++++ * Trap focus within a container (for modals)
++++ * @param {HTMLElement} container - Container element
++++ * @returns {Function} Cleanup function
++++ */
++++export function trapFocus(container) {
++++  const focusableElements = container.querySelectorAll(
++++    'a[href], button:not([disabled]), textarea:not([disabled]), input:not([disabled]), select:not([disabled]), [tabindex]:not([tabindex="-1"])'
++++  );
++++  
++++  const firstFocusable = focusableElements[0];
++++  const lastFocusable = focusableElements[focusableElements.length - 1];
++++  
++++  function handleTabKey(e) {
++++    if (e.key !== 'Tab') return;
++++    
++++    if (e.shiftKey) {
++++      // Shift + Tab
++++      if (document.activeElement === firstFocusable) {
++++        e.preventDefault();
++++        lastFocusable.focus();
++++      }
++++    } else {
++++      // Tab
++++      if (document.activeElement === lastFocusable) {
++++        e.preventDefault();
++++        firstFocusable.focus();
++++      }
++++    }
++++  }
++++  
++++  container.addEventListener('keydown', handleTabKey);
++++  
++++  // Focus first element
++++  if (firstFocusable) {
++++    firstFocusable.focus();
++++  }
++++  
++++  // Return cleanup function
++++  return () => {
++++    container.removeEventListener('keydown', handleTabKey);
++++  };
++++}
++++
++++/**
++++ * Manage focus when opening/closing modals
++++ * @param {HTMLElement} modal - Modal element
++++ * @param {HTMLElement} trigger - Element that triggered modal
++++ */
++++export function manageFocus(modal, trigger) {
++++  const previouslyFocused = trigger || document.activeElement;
++++  
++++  // Focus modal
++++  modal.focus();
++++  
++++  // Return focus when modal closes
++++  return () => {
++++    if (previouslyFocused && previouslyFocused.focus) {
++++      previouslyFocused.focus();
++++    }
++++  };
++++}
++++
++++/**
++++ * Detect if user is navigating with keyboard
++++ * Adds 'keyboard-user' class to body
++++ */
++++export function detectKeyboardUser() {
++++  let isKeyboardUser = false;
++++  
++++  function handleFirstTab(e) {
++++    if (e.key === 'Tab') {
++++      isKeyboardUser = true;
++++      document.body.classList.add('keyboard-user');
++++      window.removeEventListener('keydown', handleFirstTab);
++++      window.addEventListener('mousedown', handleMouseDown);
++++    }
++++  }
++++  
++++  function handleMouseDown() {
++++    isKeyboardUser = false;
++++    document.body.classList.remove('keyboard-user');
++++    window.removeEventListener('mousedown', handleMouseDown);
++++    window.addEventListener('keydown', handleFirstTab);
++++  }
++++  
++++  window.addEventListener('keydown', handleFirstTab);
++++}
++++
++++/**
++++ * Create accessible tooltip
++++ * @param {HTMLElement} trigger - Element that triggers tooltip
++++ * @param {string} content - Tooltip content
++++ */
++++export function createTooltip(trigger, content) {
++++  const tooltipId = `tooltip-${Math.random().toString(36).substr(2, 9)}`;
++++  
++++  const tooltip = document.createElement('div');
++++  tooltip.id = tooltipId;
++++  tooltip.className = 'tooltip';
++++  tooltip.setAttribute('role', 'tooltip');
++++  tooltip.textContent = content;
++++  tooltip.style.display = 'none';
++++  
++++  document.body.appendChild(tooltip);
++++  trigger.setAttribute('aria-describedby', tooltipId);
++++  
++++  function show() {
++++    tooltip.style.display = 'block';
++++    const triggerRect = trigger.getBoundingClientRect();
++++    tooltip.style.left = `${triggerRect.left + triggerRect.width / 2}px`;
++++    tooltip.style.top = `${triggerRect.top - tooltip.offsetHeight - 8}px`;
++++  }
++++  
++++  function hide() {
++++    tooltip.style.display = 'none';
++++  }
++++  
++++  trigger.addEventListener('mouseenter', show);
++++  trigger.addEventListener('mouseleave', hide);
++++  trigger.addEventListener('focus', show);
++++  trigger.addEventListener('blur', hide);
++++  
++++  return () => {
++++    trigger.removeEventListener('mouseenter', show);
++++    trigger.removeEventListener('mouseleave', hide);
++++    trigger.removeEventListener('focus', show);
++++    trigger.removeEventListener('blur', hide);
++++    tooltip.remove();
++++  };
++++}
++++
++++/**
++++ * Check if prefers-reduced-motion is enabled
++++ * @returns {boolean}
++++ */
++++export function prefersReducedMotion() {
++++  return window.matchMedia('(prefers-reduced-motion: reduce)').matches;
++++}
++++
++++/**
++++ * Check if prefers-high-contrast is enabled
++++ * @returns {boolean}
++++ */
++++export function prefersHighContrast() {
++++  return window.matchMedia('(prefers-contrast: high)').matches;
++++}
++++
++++/**
++++ * Initialize screen reader announcement region
++++ */
++++export function initializeA11yAnnouncements() {
++++  if (document.getElementById('screen-reader-announcements')) {
++++    return; // Already exists
++++  }
++++  
++++  const announcer = document.createElement('div');
++++  announcer.id = 'screen-reader-announcements';
++++  announcer.className = 'sr-only';
++++  announcer.setAttribute('aria-live', 'polite');
++++  announcer.setAttribute('aria-atomic', 'true');
++++  
++++  document.body.appendChild(announcer);
++++}
++++
++++/**
++++ * Handle escape key to close modals
++++ * @param {Function} closeCallback - Function to call when escape is pressed
++++ * @returns {Function} Cleanup function
++++ */
++++export function handleEscapeKey(closeCallback) {
++++  function handleKeyDown(e) {
++++    if (e.key === 'Escape') {
++++      closeCallback();
++++    }
++++  }
++++  
++++  document.addEventListener('keydown', handleKeyDown);
++++  
++++  return () => {
++++    document.removeEventListener('keydown', handleKeyDown);
++++  };
++++}
++++
++++/**
++++ * Ensure element is visible in viewport
++++ * @param {HTMLElement} element - Element to scroll into view
++++ */
++++export function ensureVisible(element) {
++++  if (!element) return;
++++  
++++  const shouldReduceMotion = prefersReducedMotion();
++++  element.scrollIntoView({
++++    behavior: shouldReduceMotion ? 'auto' : 'smooth',
++++    block: 'nearest',
++++    inline: 'nearest'
++++  });
++++}
+++\ No newline at end of file
+++diff --git a/frontend/vite.config.js b/frontend/vite.config.js
+++new file mode 100644
+++index 0000000..72399aa
+++--- /dev/null
++++++ b/frontend/vite.config.js
+++@@ -0,0 +1,50 @@
++++// vite.config.js - Vite Configuration for WarpInsight (ES Module)
++++// Path: frontend/vite.config.js
++++
++++import { defineConfig } from 'vite';
++++import react from '@vitejs/plugin-react';
++++import { fileURLToPath } from 'url';
++++import { dirname, resolve } from 'path';
++++
++++const __filename = fileURLToPath(import.meta.url);
++++const __dirname = dirname(__filename);
++++
++++export default defineConfig({
++++  plugins: [react()],
++++  server: {
++++    root: 'public', // Set root to public/
++++    host: '127.0.0.1', // bind to IPv4 loopback so localhost and 127.0.0.1 both work
++++    port: 3000,
++++    open: true,
++++    proxy: {
++++      '/api': {
++++        target: 'http://localhost:8000',
++++        changeOrigin: true,
++++        secure: false,
++++      }
++++    }
++++  },
++++  build: {
++++    outDir: 'dist',
++++    sourcemap: true,
++++    rollupOptions: {
++++      output: {
++++        manualChunks: {
++++          vendor: ['react', 'react-dom', 'react-router-dom'],
++++        }
++++      }
++++    }
++++  },
++++  resolve: {
++++    alias: {
++++      '@': resolve(__dirname, './src'),
++++      '@components': resolve(__dirname, './src/components'),
++++      '@pages': resolve(__dirname, './src/pages'),
++++      '@utils': resolve(__dirname, './src/utils'),
++++      '@styles': resolve(__dirname, './src/styles'),
++++      '@services': resolve(__dirname, './src/services'),
++++      '@constants': resolve(__dirname, './src/constants'),
++++      '@hooks': resolve(__dirname, './src/hooks')
++++    }
++++  }
++++});
+++\ No newline at end of file
+++```
+++
++diff --git a/frontend/index.jsx b/frontend/index.jsx
++index d05a499..88f0748 100644
++--- a/frontend/index.jsx
+++++ b/frontend/index.jsx
++@@ -1,4 +1,6 @@
++ // index.jsx - WarpInsight Application Entry Point
+++// How to run: npm run dev
+++
++ import React from 'react';
++ import ReactDOM from 'react-dom/client';
++ import App from './App';
++```
++
+diff --git a/frontend/index.html b/frontend/index.html
+index 8906b21..e4d1131 100644
+--- a/frontend/index.html
++++ b/frontend/index.html
+@@ -5,7 +5,7 @@
+   <meta name="viewport" content="width=device-width, initial-scale=1.0">
+   <meta name="description" content="WarpInsight - Discover the final frontier — your data. Embark on a mission to Analyze, understand, and optimize your site content with AI-powered insights.">
+   <meta name="theme-color" content="#071122">
+-  Discover the final frontier — your data.
++
+   <!-- Accessibility -->
+   <meta name="color-scheme" content="dark">
+   
+diff --git a/frontend/index.jsx b/frontend/index.jsx
+index 88f0748..45e461d 100644
+--- a/frontend/index.jsx
++++ b/frontend/index.jsx
+@@ -3,7 +3,7 @@
+ 
+ import React from 'react';
+ import ReactDOM from 'react-dom/client';
+-import App from './App';
++import App from './src/App';
+ 
+ // Get root element
+ const root = ReactDOM.createRoot(document.getElementById('root'));
+diff --git a/frontend/package-lock.json b/frontend/package-lock.json
+new file mode 100644
+index 0000000..db931ec
+--- /dev/null
++++ b/frontend/package-lock.json
+@@ -0,0 +1,3729 @@
++{
++  "name": "warpinsight-frontend",
++  "version": "0.1.0",
++  "lockfileVersion": 3,
++  "requires": true,
++  "packages": {
++    "": {
++      "name": "warpinsight-frontend",
++      "version": "0.1.0",
++      "dependencies": {
++        "axios": "^1.12.2",
++        "react": "^18.2.0",
++        "react-dom": "^18.2.0",
++        "react-router-dom": "^6.30.1"
++      },
++      "devDependencies": {
++        "@vitejs/plugin-react": "^4.2.1",
++        "eslint": "^8.55.0",
++        "eslint-plugin-jsx-a11y": "^6.8.0",
++        "eslint-plugin-react": "^7.33.2",
++        "vite": "^5.0.8"
++      }
++    },
++    "node_modules/@babel/code-frame": {
++      "version": "7.27.1",
++      "dev": true,
++      "license": "MIT",
++      "dependencies": {
++        "@babel/helper-validator-identifier": "^7.27.1",
++        "js-tokens": "^4.0.0",
++        "picocolors": "^1.1.1"
++      },
++      "engines": {
++        "node": ">=6.9.0"
++      }
++    },
++    "node_modules/@babel/compat-data": {
++      "version": "7.28.4",
++      "dev": true,
++      "license": "MIT",
++      "engines": {
++        "node": ">=6.9.0"
++      }
++    },
++    "node_modules/@babel/core": {
++      "version": "7.28.4",
++      "dev": true,
++      "license": "MIT",
++      "dependencies": {
++        "@babel/code-frame": "^7.27.1",
++        "@babel/generator": "^7.28.3",
++        "@babel/helper-compilation-targets": "^7.27.2",
++        "@babel/helper-module-transforms": "^7.28.3",
++        "@babel/helpers": "^7.28.4",
++        "@babel/parser": "^7.28.4",
++        "@babel/template": "^7.27.2",
++        "@babel/traverse": "^7.28.4",
++        "@babel/types": "^7.28.4",
++        "@jridgewell/remapping": "^2.3.5",
++        "convert-source-map": "^2.0.0",
++        "debug": "^4.1.0",
++        "gensync": "^1.0.0-beta.2",
++        "json5": "^2.2.3",
++        "semver": "^6.3.1"
++      },
++      "engines": {
++        "node": ">=6.9.0"
++      },
++      "funding": {
++        "type": "opencollective",
++        "url": "https://opencollective.com/babel"
++      }
++    },
++    "node_modules/@babel/generator": {
++      "version": "7.28.3",
++      "dev": true,
++      "license": "MIT",
++      "dependencies": {
++        "@babel/parser": "^7.28.3",
++        "@babel/types": "^7.28.2",
++        "@jridgewell/gen-mapping": "^0.3.12",
++        "@jridgewell/trace-mapping": "^0.3.28",
++        "jsesc": "^3.0.2"
++      },
++      "engines": {
++        "node": ">=6.9.0"
++      }
++    },
++    "node_modules/@babel/helper-compilation-targets": {
++      "version": "7.27.2",
++      "dev": true,
++      "license": "MIT",
++      "dependencies": {
++        "@babel/compat-data": "^7.27.2",
++        "@babel/helper-validator-option": "^7.27.1",
++        "browserslist": "^4.24.0",
++        "lru-cache": "^5.1.1",
++        "semver": "^6.3.1"
++      },
++      "engines": {
++        "node": ">=6.9.0"
++      }
++    },
++    "node_modules/@babel/helper-globals": {
++      "version": "7.28.0",
++      "dev": true,
++      "license": "MIT",
++      "engines": {
++        "node": ">=6.9.0"
++      }
++    },
++    "node_modules/@babel/helper-module-imports": {
++      "version": "7.27.1",
++      "dev": true,
++      "license": "MIT",
++      "dependencies": {
++        "@babel/traverse": "^7.27.1",
++        "@babel/types": "^7.27.1"
++      },
++      "engines": {
++        "node": ">=6.9.0"
++      }
++    },
++    "node_modules/@babel/helper-module-transforms": {
++      "version": "7.28.3",
++      "dev": true,
++      "license": "MIT",
++      "dependencies": {
++        "@babel/helper-module-imports": "^7.27.1",
++        "@babel/helper-validator-identifier": "^7.27.1",
++        "@babel/traverse": "^7.28.3"
++      },
++      "engines": {
++        "node": ">=6.9.0"
++      },
++      "peerDependencies": {
++        "@babel/core": "^7.0.0"
++      }
++    },
++    "node_modules/@babel/helper-plugin-utils": {
++      "version": "7.27.1",
++      "dev": true,
++      "license": "MIT",
++      "engines": {
++        "node": ">=6.9.0"
++      }
++    },
++    "node_modules/@babel/helper-string-parser": {
++      "version": "7.27.1",
++      "dev": true,
++      "license": "MIT",
++      "engines": {
++        "node": ">=6.9.0"
++      }
++    },
++    "node_modules/@babel/helper-validator-identifier": {
++      "version": "7.27.1",
++      "dev": true,
++      "license": "MIT",
++      "engines": {
++        "node": ">=6.9.0"
++      }
++    },
++    "node_modules/@babel/helper-validator-option": {
++      "version": "7.27.1",
++      "dev": true,
++      "license": "MIT",
++      "engines": {
++        "node": ">=6.9.0"
++      }
++    },
++    "node_modules/@babel/helpers": {
++      "version": "7.28.4",
++      "dev": true,
++      "license": "MIT",
++      "dependencies": {
++        "@babel/template": "^7.27.2",
++        "@babel/types": "^7.28.4"
++      },
++      "engines": {
++        "node": ">=6.9.0"
++      }
++    },
++    "node_modules/@babel/parser": {
++      "version": "7.28.4",
++      "dev": true,
++      "license": "MIT",
++      "dependencies": {
++        "@babel/types": "^7.28.4"
++      },
++      "bin": {
++        "parser": "bin/babel-parser.js"
++      },
++      "engines": {
++        "node": ">=6.0.0"
++      }
++    },
++    "node_modules/@babel/plugin-transform-react-jsx-self": {
++      "version": "7.27.1",
++      "dev": true,
++      "license": "MIT",
++      "dependencies": {
++        "@babel/helper-plugin-utils": "^7.27.1"
++      },
++      "engines": {
++        "node": ">=6.9.0"
++      },
++      "peerDependencies": {
++        "@babel/core": "^7.0.0-0"
++      }
++    },
++    "node_modules/@babel/plugin-transform-react-jsx-source": {
++      "version": "7.27.1",
++      "dev": true,
++      "license": "MIT",
++      "dependencies": {
++        "@babel/helper-plugin-utils": "^7.27.1"
++      },
++      "engines": {
++        "node": ">=6.9.0"
++      },
++      "peerDependencies": {
++        "@babel/core": "^7.0.0-0"
++      }
++    },
++    "node_modules/@babel/template": {
++      "version": "7.27.2",
++      "dev": true,
++      "license": "MIT",
++      "dependencies": {
++        "@babel/code-frame": "^7.27.1",
++        "@babel/parser": "^7.27.2",
++        "@babel/types": "^7.27.1"
++      },
++      "engines": {
++        "node": ">=6.9.0"
++      }
++    },
++    "node_modules/@babel/traverse": {
++      "version": "7.28.4",
++      "dev": true,
++      "license": "MIT",
++      "dependencies": {
++        "@babel/code-frame": "^7.27.1",
++        "@babel/generator": "^7.28.3",
++        "@babel/helper-globals": "^7.28.0",
++        "@babel/parser": "^7.28.4",
++        "@babel/template": "^7.27.2",
++        "@babel/types": "^7.28.4",
++        "debug": "^4.3.1"
++      },
++      "engines": {
++        "node": ">=6.9.0"
++      }
++    },
++    "node_modules/@babel/types": {
++      "version": "7.28.4",
++      "dev": true,
++      "license": "MIT",
++      "dependencies": {
++        "@babel/helper-string-parser": "^7.27.1",
++        "@babel/helper-validator-identifier": "^7.27.1"
++      },
++      "engines": {
++        "node": ">=6.9.0"
++      }
++    },
++    "node_modules/@esbuild/darwin-arm64": {
++      "version": "0.21.5",
++      "cpu": [
++        "arm64"
++      ],
++      "dev": true,
++      "license": "MIT",
++      "optional": true,
++      "os": [
++        "darwin"
++      ],
++      "engines": {
++        "node": ">=12"
++      }
++    },
++    "node_modules/@eslint-community/eslint-utils": {
++      "version": "4.9.0",
++      "dev": true,
++      "license": "MIT",
++      "dependencies": {
++        "eslint-visitor-keys": "^3.4.3"
++      },
++      "engines": {
++        "node": "^12.22.0 || ^14.17.0 || >=16.0.0"
++      },
++      "funding": {
++        "url": "https://opencollective.com/eslint"
++      },
++      "peerDependencies": {
++        "eslint": "^6.0.0 || ^7.0.0 || >=8.0.0"
++      }
++    },
++    "node_modules/@eslint-community/regexpp": {
++      "version": "4.12.1",
++      "dev": true,
++      "license": "MIT",
++      "engines": {
++        "node": "^12.0.0 || ^14.0.0 || >=16.0.0"
++      }
++    },
++    "node_modules/@eslint/eslintrc": {
++      "version": "2.1.4",
++      "dev": true,
++      "license": "MIT",
++      "dependencies": {
++        "ajv": "^6.12.4",
++        "debug": "^4.3.2",
++        "espree": "^9.6.0",
++        "globals": "^13.19.0",
++        "ignore": "^5.2.0",
++        "import-fresh": "^3.2.1",
++        "js-yaml": "^4.1.0",
++        "minimatch": "^3.1.2",
++        "strip-json-comments": "^3.1.1"
++      },
++      "engines": {
++        "node": "^12.22.0 || ^14.17.0 || >=16.0.0"
++      },
++      "funding": {
++        "url": "https://opencollective.com/eslint"
++      }
++    },
++    "node_modules/@eslint/js": {
++      "version": "8.57.1",
++      "dev": true,
++      "license": "MIT",
++      "engines": {
++        "node": "^12.22.0 || ^14.17.0 || >=16.0.0"
++      }
++    },
++    "node_modules/@humanwhocodes/config-array": {
++      "version": "0.13.0",
++      "dev": true,
++      "license": "Apache-2.0",
++      "dependencies": {
++        "@humanwhocodes/object-schema": "^2.0.3",
++        "debug": "^4.3.1",
++        "minimatch": "^3.0.5"
++      },
++      "engines": {
++        "node": ">=10.10.0"
++      }
++    },
++    "node_modules/@humanwhocodes/module-importer": {
++      "version": "1.0.1",
++      "dev": true,
++      "license": "Apache-2.0",
++      "engines": {
++        "node": ">=12.22"
++      },
++      "funding": {
++        "type": "github",
++        "url": "https://github.com/sponsors/nzakas"
++      }
++    },
++    "node_modules/@humanwhocodes/object-schema": {
++      "version": "2.0.3",
++      "dev": true,
++      "license": "BSD-3-Clause"
++    },
++    "node_modules/@jridgewell/gen-mapping": {
++      "version": "0.3.13",
++      "dev": true,
++      "license": "MIT",
++      "dependencies": {
++        "@jridgewell/sourcemap-codec": "^1.5.0",
++        "@jridgewell/trace-mapping": "^0.3.24"
++      }
++    },
++    "node_modules/@jridgewell/remapping": {
++      "version": "2.3.5",
++      "dev": true,
++      "license": "MIT",
++      "dependencies": {
++        "@jridgewell/gen-mapping": "^0.3.5",
++        "@jridgewell/trace-mapping": "^0.3.24"
++      }
++    },
++    "node_modules/@jridgewell/resolve-uri": {
++      "version": "3.1.2",
++      "dev": true,
++      "license": "MIT",
++      "engines": {
++        "node": ">=6.0.0"
++      }
++    },
++    "node_modules/@jridgewell/sourcemap-codec": {
++      "version": "1.5.5",
++      "dev": true,
++      "license": "MIT"
++    },
++    "node_modules/@jridgewell/trace-mapping": {
++      "version": "0.3.31",
++      "dev": true,
++      "license": "MIT",
++      "dependencies": {
++        "@jridgewell/resolve-uri": "^3.1.0",
++        "@jridgewell/sourcemap-codec": "^1.4.14"
++      }
++    },
++    "node_modules/@nodelib/fs.scandir": {
++      "version": "2.1.5",
++      "dev": true,
++      "license": "MIT",
++      "dependencies": {
++        "@nodelib/fs.stat": "2.0.5",
++        "run-parallel": "^1.1.9"
++      },
++      "engines": {
++        "node": ">= 8"
++      }
++    },
++    "node_modules/@nodelib/fs.stat": {
++      "version": "2.0.5",
++      "dev": true,
++      "license": "MIT",
++      "engines": {
++        "node": ">= 8"
++      }
++    },
++    "node_modules/@nodelib/fs.walk": {
++      "version": "1.2.8",
++      "dev": true,
++      "license": "MIT",
++      "dependencies": {
++        "@nodelib/fs.scandir": "2.1.5",
++        "fastq": "^1.6.0"
++      },
++      "engines": {
++        "node": ">= 8"
++      }
++    },
++    "node_modules/@remix-run/router": {
++      "version": "1.23.0",
++      "license": "MIT",
++      "engines": {
++        "node": ">=14.0.0"
++      }
++    },
++    "node_modules/@rolldown/pluginutils": {
++      "version": "1.0.0-beta.27",
++      "dev": true,
++      "license": "MIT"
++    },
++    "node_modules/@rollup/rollup-darwin-arm64": {
++      "version": "4.52.4",
++      "cpu": [
++        "arm64"
++      ],
++      "dev": true,
++      "license": "MIT",
++      "optional": true,
++      "os": [
++        "darwin"
++      ]
++    },
++    "node_modules/@types/babel__core": {
++      "version": "7.20.5",
++      "dev": true,
++      "license": "MIT",
++      "dependencies": {
++        "@babel/parser": "^7.20.7",
++        "@babel/types": "^7.20.7",
++        "@types/babel__generator": "*",
++        "@types/babel__template": "*",
++        "@types/babel__traverse": "*"
++      }
++    },
++    "node_modules/@types/babel__generator": {
++      "version": "7.27.0",
++      "dev": true,
++      "license": "MIT",
++      "dependencies": {
++        "@babel/types": "^7.0.0"
++      }
++    },
++    "node_modules/@types/babel__template": {
++      "version": "7.4.4",
++      "dev": true,
++      "license": "MIT",
++      "dependencies": {
++        "@babel/parser": "^7.1.0",
++        "@babel/types": "^7.0.0"
++      }
++    },
++    "node_modules/@types/babel__traverse": {
++      "version": "7.28.0",
++      "dev": true,
++      "license": "MIT",
++      "dependencies": {
++        "@babel/types": "^7.28.2"
++      }
++    },
++    "node_modules/@types/estree": {
++      "version": "1.0.8",
++      "dev": true,
++      "license": "MIT"
++    },
++    "node_modules/@ungap/structured-clone": {
++      "version": "1.3.0",
++      "dev": true,
++      "license": "ISC"
++    },
++    "node_modules/@vitejs/plugin-react": {
++      "version": "4.7.0",
++      "dev": true,
++      "license": "MIT",
++      "dependencies": {
++        "@babel/core": "^7.28.0",
++        "@babel/plugin-transform-react-jsx-self": "^7.27.1",
++        "@babel/plugin-transform-react-jsx-source": "^7.27.1",
++        "@rolldown/pluginutils": "1.0.0-beta.27",
++        "@types/babel__core": "^7.20.5",
++        "react-refresh": "^0.17.0"
++      },
++      "engines": {
++        "node": "^14.18.0 || >=16.0.0"
++      },
++      "peerDependencies": {
++        "vite": "^4.2.0 || ^5.0.0 || ^6.0.0 || ^7.0.0"
++      }
++    },
++    "node_modules/acorn": {
++      "version": "8.15.0",
++      "dev": true,
++      "license": "MIT",
++      "bin": {
++        "acorn": "bin/acorn"
++      },
++      "engines": {
++        "node": ">=0.4.0"
++      }
++    },
++    "node_modules/acorn-jsx": {
++      "version": "5.3.2",
++      "dev": true,
++      "license": "MIT",
++      "peerDependencies": {
++        "acorn": "^6.0.0 || ^7.0.0 || ^8.0.0"
++      }
++    },
++    "node_modules/ajv": {
++      "version": "6.12.6",
++      "dev": true,
++      "license": "MIT",
++      "dependencies": {
++        "fast-deep-equal": "^3.1.1",
++        "fast-json-stable-stringify": "^2.0.0",
++        "json-schema-traverse": "^0.4.1",
++        "uri-js": "^4.2.2"
++      },
++      "funding": {
++        "type": "github",
++        "url": "https://github.com/sponsors/epoberezkin"
++      }
++    },
++    "node_modules/ansi-regex": {
++      "version": "5.0.1",
++      "dev": true,
++      "license": "MIT",
++      "engines": {
++        "node": ">=8"
++      }
++    },
++    "node_modules/ansi-styles": {
++      "version": "4.3.0",
++      "dev": true,
++      "license": "MIT",
++      "dependencies": {
++        "color-convert": "^2.0.1"
++      },
++      "engines": {
++        "node": ">=8"
++      },
++      "funding": {
++        "url": "https://github.com/chalk/ansi-styles?sponsor=1"
++      }
++    },
++    "node_modules/argparse": {
++      "version": "2.0.1",
++      "dev": true,
++      "license": "Python-2.0"
++    },
++    "node_modules/aria-query": {
++      "version": "5.3.2",
++      "dev": true,
++      "license": "Apache-2.0",
++      "engines": {
++        "node": ">= 0.4"
++      }
++    },
++    "node_modules/array-buffer-byte-length": {
++      "version": "1.0.2",
++      "dev": true,
++      "license": "MIT",
++      "dependencies": {
++        "call-bound": "^1.0.3",
++        "is-array-buffer": "^3.0.5"
++      },
++      "engines": {
++        "node": ">= 0.4"
++      },
++      "funding": {
++        "url": "https://github.com/sponsors/ljharb"
++      }
++    },
++    "node_modules/array-includes": {
++      "version": "3.1.9",
++      "dev": true,
++      "license": "MIT",
++      "dependencies": {
++        "call-bind": "^1.0.8",
++        "call-bound": "^1.0.4",
++        "define-properties": "^1.2.1",
++        "es-abstract": "^1.24.0",
++        "es-object-atoms": "^1.1.1",
++        "get-intrinsic": "^1.3.0",
++        "is-string": "^1.1.1",
++        "math-intrinsics": "^1.1.0"
++      },
++      "engines": {
++        "node": ">= 0.4"
++      },
++      "funding": {
++        "url": "https://github.com/sponsors/ljharb"
++      }
++    },
++    "node_modules/array.prototype.findlast": {
++      "version": "1.2.5",
++      "dev": true,
++      "license": "MIT",
++      "dependencies": {
++        "call-bind": "^1.0.7",
++        "define-properties": "^1.2.1",
++        "es-abstract": "^1.23.2",
++        "es-errors": "^1.3.0",
++        "es-object-atoms": "^1.0.0",
++        "es-shim-unscopables": "^1.0.2"
++      },
++      "engines": {
++        "node": ">= 0.4"
++      },
++      "funding": {
++        "url": "https://github.com/sponsors/ljharb"
++      }
++    },
++    "node_modules/array.prototype.flat": {
++      "version": "1.3.3",
++      "dev": true,
++      "license": "MIT",
++      "dependencies": {
++        "call-bind": "^1.0.8",
++        "define-properties": "^1.2.1",
++        "es-abstract": "^1.23.5",
++        "es-shim-unscopables": "^1.0.2"
++      },
++      "engines": {
++        "node": ">= 0.4"
++      },
++      "funding": {
++        "url": "https://github.com/sponsors/ljharb"
++      }
++    },
++    "node_modules/array.prototype.flatmap": {
++      "version": "1.3.3",
++      "dev": true,
++      "license": "MIT",
++      "dependencies": {
++        "call-bind": "^1.0.8",
++        "define-properties": "^1.2.1",
++        "es-abstract": "^1.23.5",
++        "es-shim-unscopables": "^1.0.2"
++      },
++      "engines": {
++        "node": ">= 0.4"
++      },
++      "funding": {
++        "url": "https://github.com/sponsors/ljharb"
++      }
++    },
++    "node_modules/array.prototype.tosorted": {
++      "version": "1.1.4",
++      "dev": true,
++      "license": "MIT",
++      "dependencies": {
++        "call-bind": "^1.0.7",
++        "define-properties": "^1.2.1",
++        "es-abstract": "^1.23.3",
++        "es-errors": "^1.3.0",
++        "es-shim-unscopables": "^1.0.2"
++      },
++      "engines": {
++        "node": ">= 0.4"
++      }
++    },
++    "node_modules/arraybuffer.prototype.slice": {
++      "version": "1.0.4",
++      "dev": true,
++      "license": "MIT",
++      "dependencies": {
++        "array-buffer-byte-length": "^1.0.1",
++        "call-bind": "^1.0.8",
++        "define-properties": "^1.2.1",
++        "es-abstract": "^1.23.5",
++        "es-errors": "^1.3.0",
++        "get-intrinsic": "^1.2.6",
++        "is-array-buffer": "^3.0.4"
++      },
++      "engines": {
++        "node": ">= 0.4"
++      },
++      "funding": {
++        "url": "https://github.com/sponsors/ljharb"
++      }
++    },
++    "node_modules/ast-types-flow": {
++      "version": "0.0.8",
++      "dev": true,
++      "license": "MIT"
++    },
++    "node_modules/async-function": {
++      "version": "1.0.0",
++      "dev": true,
++      "license": "MIT",
++      "engines": {
++        "node": ">= 0.4"
++      }
++    },
++    "node_modules/asynckit": {
++      "version": "0.4.0",
++      "license": "MIT"
++    },
++    "node_modules/available-typed-arrays": {
++      "version": "1.0.7",
++      "dev": true,
++      "license": "MIT",
++      "dependencies": {
++        "possible-typed-array-names": "^1.0.0"
++      },
++      "engines": {
++        "node": ">= 0.4"
++      },
++      "funding": {
++        "url": "https://github.com/sponsors/ljharb"
++      }
++    },
++    "node_modules/axe-core": {
++      "version": "4.10.3",
++      "dev": true,
++      "license": "MPL-2.0",
++      "engines": {
++        "node": ">=4"
++      }
++    },
++    "node_modules/axios": {
++      "version": "1.12.2",
++      "resolved": "https://registry.npmjs.org/axios/-/axios-1.12.2.tgz",
++      "integrity": "sha512-vMJzPewAlRyOgxV2dU0Cuz2O8zzzx9VYtbJOaBgXFeLc4IV/Eg50n4LowmehOOR61S8ZMpc2K5Sa7g6A4jfkUw==",
++      "license": "MIT",
++      "dependencies": {
++        "follow-redirects": "^1.15.6",
++        "form-data": "^4.0.4",
++        "proxy-from-env": "^1.1.0"
++      }
++    },
++    "node_modules/axobject-query": {
++      "version": "4.1.0",
++      "dev": true,
++      "license": "Apache-2.0",
++      "engines": {
++        "node": ">= 0.4"
++      }
++    },
++    "node_modules/balanced-match": {
++      "version": "1.0.2",
++      "dev": true,
++      "license": "MIT"
++    },
++    "node_modules/baseline-browser-mapping": {
++      "version": "2.8.12",
++      "dev": true,
++      "license": "Apache-2.0",
++      "bin": {
++        "baseline-browser-mapping": "dist/cli.js"
++      }
++    },
++    "node_modules/brace-expansion": {
++      "version": "1.1.12",
++      "dev": true,
++      "license": "MIT",
++      "dependencies": {
++        "balanced-match": "^1.0.0",
++        "concat-map": "0.0.1"
++      }
++    },
++    "node_modules/browserslist": {
++      "version": "4.26.3",
++      "dev": true,
++      "funding": [
++        {
++          "type": "opencollective",
++          "url": "https://opencollective.com/browserslist"
++        },
++        {
++          "type": "tidelift",
++          "url": "https://tidelift.com/funding/github/npm/browserslist"
++        },
++        {
++          "type": "github",
++          "url": "https://github.com/sponsors/ai"
++        }
++      ],
++      "license": "MIT",
++      "dependencies": {
++        "baseline-browser-mapping": "^2.8.9",
++        "caniuse-lite": "^1.0.30001746",
++        "electron-to-chromium": "^1.5.227",
++        "node-releases": "^2.0.21",
++        "update-browserslist-db": "^1.1.3"
++      },
++      "bin": {
++        "browserslist": "cli.js"
++      },
++      "engines": {
++        "node": "^6 || ^7 || ^8 || ^9 || ^10 || ^11 || ^12 || >=13.7"
++      }
++    },
++    "node_modules/call-bind": {
++      "version": "1.0.8",
++      "dev": true,
++      "license": "MIT",
++      "dependencies": {
++        "call-bind-apply-helpers": "^1.0.0",
++        "es-define-property": "^1.0.0",
++        "get-intrinsic": "^1.2.4",
++        "set-function-length": "^1.2.2"
++      },
++      "engines": {
++        "node": ">= 0.4"
++      },
++      "funding": {
++        "url": "https://github.com/sponsors/ljharb"
++      }
++    },
++    "node_modules/call-bind-apply-helpers": {
++      "version": "1.0.2",
++      "license": "MIT",
++      "dependencies": {
++        "es-errors": "^1.3.0",
++        "function-bind": "^1.1.2"
++      },
++      "engines": {
++        "node": ">= 0.4"
++      }
++    },
++    "node_modules/call-bound": {
++      "version": "1.0.4",
++      "dev": true,
++      "license": "MIT",
++      "dependencies": {
++        "call-bind-apply-helpers": "^1.0.2",
++        "get-intrinsic": "^1.3.0"
++      },
++      "engines": {
++        "node": ">= 0.4"
++      },
++      "funding": {
++        "url": "https://github.com/sponsors/ljharb"
++      }
++    },
++    "node_modules/callsites": {
++      "version": "3.1.0",
++      "dev": true,
++      "license": "MIT",
++      "engines": {
++        "node": ">=6"
++      }
++    },
++    "node_modules/caniuse-lite": {
++      "version": "1.0.30001747",
++      "dev": true,
++      "funding": [
++        {
++          "type": "opencollective",
++          "url": "https://opencollective.com/browserslist"
++        },
++        {
++          "type": "tidelift",
++          "url": "https://tidelift.com/funding/github/npm/caniuse-lite"
++        },
++        {
++          "type": "github",
++          "url": "https://github.com/sponsors/ai"
++        }
++      ],
++      "license": "CC-BY-4.0"
++    },
++    "node_modules/chalk": {
++      "version": "4.1.2",
++      "dev": true,
++      "license": "MIT",
++      "dependencies": {
++        "ansi-styles": "^4.1.0",
++        "supports-color": "^7.1.0"
++      },
++      "engines": {
++        "node": ">=10"
++      },
++      "funding": {
++        "url": "https://github.com/chalk/chalk?sponsor=1"
++      }
++    },
++    "node_modules/color-convert": {
++      "version": "2.0.1",
++      "dev": true,
++      "license": "MIT",
++      "dependencies": {
++        "color-name": "~1.1.4"
++      },
++      "engines": {
++        "node": ">=7.0.0"
++      }
++    },
++    "node_modules/color-name": {
++      "version": "1.1.4",
++      "dev": true,
++      "license": "MIT"
++    },
++    "node_modules/combined-stream": {
++      "version": "1.0.8",
++      "license": "MIT",
++      "dependencies": {
++        "delayed-stream": "~1.0.0"
++      },
++      "engines": {
++        "node": ">= 0.8"
++      }
++    },
++    "node_modules/concat-map": {
++      "version": "0.0.1",
++      "dev": true,
++      "license": "MIT"
++    },
++    "node_modules/convert-source-map": {
++      "version": "2.0.0",
++      "dev": true,
++      "license": "MIT"
++    },
++    "node_modules/cross-spawn": {
++      "version": "7.0.6",
++      "dev": true,
++      "license": "MIT",
++      "dependencies": {
++        "path-key": "^3.1.0",
++        "shebang-command": "^2.0.0",
++        "which": "^2.0.1"
++      },
++      "engines": {
++        "node": ">= 8"
++      }
++    },
++    "node_modules/damerau-levenshtein": {
++      "version": "1.0.8",
++      "dev": true,
++      "license": "BSD-2-Clause"
++    },
++    "node_modules/data-view-buffer": {
++      "version": "1.0.2",
++      "dev": true,
++      "license": "MIT",
++      "dependencies": {
++        "call-bound": "^1.0.3",
++        "es-errors": "^1.3.0",
++        "is-data-view": "^1.0.2"
++      },
++      "engines": {
++        "node": ">= 0.4"
++      },
++      "funding": {
++        "url": "https://github.com/sponsors/ljharb"
++      }
++    },
++    "node_modules/data-view-byte-length": {
++      "version": "1.0.2",
++      "dev": true,
++      "license": "MIT",
++      "dependencies": {
++        "call-bound": "^1.0.3",
++        "es-errors": "^1.3.0",
++        "is-data-view": "^1.0.2"
++      },
++      "engines": {
++        "node": ">= 0.4"
++      },
++      "funding": {
++        "url": "https://github.com/sponsors/inspect-js"
++      }
++    },
++    "node_modules/data-view-byte-offset": {
++      "version": "1.0.1",
++      "dev": true,
++      "license": "MIT",
++      "dependencies": {
++        "call-bound": "^1.0.2",
++        "es-errors": "^1.3.0",
++        "is-data-view": "^1.0.1"
++      },
++      "engines": {
++        "node": ">= 0.4"
++      },
++      "funding": {
++        "url": "https://github.com/sponsors/ljharb"
++      }
++    },
++    "node_modules/debug": {
++      "version": "4.4.3",
++      "dev": true,
++      "license": "MIT",
++      "dependencies": {
++        "ms": "^2.1.3"
++      },
++      "engines": {
++        "node": ">=6.0"
++      },
++      "peerDependenciesMeta": {
++        "supports-color": {
++          "optional": true
++        }
++      }
++    },
++    "node_modules/deep-is": {
++      "version": "0.1.4",
++      "dev": true,
++      "license": "MIT"
++    },
++    "node_modules/define-data-property": {
++      "version": "1.1.4",
++      "dev": true,
++      "license": "MIT",
++      "dependencies": {
++        "es-define-property": "^1.0.0",
++        "es-errors": "^1.3.0",
++        "gopd": "^1.0.1"
++      },
++      "engines": {
++        "node": ">= 0.4"
++      },
++      "funding": {
++        "url": "https://github.com/sponsors/ljharb"
++      }
++    },
++    "node_modules/define-properties": {
++      "version": "1.2.1",
++      "dev": true,
++      "license": "MIT",
++      "dependencies": {
++        "define-data-property": "^1.0.1",
++        "has-property-descriptors": "^1.0.0",
++        "object-keys": "^1.1.1"
++      },
++      "engines": {
++        "node": ">= 0.4"
++      },
++      "funding": {
++        "url": "https://github.com/sponsors/ljharb"
++      }
++    },
++    "node_modules/delayed-stream": {
++      "version": "1.0.0",
++      "license": "MIT",
++      "engines": {
++        "node": ">=0.4.0"
++      }
++    },
++    "node_modules/doctrine": {
++      "version": "3.0.0",
++      "dev": true,
++      "license": "Apache-2.0",
++      "dependencies": {
++        "esutils": "^2.0.2"
++      },
++      "engines": {
++        "node": ">=6.0.0"
++      }
++    },
++    "node_modules/dunder-proto": {
++      "version": "1.0.1",
++      "license": "MIT",
++      "dependencies": {
++        "call-bind-apply-helpers": "^1.0.1",
++        "es-errors": "^1.3.0",
++        "gopd": "^1.2.0"
++      },
++      "engines": {
++        "node": ">= 0.4"
++      }
++    },
++    "node_modules/electron-to-chromium": {
++      "version": "1.5.230",
++      "dev": true,
++      "license": "ISC"
++    },
++    "node_modules/emoji-regex": {
++      "version": "9.2.2",
++      "dev": true,
++      "license": "MIT"
++    },
++    "node_modules/es-abstract": {
++      "version": "1.24.0",
++      "dev": true,
++      "license": "MIT",
++      "dependencies": {
++        "array-buffer-byte-length": "^1.0.2",
++        "arraybuffer.prototype.slice": "^1.0.4",
++        "available-typed-arrays": "^1.0.7",
++        "call-bind": "^1.0.8",
++        "call-bound": "^1.0.4",
++        "data-view-buffer": "^1.0.2",
++        "data-view-byte-length": "^1.0.2",
++        "data-view-byte-offset": "^1.0.1",
++        "es-define-property": "^1.0.1",
++        "es-errors": "^1.3.0",
++        "es-object-atoms": "^1.1.1",
++        "es-set-tostringtag": "^2.1.0",
++        "es-to-primitive": "^1.3.0",
++        "function.prototype.name": "^1.1.8",
++        "get-intrinsic": "^1.3.0",
++        "get-proto": "^1.0.1",
++        "get-symbol-description": "^1.1.0",
++        "globalthis": "^1.0.4",
++        "gopd": "^1.2.0",
++        "has-property-descriptors": "^1.0.2",
++        "has-proto": "^1.2.0",
++        "has-symbols": "^1.1.0",
++        "hasown": "^2.0.2",
++        "internal-slot": "^1.1.0",
++        "is-array-buffer": "^3.0.5",
++        "is-callable": "^1.2.7",
++        "is-data-view": "^1.0.2",
++        "is-negative-zero": "^2.0.3",
++        "is-regex": "^1.2.1",
++        "is-set": "^2.0.3",
++        "is-shared-array-buffer": "^1.0.4",
++        "is-string": "^1.1.1",
++        "is-typed-array": "^1.1.15",
++        "is-weakref": "^1.1.1",
++        "math-intrinsics": "^1.1.0",
++        "object-inspect": "^1.13.4",
++        "object-keys": "^1.1.1",
++        "object.assign": "^4.1.7",
++        "own-keys": "^1.0.1",
++        "regexp.prototype.flags": "^1.5.4",
++        "safe-array-concat": "^1.1.3",
++        "safe-push-apply": "^1.0.0",
++        "safe-regex-test": "^1.1.0",
++        "set-proto": "^1.0.0",
++        "stop-iteration-iterator": "^1.1.0",
++        "string.prototype.trim": "^1.2.10",
++        "string.prototype.trimend": "^1.0.9",
++        "string.prototype.trimstart": "^1.0.8",
++        "typed-array-buffer": "^1.0.3",
++        "typed-array-byte-length": "^1.0.3",
++        "typed-array-byte-offset": "^1.0.4",
++        "typed-array-length": "^1.0.7",
++        "unbox-primitive": "^1.1.0",
++        "which-typed-array": "^1.1.19"
++      },
++      "engines": {
++        "node": ">= 0.4"
++      },
++      "funding": {
++        "url": "https://github.com/sponsors/ljharb"
++      }
++    },
++    "node_modules/es-define-property": {
++      "version": "1.0.1",
++      "license": "MIT",
++      "engines": {
++        "node": ">= 0.4"
++      }
++    },
++    "node_modules/es-errors": {
++      "version": "1.3.0",
++      "license": "MIT",
++      "engines": {
++        "node": ">= 0.4"
++      }
++    },
++    "node_modules/es-iterator-helpers": {
++      "version": "1.2.1",
++      "dev": true,
++      "license": "MIT",
++      "dependencies": {
++        "call-bind": "^1.0.8",
++        "call-bound": "^1.0.3",
++        "define-properties": "^1.2.1",
++        "es-abstract": "^1.23.6",
++        "es-errors": "^1.3.0",
++        "es-set-tostringtag": "^2.0.3",
++        "function-bind": "^1.1.2",
++        "get-intrinsic": "^1.2.6",
++        "globalthis": "^1.0.4",
++        "gopd": "^1.2.0",
++        "has-property-descriptors": "^1.0.2",
++        "has-proto": "^1.2.0",
++        "has-symbols": "^1.1.0",
++        "internal-slot": "^1.1.0",
++        "iterator.prototype": "^1.1.4",
++        "safe-array-concat": "^1.1.3"
++      },
++      "engines": {
++        "node": ">= 0.4"
++      }
++    },
++    "node_modules/es-object-atoms": {
++      "version": "1.1.1",
++      "license": "MIT",
++      "dependencies": {
++        "es-errors": "^1.3.0"
++      },
++      "engines": {
++        "node": ">= 0.4"
++      }
++    },
++    "node_modules/es-set-tostringtag": {
++      "version": "2.1.0",
++      "license": "MIT",
++      "dependencies": {
++        "es-errors": "^1.3.0",
++        "get-intrinsic": "^1.2.6",
++        "has-tostringtag": "^1.0.2",
++        "hasown": "^2.0.2"
++      },
++      "engines": {
++        "node": ">= 0.4"
++      }
++    },
++    "node_modules/es-shim-unscopables": {
++      "version": "1.1.0",
++      "dev": true,
++      "license": "MIT",
++      "dependencies": {
++        "hasown": "^2.0.2"
++      },
++      "engines": {
++        "node": ">= 0.4"
++      }
++    },
++    "node_modules/es-to-primitive": {
++      "version": "1.3.0",
++      "dev": true,
++      "license": "MIT",
++      "dependencies": {
++        "is-callable": "^1.2.7",
++        "is-date-object": "^1.0.5",
++        "is-symbol": "^1.0.4"
++      },
++      "engines": {
++        "node": ">= 0.4"
++      },
++      "funding": {
++        "url": "https://github.com/sponsors/ljharb"
++      }
++    },
++    "node_modules/esbuild": {
++      "version": "0.21.5",
++      "dev": true,
++      "hasInstallScript": true,
++      "license": "MIT",
++      "bin": {
++        "esbuild": "bin/esbuild"
++      },
++      "engines": {
++        "node": ">=12"
++      },
++      "optionalDependencies": {
++        "@esbuild/aix-ppc64": "0.21.5",
++        "@esbuild/android-arm": "0.21.5",
++        "@esbuild/android-arm64": "0.21.5",
++        "@esbuild/android-x64": "0.21.5",
++        "@esbuild/darwin-arm64": "0.21.5",
++        "@esbuild/darwin-x64": "0.21.5",
++        "@esbuild/freebsd-arm64": "0.21.5",
++        "@esbuild/freebsd-x64": "0.21.5",
++        "@esbuild/linux-arm": "0.21.5",
++        "@esbuild/linux-arm64": "0.21.5",
++        "@esbuild/linux-ia32": "0.21.5",
++        "@esbuild/linux-loong64": "0.21.5",
++        "@esbuild/linux-mips64el": "0.21.5",
++        "@esbuild/linux-ppc64": "0.21.5",
++        "@esbuild/linux-riscv64": "0.21.5",
++        "@esbuild/linux-s390x": "0.21.5",
++        "@esbuild/linux-x64": "0.21.5",
++        "@esbuild/netbsd-x64": "0.21.5",
++        "@esbuild/openbsd-x64": "0.21.5",
++        "@esbuild/sunos-x64": "0.21.5",
++        "@esbuild/win32-arm64": "0.21.5",
++        "@esbuild/win32-ia32": "0.21.5",
++        "@esbuild/win32-x64": "0.21.5"
++      }
++    },
++    "node_modules/escalade": {
++      "version": "3.2.0",
++      "dev": true,
++      "license": "MIT",
++      "engines": {
++        "node": ">=6"
++      }
++    },
++    "node_modules/escape-string-regexp": {
++      "version": "4.0.0",
++      "dev": true,
++      "license": "MIT",
++      "engines": {
++        "node": ">=10"
++      },
++      "funding": {
++        "url": "https://github.com/sponsors/sindresorhus"
++      }
++    },
++    "node_modules/eslint": {
++      "version": "8.57.1",
++      "dev": true,
++      "license": "MIT",
++      "dependencies": {
++        "@eslint-community/eslint-utils": "^4.2.0",
++        "@eslint-community/regexpp": "^4.6.1",
++        "@eslint/eslintrc": "^2.1.4",
++        "@eslint/js": "8.57.1",
++        "@humanwhocodes/config-array": "^0.13.0",
++        "@humanwhocodes/module-importer": "^1.0.1",
++        "@nodelib/fs.walk": "^1.2.8",
++        "@ungap/structured-clone": "^1.2.0",
++        "ajv": "^6.12.4",
++        "chalk": "^4.0.0",
++        "cross-spawn": "^7.0.2",
++        "debug": "^4.3.2",
++        "doctrine": "^3.0.0",
++        "escape-string-regexp": "^4.0.0",
++        "eslint-scope": "^7.2.2",
++        "eslint-visitor-keys": "^3.4.3",
++        "espree": "^9.6.1",
++        "esquery": "^1.4.2",
++        "esutils": "^2.0.2",
++        "fast-deep-equal": "^3.1.3",
++        "file-entry-cache": "^6.0.1",
++        "find-up": "^5.0.0",
++        "glob-parent": "^6.0.2",
++        "globals": "^13.19.0",
++        "graphemer": "^1.4.0",
++        "ignore": "^5.2.0",
++        "imurmurhash": "^0.1.4",
++        "is-glob": "^4.0.0",
++        "is-path-inside": "^3.0.3",
++        "js-yaml": "^4.1.0",
++        "json-stable-stringify-without-jsonify": "^1.0.1",
++        "levn": "^0.4.1",
++        "lodash.merge": "^4.6.2",
++        "minimatch": "^3.1.2",
++        "natural-compare": "^1.4.0",
++        "optionator": "^0.9.3",
++        "strip-ansi": "^6.0.1",
++        "text-table": "^0.2.0"
++      },
++      "bin": {
++        "eslint": "bin/eslint.js"
++      },
++      "engines": {
++        "node": "^12.22.0 || ^14.17.0 || >=16.0.0"
++      },
++      "funding": {
++        "url": "https://opencollective.com/eslint"
++      }
++    },
++    "node_modules/eslint-plugin-jsx-a11y": {
++      "version": "6.10.2",
++      "dev": true,
++      "license": "MIT",
++      "dependencies": {
++        "aria-query": "^5.3.2",
++        "array-includes": "^3.1.8",
++        "array.prototype.flatmap": "^1.3.2",
++        "ast-types-flow": "^0.0.8",
++        "axe-core": "^4.10.0",
++        "axobject-query": "^4.1.0",
++        "damerau-levenshtein": "^1.0.8",
++        "emoji-regex": "^9.2.2",
++        "hasown": "^2.0.2",
++        "jsx-ast-utils": "^3.3.5",
++        "language-tags": "^1.0.9",
++        "minimatch": "^3.1.2",
++        "object.fromentries": "^2.0.8",
++        "safe-regex-test": "^1.0.3",
++        "string.prototype.includes": "^2.0.1"
++      },
++      "engines": {
++        "node": ">=4.0"
++      },
++      "peerDependencies": {
++        "eslint": "^3 || ^4 || ^5 || ^6 || ^7 || ^8 || ^9"
++      }
++    },
++    "node_modules/eslint-plugin-react": {
++      "version": "7.37.5",
++      "dev": true,
++      "license": "MIT",
++      "dependencies": {
++        "array-includes": "^3.1.8",
++        "array.prototype.findlast": "^1.2.5",
++        "array.prototype.flatmap": "^1.3.3",
++        "array.prototype.tosorted": "^1.1.4",
++        "doctrine": "^2.1.0",
++        "es-iterator-helpers": "^1.2.1",
++        "estraverse": "^5.3.0",
++        "hasown": "^2.0.2",
++        "jsx-ast-utils": "^2.4.1 || ^3.0.0",
++        "minimatch": "^3.1.2",
++        "object.entries": "^1.1.9",
++        "object.fromentries": "^2.0.8",
++        "object.values": "^1.2.1",
++        "prop-types": "^15.8.1",
++        "resolve": "^2.0.0-next.5",
++        "semver": "^6.3.1",
++        "string.prototype.matchall": "^4.0.12",
++        "string.prototype.repeat": "^1.0.0"
++      },
++      "engines": {
++        "node": ">=4"
++      },
++      "peerDependencies": {
++        "eslint": "^3 || ^4 || ^5 || ^6 || ^7 || ^8 || ^9.7"
++      }
++    },
++    "node_modules/eslint-plugin-react/node_modules/doctrine": {
++      "version": "2.1.0",
++      "dev": true,
++      "license": "Apache-2.0",
++      "dependencies": {
++        "esutils": "^2.0.2"
++      },
++      "engines": {
++        "node": ">=0.10.0"
++      }
++    },
++    "node_modules/eslint-scope": {
++      "version": "7.2.2",
++      "dev": true,
++      "license": "BSD-2-Clause",
++      "dependencies": {
++        "esrecurse": "^4.3.0",
++        "estraverse": "^5.2.0"
++      },
++      "engines": {
++        "node": "^12.22.0 || ^14.17.0 || >=16.0.0"
++      },
++      "funding": {
++        "url": "https://opencollective.com/eslint"
++      }
++    },
++    "node_modules/eslint-visitor-keys": {
++      "version": "3.4.3",
++      "dev": true,
++      "license": "Apache-2.0",
++      "engines": {
++        "node": "^12.22.0 || ^14.17.0 || >=16.0.0"
++      },
++      "funding": {
++        "url": "https://opencollective.com/eslint"
++      }
++    },
++    "node_modules/espree": {
++      "version": "9.6.1",
++      "dev": true,
++      "license": "BSD-2-Clause",
++      "dependencies": {
++        "acorn": "^8.9.0",
++        "acorn-jsx": "^5.3.2",
++        "eslint-visitor-keys": "^3.4.1"
++      },
++      "engines": {
++        "node": "^12.22.0 || ^14.17.0 || >=16.0.0"
++      },
++      "funding": {
++        "url": "https://opencollective.com/eslint"
++      }
++    },
++    "node_modules/esquery": {
++      "version": "1.6.0",
++      "dev": true,
++      "license": "BSD-3-Clause",
++      "dependencies": {
++        "estraverse": "^5.1.0"
++      },
++      "engines": {
++        "node": ">=0.10"
++      }
++    },
++    "node_modules/esrecurse": {
++      "version": "4.3.0",
++      "dev": true,
++      "license": "BSD-2-Clause",
++      "dependencies": {
++        "estraverse": "^5.2.0"
++      },
++      "engines": {
++        "node": ">=4.0"
++      }
++    },
++    "node_modules/estraverse": {
++      "version": "5.3.0",
++      "dev": true,
++      "license": "BSD-2-Clause",
++      "engines": {
++        "node": ">=4.0"
++      }
++    },
++    "node_modules/esutils": {
++      "version": "2.0.3",
++      "dev": true,
++      "license": "BSD-2-Clause",
++      "engines": {
++        "node": ">=0.10.0"
++      }
++    },
++    "node_modules/fast-deep-equal": {
++      "version": "3.1.3",
++      "dev": true,
++      "license": "MIT"
++    },
++    "node_modules/fast-json-stable-stringify": {
++      "version": "2.1.0",
++      "dev": true,
++      "license": "MIT"
++    },
++    "node_modules/fast-levenshtein": {
++      "version": "2.0.6",
++      "dev": true,
++      "license": "MIT"
++    },
++    "node_modules/fastq": {
++      "version": "1.19.1",
++      "dev": true,
++      "license": "ISC",
++      "dependencies": {
++        "reusify": "^1.0.4"
++      }
++    },
++    "node_modules/file-entry-cache": {
++      "version": "6.0.1",
++      "dev": true,
++      "license": "MIT",
++      "dependencies": {
++        "flat-cache": "^3.0.4"
++      },
++      "engines": {
++        "node": "^10.12.0 || >=12.0.0"
++      }
++    },
++    "node_modules/find-up": {
++      "version": "5.0.0",
++      "dev": true,
++      "license": "MIT",
++      "dependencies": {
++        "locate-path": "^6.0.0",
++        "path-exists": "^4.0.0"
++      },
++      "engines": {
++        "node": ">=10"
++      },
++      "funding": {
++        "url": "https://github.com/sponsors/sindresorhus"
++      }
++    },
++    "node_modules/flat-cache": {
++      "version": "3.2.0",
++      "dev": true,
++      "license": "MIT",
++      "dependencies": {
++        "flatted": "^3.2.9",
++        "keyv": "^4.5.3",
++        "rimraf": "^3.0.2"
++      },
++      "engines": {
++        "node": "^10.12.0 || >=12.0.0"
++      }
++    },
++    "node_modules/flatted": {
++      "version": "3.3.3",
++      "dev": true,
++      "license": "ISC"
++    },
++    "node_modules/follow-redirects": {
++      "version": "1.15.11",
++      "funding": [
++        {
++          "type": "individual",
++          "url": "https://github.com/sponsors/RubenVerborgh"
++        }
++      ],
++      "license": "MIT",
++      "engines": {
++        "node": ">=4.0"
++      },
++      "peerDependenciesMeta": {
++        "debug": {
++          "optional": true
++        }
++      }
++    },
++    "node_modules/for-each": {
++      "version": "0.3.5",
++      "dev": true,
++      "license": "MIT",
++      "dependencies": {
++        "is-callable": "^1.2.7"
++      },
++      "engines": {
++        "node": ">= 0.4"
++      },
++      "funding": {
++        "url": "https://github.com/sponsors/ljharb"
++      }
++    },
++    "node_modules/form-data": {
++      "version": "4.0.4",
++      "license": "MIT",
++      "dependencies": {
++        "asynckit": "^0.4.0",
++        "combined-stream": "^1.0.8",
++        "es-set-tostringtag": "^2.1.0",
++        "hasown": "^2.0.2",
++        "mime-types": "^2.1.12"
++      },
++      "engines": {
++        "node": ">= 6"
++      }
++    },
++    "node_modules/fs.realpath": {
++      "version": "1.0.0",
++      "dev": true,
++      "license": "ISC"
++    },
++    "node_modules/function-bind": {
++      "version": "1.1.2",
++      "license": "MIT",
++      "funding": {
++        "url": "https://github.com/sponsors/ljharb"
++      }
++    },
++    "node_modules/function.prototype.name": {
++      "version": "1.1.8",
++      "dev": true,
++      "license": "MIT",
++      "dependencies": {
++        "call-bind": "^1.0.8",
++        "call-bound": "^1.0.3",
++        "define-properties": "^1.2.1",
++        "functions-have-names": "^1.2.3",
++        "hasown": "^2.0.2",
++        "is-callable": "^1.2.7"
++      },
++      "engines": {
++        "node": ">= 0.4"
++      },
++      "funding": {
++        "url": "https://github.com/sponsors/ljharb"
++      }
++    },
++    "node_modules/functions-have-names": {
++      "version": "1.2.3",
++      "dev": true,
++      "license": "MIT",
++      "funding": {
++        "url": "https://github.com/sponsors/ljharb"
++      }
++    },
++    "node_modules/generator-function": {
++      "version": "2.0.1",
++      "dev": true,
++      "license": "MIT",
++      "engines": {
++        "node": ">= 0.4"
++      }
++    },
++    "node_modules/gensync": {
++      "version": "1.0.0-beta.2",
++      "dev": true,
++      "license": "MIT",
++      "engines": {
++        "node": ">=6.9.0"
++      }
++    },
++    "node_modules/get-intrinsic": {
++      "version": "1.3.0",
++      "license": "MIT",
++      "dependencies": {
++        "call-bind-apply-helpers": "^1.0.2",
++        "es-define-property": "^1.0.1",
++        "es-errors": "^1.3.0",
++        "es-object-atoms": "^1.1.1",
++        "function-bind": "^1.1.2",
++        "get-proto": "^1.0.1",
++        "gopd": "^1.2.0",
++        "has-symbols": "^1.1.0",
++        "hasown": "^2.0.2",
++        "math-intrinsics": "^1.1.0"
++      },
++      "engines": {
++        "node": ">= 0.4"
++      },
++      "funding": {
++        "url": "https://github.com/sponsors/ljharb"
++      }
++    },
++    "node_modules/get-proto": {
++      "version": "1.0.1",
++      "license": "MIT",
++      "dependencies": {
++        "dunder-proto": "^1.0.1",
++        "es-object-atoms": "^1.0.0"
++      },
++      "engines": {
++        "node": ">= 0.4"
++      }
++    },
++    "node_modules/get-symbol-description": {
++      "version": "1.1.0",
++      "dev": true,
++      "license": "MIT",
++      "dependencies": {
++        "call-bound": "^1.0.3",
++        "es-errors": "^1.3.0",
++        "get-intrinsic": "^1.2.6"
++      },
++      "engines": {
++        "node": ">= 0.4"
++      },
++      "funding": {
++        "url": "https://github.com/sponsors/ljharb"
++      }
++    },
++    "node_modules/glob": {
++      "version": "7.2.3",
++      "dev": true,
++      "license": "ISC",
++      "dependencies": {
++        "fs.realpath": "^1.0.0",
++        "inflight": "^1.0.4",
++        "inherits": "2",
++        "minimatch": "^3.1.1",
++        "once": "^1.3.0",
++        "path-is-absolute": "^1.0.0"
++      },
++      "engines": {
++        "node": "*"
++      },
++      "funding": {
++        "url": "https://github.com/sponsors/isaacs"
++      }
++    },
++    "node_modules/glob-parent": {
++      "version": "6.0.2",
++      "dev": true,
++      "license": "ISC",
++      "dependencies": {
++        "is-glob": "^4.0.3"
++      },
++      "engines": {
++        "node": ">=10.13.0"
++      }
++    },
++    "node_modules/globals": {
++      "version": "13.24.0",
++      "dev": true,
++      "license": "MIT",
++      "dependencies": {
++        "type-fest": "^0.20.2"
++      },
++      "engines": {
++        "node": ">=8"
++      },
++      "funding": {
++        "url": "https://github.com/sponsors/sindresorhus"
++      }
++    },
++    "node_modules/globalthis": {
++      "version": "1.0.4",
++      "dev": true,
++      "license": "MIT",
++      "dependencies": {
++        "define-properties": "^1.2.1",
++        "gopd": "^1.0.1"
++      },
++      "engines": {
++        "node": ">= 0.4"
++      },
++      "funding": {
++        "url": "https://github.com/sponsors/ljharb"
++      }
++    },
++    "node_modules/gopd": {
++      "version": "1.2.0",
++      "license": "MIT",
++      "engines": {
++        "node": ">= 0.4"
++      },
++      "funding": {
++        "url": "https://github.com/sponsors/ljharb"
++      }
++    },
++    "node_modules/graphemer": {
++      "version": "1.4.0",
++      "dev": true,
++      "license": "MIT"
++    },
++    "node_modules/has-bigints": {
++      "version": "1.1.0",
++      "dev": true,
++      "license": "MIT",
++      "engines": {
++        "node": ">= 0.4"
++      },
++      "funding": {
++        "url": "https://github.com/sponsors/ljharb"
++      }
++    },
++    "node_modules/has-flag": {
++      "version": "4.0.0",
++      "dev": true,
++      "license": "MIT",
++      "engines": {
++        "node": ">=8"
++      }
++    },
++    "node_modules/has-property-descriptors": {
++      "version": "1.0.2",
++      "dev": true,
++      "license": "MIT",
++      "dependencies": {
++        "es-define-property": "^1.0.0"
++      },
++      "funding": {
++        "url": "https://github.com/sponsors/ljharb"
++      }
++    },
++    "node_modules/has-proto": {
++      "version": "1.2.0",
++      "dev": true,
++      "license": "MIT",
++      "dependencies": {
++        "dunder-proto": "^1.0.0"
++      },
++      "engines": {
++        "node": ">= 0.4"
++      },
++      "funding": {
++        "url": "https://github.com/sponsors/ljharb"
++      }
++    },
++    "node_modules/has-symbols": {
++      "version": "1.1.0",
++      "license": "MIT",
++      "engines": {
++        "node": ">= 0.4"
++      },
++      "funding": {
++        "url": "https://github.com/sponsors/ljharb"
++      }
++    },
++    "node_modules/has-tostringtag": {
++      "version": "1.0.2",
++      "license": "MIT",
++      "dependencies": {
++        "has-symbols": "^1.0.3"
++      },
++      "engines": {
++        "node": ">= 0.4"
++      },
++      "funding": {
++        "url": "https://github.com/sponsors/ljharb"
++      }
++    },
++    "node_modules/hasown": {
++      "version": "2.0.2",
++      "license": "MIT",
++      "dependencies": {
++        "function-bind": "^1.1.2"
++      },
++      "engines": {
++        "node": ">= 0.4"
++      }
++    },
++    "node_modules/ignore": {
++      "version": "5.3.2",
++      "dev": true,
++      "license": "MIT",
++      "engines": {
++        "node": ">= 4"
++      }
++    },
++    "node_modules/import-fresh": {
++      "version": "3.3.1",
++      "dev": true,
++      "license": "MIT",
++      "dependencies": {
++        "parent-module": "^1.0.0",
++        "resolve-from": "^4.0.0"
++      },
++      "engines": {
++        "node": ">=6"
++      },
++      "funding": {
++        "url": "https://github.com/sponsors/sindresorhus"
++      }
++    },
++    "node_modules/imurmurhash": {
++      "version": "0.1.4",
++      "dev": true,
++      "license": "MIT",
++      "engines": {
++        "node": ">=0.8.19"
++      }
++    },
++    "node_modules/inflight": {
++      "version": "1.0.6",
++      "dev": true,
++      "license": "ISC",
++      "dependencies": {
++        "once": "^1.3.0",
++        "wrappy": "1"
++      }
++    },
++    "node_modules/inherits": {
++      "version": "2.0.4",
++      "dev": true,
++      "license": "ISC"
++    },
++    "node_modules/internal-slot": {
++      "version": "1.1.0",
++      "dev": true,
++      "license": "MIT",
++      "dependencies": {
++        "es-errors": "^1.3.0",
++        "hasown": "^2.0.2",
++        "side-channel": "^1.1.0"
++      },
++      "engines": {
++        "node": ">= 0.4"
++      }
++    },
++    "node_modules/is-array-buffer": {
++      "version": "3.0.5",
++      "dev": true,
++      "license": "MIT",
++      "dependencies": {
++        "call-bind": "^1.0.8",
++        "call-bound": "^1.0.3",
++        "get-intrinsic": "^1.2.6"
++      },
++      "engines": {
++        "node": ">= 0.4"
++      },
++      "funding": {
++        "url": "https://github.com/sponsors/ljharb"
++      }
++    },
++    "node_modules/is-async-function": {
++      "version": "2.1.1",
++      "dev": true,
++      "license": "MIT",
++      "dependencies": {
++        "async-function": "^1.0.0",
++        "call-bound": "^1.0.3",
++        "get-proto": "^1.0.1",
++        "has-tostringtag": "^1.0.2",
++        "safe-regex-test": "^1.1.0"
++      },
++      "engines": {
++        "node": ">= 0.4"
++      },
++      "funding": {
++        "url": "https://github.com/sponsors/ljharb"
++      }
++    },
++    "node_modules/is-bigint": {
++      "version": "1.1.0",
++      "dev": true,
++      "license": "MIT",
++      "dependencies": {
++        "has-bigints": "^1.0.2"
++      },
++      "engines": {
++        "node": ">= 0.4"
++      },
++      "funding": {
++        "url": "https://github.com/sponsors/ljharb"
++      }
++    },
++    "node_modules/is-boolean-object": {
++      "version": "1.2.2",
++      "dev": true,
++      "license": "MIT",
++      "dependencies": {
++        "call-bound": "^1.0.3",
++        "has-tostringtag": "^1.0.2"
++      },
++      "engines": {
++        "node": ">= 0.4"
++      },
++      "funding": {
++        "url": "https://github.com/sponsors/ljharb"
++      }
++    },
++    "node_modules/is-callable": {
++      "version": "1.2.7",
++      "dev": true,
++      "license": "MIT",
++      "engines": {
++        "node": ">= 0.4"
++      },
++      "funding": {
++        "url": "https://github.com/sponsors/ljharb"
++      }
++    },
++    "node_modules/is-core-module": {
++      "version": "2.16.1",
++      "dev": true,
++      "license": "MIT",
++      "dependencies": {
++        "hasown": "^2.0.2"
++      },
++      "engines": {
++        "node": ">= 0.4"
++      },
++      "funding": {
++        "url": "https://github.com/sponsors/ljharb"
++      }
++    },
++    "node_modules/is-data-view": {
++      "version": "1.0.2",
++      "dev": true,
++      "license": "MIT",
++      "dependencies": {
++        "call-bound": "^1.0.2",
++        "get-intrinsic": "^1.2.6",
++        "is-typed-array": "^1.1.13"
++      },
++      "engines": {
++        "node": ">= 0.4"
++      },
++      "funding": {
++        "url": "https://github.com/sponsors/ljharb"
++      }
++    },
++    "node_modules/is-date-object": {
++      "version": "1.1.0",
++      "dev": true,
++      "license": "MIT",
++      "dependencies": {
++        "call-bound": "^1.0.2",
++        "has-tostringtag": "^1.0.2"
++      },
++      "engines": {
++        "node": ">= 0.4"
++      },
++      "funding": {
++        "url": "https://github.com/sponsors/ljharb"
++      }
++    },
++    "node_modules/is-extglob": {
++      "version": "2.1.1",
++      "dev": true,
++      "license": "MIT",
++      "engines": {
++        "node": ">=0.10.0"
++      }
++    },
++    "node_modules/is-finalizationregistry": {
++      "version": "1.1.1",
++      "dev": true,
++      "license": "MIT",
++      "dependencies": {
++        "call-bound": "^1.0.3"
++      },
++      "engines": {
++        "node": ">= 0.4"
++      },
++      "funding": {
++        "url": "https://github.com/sponsors/ljharb"
++      }
++    },
++    "node_modules/is-generator-function": {
++      "version": "1.1.2",
++      "dev": true,
++      "license": "MIT",
++      "dependencies": {
++        "call-bound": "^1.0.4",
++        "generator-function": "^2.0.0",
++        "get-proto": "^1.0.1",
++        "has-tostringtag": "^1.0.2",
++        "safe-regex-test": "^1.1.0"
++      },
++      "engines": {
++        "node": ">= 0.4"
++      },
++      "funding": {
++        "url": "https://github.com/sponsors/ljharb"
++      }
++    },
++    "node_modules/is-glob": {
++      "version": "4.0.3",
++      "dev": true,
++      "license": "MIT",
++      "dependencies": {
++        "is-extglob": "^2.1.1"
++      },
++      "engines": {
++        "node": ">=0.10.0"
++      }
++    },
++    "node_modules/is-map": {
++      "version": "2.0.3",
++      "dev": true,
++      "license": "MIT",
++      "engines": {
++        "node": ">= 0.4"
++      },
++      "funding": {
++        "url": "https://github.com/sponsors/ljharb"
++      }
++    },
++    "node_modules/is-negative-zero": {
++      "version": "2.0.3",
++      "dev": true,
++      "license": "MIT",
++      "engines": {
++        "node": ">= 0.4"
++      },
++      "funding": {
++        "url": "https://github.com/sponsors/ljharb"
++      }
++    },
++    "node_modules/is-number-object": {
++      "version": "1.1.1",
++      "dev": true,
++      "license": "MIT",
++      "dependencies": {
++        "call-bound": "^1.0.3",
++        "has-tostringtag": "^1.0.2"
++      },
++      "engines": {
++        "node": ">= 0.4"
++      },
++      "funding": {
++        "url": "https://github.com/sponsors/ljharb"
++      }
++    },
++    "node_modules/is-path-inside": {
++      "version": "3.0.3",
++      "dev": true,
++      "license": "MIT",
++      "engines": {
++        "node": ">=8"
++      }
++    },
++    "node_modules/is-regex": {
++      "version": "1.2.1",
++      "dev": true,
++      "license": "MIT",
++      "dependencies": {
++        "call-bound": "^1.0.2",
++        "gopd": "^1.2.0",
++        "has-tostringtag": "^1.0.2",
++        "hasown": "^2.0.2"
++      },
++      "engines": {
++        "node": ">= 0.4"
++      },
++      "funding": {
++        "url": "https://github.com/sponsors/ljharb"
++      }
++    },
++    "node_modules/is-set": {
++      "version": "2.0.3",
++      "dev": true,
++      "license": "MIT",
++      "engines": {
++        "node": ">= 0.4"
++      },
++      "funding": {
++        "url": "https://github.com/sponsors/ljharb"
++      }
++    },
++    "node_modules/is-shared-array-buffer": {
++      "version": "1.0.4",
++      "dev": true,
++      "license": "MIT",
++      "dependencies": {
++        "call-bound": "^1.0.3"
++      },
++      "engines": {
++        "node": ">= 0.4"
++      },
++      "funding": {
++        "url": "https://github.com/sponsors/ljharb"
++      }
++    },
++    "node_modules/is-string": {
++      "version": "1.1.1",
++      "dev": true,
++      "license": "MIT",
++      "dependencies": {
++        "call-bound": "^1.0.3",
++        "has-tostringtag": "^1.0.2"
++      },
++      "engines": {
++        "node": ">= 0.4"
++      },
++      "funding": {
++        "url": "https://github.com/sponsors/ljharb"
++      }
++    },
++    "node_modules/is-symbol": {
++      "version": "1.1.1",
++      "dev": true,
++      "license": "MIT",
++      "dependencies": {
++        "call-bound": "^1.0.2",
++        "has-symbols": "^1.1.0",
++        "safe-regex-test": "^1.1.0"
++      },
++      "engines": {
++        "node": ">= 0.4"
++      },
++      "funding": {
++        "url": "https://github.com/sponsors/ljharb"
++      }
++    },
++    "node_modules/is-typed-array": {
++      "version": "1.1.15",
++      "dev": true,
++      "license": "MIT",
++      "dependencies": {
++        "which-typed-array": "^1.1.16"
++      },
++      "engines": {
++        "node": ">= 0.4"
++      },
++      "funding": {
++        "url": "https://github.com/sponsors/ljharb"
++      }
++    },
++    "node_modules/is-weakmap": {
++      "version": "2.0.2",
++      "dev": true,
++      "license": "MIT",
++      "engines": {
++        "node": ">= 0.4"
++      },
++      "funding": {
++        "url": "https://github.com/sponsors/ljharb"
++      }
++    },
++    "node_modules/is-weakref": {
++      "version": "1.1.1",
++      "dev": true,
++      "license": "MIT",
++      "dependencies": {
++        "call-bound": "^1.0.3"
++      },
++      "engines": {
++        "node": ">= 0.4"
++      },
++      "funding": {
++        "url": "https://github.com/sponsors/ljharb"
++      }
++    },
++    "node_modules/is-weakset": {
++      "version": "2.0.4",
++      "dev": true,
++      "license": "MIT",
++      "dependencies": {
++        "call-bound": "^1.0.3",
++        "get-intrinsic": "^1.2.6"
++      },
++      "engines": {
++        "node": ">= 0.4"
++      },
++      "funding": {
++        "url": "https://github.com/sponsors/ljharb"
++      }
++    },
++    "node_modules/isarray": {
++      "version": "2.0.5",
++      "dev": true,
++      "license": "MIT"
++    },
++    "node_modules/isexe": {
++      "version": "2.0.0",
++      "dev": true,
++      "license": "ISC"
++    },
++    "node_modules/iterator.prototype": {
++      "version": "1.1.5",
++      "dev": true,
++      "license": "MIT",
++      "dependencies": {
++        "define-data-property": "^1.1.4",
++        "es-object-atoms": "^1.0.0",
++        "get-intrinsic": "^1.2.6",
++        "get-proto": "^1.0.0",
++        "has-symbols": "^1.1.0",
++        "set-function-name": "^2.0.2"
++      },
++      "engines": {
++        "node": ">= 0.4"
++      }
++    },
++    "node_modules/js-tokens": {
++      "version": "4.0.0",
++      "license": "MIT"
++    },
++    "node_modules/js-yaml": {
++      "version": "4.1.0",
++      "dev": true,
++      "license": "MIT",
++      "dependencies": {
++        "argparse": "^2.0.1"
++      },
++      "bin": {
++        "js-yaml": "bin/js-yaml.js"
++      }
++    },
++    "node_modules/jsesc": {
++      "version": "3.1.0",
++      "dev": true,
++      "license": "MIT",
++      "bin": {
++        "jsesc": "bin/jsesc"
++      },
++      "engines": {
++        "node": ">=6"
++      }
++    },
++    "node_modules/json-buffer": {
++      "version": "3.0.1",
++      "dev": true,
++      "license": "MIT"
++    },
++    "node_modules/json-schema-traverse": {
++      "version": "0.4.1",
++      "dev": true,
++      "license": "MIT"
++    },
++    "node_modules/json-stable-stringify-without-jsonify": {
++      "version": "1.0.1",
++      "dev": true,
++      "license": "MIT"
++    },
++    "node_modules/json5": {
++      "version": "2.2.3",
++      "dev": true,
++      "license": "MIT",
++      "bin": {
++        "json5": "lib/cli.js"
++      },
++      "engines": {
++        "node": ">=6"
++      }
++    },
++    "node_modules/jsx-ast-utils": {
++      "version": "3.3.5",
++      "dev": true,
++      "license": "MIT",
++      "dependencies": {
++        "array-includes": "^3.1.6",
++        "array.prototype.flat": "^1.3.1",
++        "object.assign": "^4.1.4",
++        "object.values": "^1.1.6"
++      },
++      "engines": {
++        "node": ">=4.0"
++      }
++    },
++    "node_modules/keyv": {
++      "version": "4.5.4",
++      "dev": true,
++      "license": "MIT",
++      "dependencies": {
++        "json-buffer": "3.0.1"
++      }
++    },
++    "node_modules/language-subtag-registry": {
++      "version": "0.3.23",
++      "dev": true,
++      "license": "CC0-1.0"
++    },
++    "node_modules/language-tags": {
++      "version": "1.0.9",
++      "dev": true,
++      "license": "MIT",
++      "dependencies": {
++        "language-subtag-registry": "^0.3.20"
++      },
++      "engines": {
++        "node": ">=0.10"
++      }
++    },
++    "node_modules/levn": {
++      "version": "0.4.1",
++      "dev": true,
++      "license": "MIT",
++      "dependencies": {
++        "prelude-ls": "^1.2.1",
++        "type-check": "~0.4.0"
++      },
++      "engines": {
++        "node": ">= 0.8.0"
++      }
++    },
++    "node_modules/locate-path": {
++      "version": "6.0.0",
++      "dev": true,
++      "license": "MIT",
++      "dependencies": {
++        "p-locate": "^5.0.0"
++      },
++      "engines": {
++        "node": ">=10"
++      },
++      "funding": {
++        "url": "https://github.com/sponsors/sindresorhus"
++      }
++    },
++    "node_modules/lodash.merge": {
++      "version": "4.6.2",
++      "dev": true,
++      "license": "MIT"
++    },
++    "node_modules/loose-envify": {
++      "version": "1.4.0",
++      "license": "MIT",
++      "dependencies": {
++        "js-tokens": "^3.0.0 || ^4.0.0"
++      },
++      "bin": {
++        "loose-envify": "cli.js"
++      }
++    },
++    "node_modules/lru-cache": {
++      "version": "5.1.1",
++      "dev": true,
++      "license": "ISC",
++      "dependencies": {
++        "yallist": "^3.0.2"
++      }
++    },
++    "node_modules/math-intrinsics": {
++      "version": "1.1.0",
++      "license": "MIT",
++      "engines": {
++        "node": ">= 0.4"
++      }
++    },
++    "node_modules/mime-db": {
++      "version": "1.52.0",
++      "license": "MIT",
++      "engines": {
++        "node": ">= 0.6"
++      }
++    },
++    "node_modules/mime-types": {
++      "version": "2.1.35",
++      "license": "MIT",
++      "dependencies": {
++        "mime-db": "1.52.0"
++      },
++      "engines": {
++        "node": ">= 0.6"
++      }
++    },
++    "node_modules/minimatch": {
++      "version": "3.1.2",
++      "dev": true,
++      "license": "ISC",
++      "dependencies": {
++        "brace-expansion": "^1.1.7"
++      },
++      "engines": {
++        "node": "*"
++      }
++    },
++    "node_modules/ms": {
++      "version": "2.1.3",
++      "dev": true,
++      "license": "MIT"
++    },
++    "node_modules/nanoid": {
++      "version": "3.3.11",
++      "dev": true,
++      "funding": [
++        {
++          "type": "github",
++          "url": "https://github.com/sponsors/ai"
++        }
++      ],
++      "license": "MIT",
++      "bin": {
++        "nanoid": "bin/nanoid.cjs"
++      },
++      "engines": {
++        "node": "^10 || ^12 || ^13.7 || ^14 || >=15.0.1"
++      }
++    },
++    "node_modules/natural-compare": {
++      "version": "1.4.0",
++      "dev": true,
++      "license": "MIT"
++    },
++    "node_modules/node-releases": {
++      "version": "2.0.23",
++      "dev": true,
++      "license": "MIT"
++    },
++    "node_modules/object-assign": {
++      "version": "4.1.1",
++      "dev": true,
++      "license": "MIT",
++      "engines": {
++        "node": ">=0.10.0"
++      }
++    },
++    "node_modules/object-inspect": {
++      "version": "1.13.4",
++      "dev": true,
++      "license": "MIT",
++      "engines": {
++        "node": ">= 0.4"
++      },
++      "funding": {
++        "url": "https://github.com/sponsors/ljharb"
++      }
++    },
++    "node_modules/object-keys": {
++      "version": "1.1.1",
++      "dev": true,
++      "license": "MIT",
++      "engines": {
++        "node": ">= 0.4"
++      }
++    },
++    "node_modules/object.assign": {
++      "version": "4.1.7",
++      "dev": true,
++      "license": "MIT",
++      "dependencies": {
++        "call-bind": "^1.0.8",
++        "call-bound": "^1.0.3",
++        "define-properties": "^1.2.1",
++        "es-object-atoms": "^1.0.0",
++        "has-symbols": "^1.1.0",
++        "object-keys": "^1.1.1"
++      },
++      "engines": {
++        "node": ">= 0.4"
++      },
++      "funding": {
++        "url": "https://github.com/sponsors/ljharb"
++      }
++    },
++    "node_modules/object.entries": {
++      "version": "1.1.9",
++      "dev": true,
++      "license": "MIT",
++      "dependencies": {
++        "call-bind": "^1.0.8",
++        "call-bound": "^1.0.4",
++        "define-properties": "^1.2.1",
++        "es-object-atoms": "^1.1.1"
++      },
++      "engines": {
++        "node": ">= 0.4"
++      }
++    },
++    "node_modules/object.fromentries": {
++      "version": "2.0.8",
++      "dev": true,
++      "license": "MIT",
++      "dependencies": {
++        "call-bind": "^1.0.7",
++        "define-properties": "^1.2.1",
++        "es-abstract": "^1.23.2",
++        "es-object-atoms": "^1.0.0"
++      },
++      "engines": {
++        "node": ">= 0.4"
++      },
++      "funding": {
++        "url": "https://github.com/sponsors/ljharb"
++      }
++    },
++    "node_modules/object.values": {
++      "version": "1.2.1",
++      "dev": true,
++      "license": "MIT",
++      "dependencies": {
++        "call-bind": "^1.0.8",
++        "call-bound": "^1.0.3",
++        "define-properties": "^1.2.1",
++        "es-object-atoms": "^1.0.0"
++      },
++      "engines": {
++        "node": ">= 0.4"
++      },
++      "funding": {
++        "url": "https://github.com/sponsors/ljharb"
++      }
++    },
++    "node_modules/once": {
++      "version": "1.4.0",
++      "dev": true,
++      "license": "ISC",
++      "dependencies": {
++        "wrappy": "1"
++      }
++    },
++    "node_modules/optionator": {
++      "version": "0.9.4",
++      "dev": true,
++      "license": "MIT",
++      "dependencies": {
++        "deep-is": "^0.1.3",
++        "fast-levenshtein": "^2.0.6",
++        "levn": "^0.4.1",
++        "prelude-ls": "^1.2.1",
++        "type-check": "^0.4.0",
++        "word-wrap": "^1.2.5"
++      },
++      "engines": {
++        "node": ">= 0.8.0"
++      }
++    },
++    "node_modules/own-keys": {
++      "version": "1.0.1",
++      "dev": true,
++      "license": "MIT",
++      "dependencies": {
++        "get-intrinsic": "^1.2.6",
++        "object-keys": "^1.1.1",
++        "safe-push-apply": "^1.0.0"
++      },
++      "engines": {
++        "node": ">= 0.4"
++      },
++      "funding": {
++        "url": "https://github.com/sponsors/ljharb"
++      }
++    },
++    "node_modules/p-limit": {
++      "version": "3.1.0",
++      "dev": true,
++      "license": "MIT",
++      "dependencies": {
++        "yocto-queue": "^0.1.0"
++      },
++      "engines": {
++        "node": ">=10"
++      },
++      "funding": {
++        "url": "https://github.com/sponsors/sindresorhus"
++      }
++    },
++    "node_modules/p-locate": {
++      "version": "5.0.0",
++      "dev": true,
++      "license": "MIT",
++      "dependencies": {
++        "p-limit": "^3.0.2"
++      },
++      "engines": {
++        "node": ">=10"
++      },
++      "funding": {
++        "url": "https://github.com/sponsors/sindresorhus"
++      }
++    },
++    "node_modules/parent-module": {
++      "version": "1.0.1",
++      "dev": true,
++      "license": "MIT",
++      "dependencies": {
++        "callsites": "^3.0.0"
++      },
++      "engines": {
++        "node": ">=6"
++      }
++    },
++    "node_modules/path-exists": {
++      "version": "4.0.0",
++      "dev": true,
++      "license": "MIT",
++      "engines": {
++        "node": ">=8"
++      }
++    },
++    "node_modules/path-is-absolute": {
++      "version": "1.0.1",
++      "dev": true,
++      "license": "MIT",
++      "engines": {
++        "node": ">=0.10.0"
++      }
++    },
++    "node_modules/path-key": {
++      "version": "3.1.1",
++      "dev": true,
++      "license": "MIT",
++      "engines": {
++        "node": ">=8"
++      }
++    },
++    "node_modules/path-parse": {
++      "version": "1.0.7",
++      "dev": true,
++      "license": "MIT"
++    },
++    "node_modules/picocolors": {
++      "version": "1.1.1",
++      "dev": true,
++      "license": "ISC"
++    },
++    "node_modules/possible-typed-array-names": {
++      "version": "1.1.0",
++      "dev": true,
++      "license": "MIT",
++      "engines": {
++        "node": ">= 0.4"
++      }
++    },
++    "node_modules/postcss": {
++      "version": "8.5.6",
++      "dev": true,
++      "funding": [
++        {
++          "type": "opencollective",
++          "url": "https://opencollective.com/postcss/"
++        },
++        {
++          "type": "tidelift",
++          "url": "https://tidelift.com/funding/github/npm/postcss"
++        },
++        {
++          "type": "github",
++          "url": "https://github.com/sponsors/ai"
++        }
++      ],
++      "license": "MIT",
++      "dependencies": {
++        "nanoid": "^3.3.11",
++        "picocolors": "^1.1.1",
++        "source-map-js": "^1.2.1"
++      },
++      "engines": {
++        "node": "^10 || ^12 || >=14"
++      }
++    },
++    "node_modules/prelude-ls": {
++      "version": "1.2.1",
++      "dev": true,
++      "license": "MIT",
++      "engines": {
++        "node": ">= 0.8.0"
++      }
++    },
++    "node_modules/prop-types": {
++      "version": "15.8.1",
++      "dev": true,
++      "license": "MIT",
++      "dependencies": {
++        "loose-envify": "^1.4.0",
++        "object-assign": "^4.1.1",
++        "react-is": "^16.13.1"
++      }
++    },
++    "node_modules/proxy-from-env": {
++      "version": "1.1.0",
++      "license": "MIT"
++    },
++    "node_modules/punycode": {
++      "version": "2.3.1",
++      "dev": true,
++      "license": "MIT",
++      "engines": {
++        "node": ">=6"
++      }
++    },
++    "node_modules/queue-microtask": {
++      "version": "1.2.3",
++      "dev": true,
++      "funding": [
++        {
++          "type": "github",
++          "url": "https://github.com/sponsors/feross"
++        },
++        {
++          "type": "patreon",
++          "url": "https://www.patreon.com/feross"
++        },
++        {
++          "type": "consulting",
++          "url": "https://feross.org/support"
++        }
++      ],
++      "license": "MIT"
++    },
++    "node_modules/react": {
++      "version": "18.3.1",
++      "license": "MIT",
++      "dependencies": {
++        "loose-envify": "^1.1.0"
++      },
++      "engines": {
++        "node": ">=0.10.0"
++      }
++    },
++    "node_modules/react-dom": {
++      "version": "18.3.1",
++      "license": "MIT",
++      "dependencies": {
++        "loose-envify": "^1.1.0",
++        "scheduler": "^0.23.2"
++      },
++      "peerDependencies": {
++        "react": "^18.3.1"
++      }
++    },
++    "node_modules/react-is": {
++      "version": "16.13.1",
++      "dev": true,
++      "license": "MIT"
++    },
++    "node_modules/react-refresh": {
++      "version": "0.17.0",
++      "dev": true,
++      "license": "MIT",
++      "engines": {
++        "node": ">=0.10.0"
++      }
++    },
++    "node_modules/react-router": {
++      "version": "6.30.1",
++      "license": "MIT",
++      "dependencies": {
++        "@remix-run/router": "1.23.0"
++      },
++      "engines": {
++        "node": ">=14.0.0"
++      },
++      "peerDependencies": {
++        "react": ">=16.8"
++      }
++    },
++    "node_modules/react-router-dom": {
++      "version": "6.30.1",
++      "resolved": "https://registry.npmjs.org/react-router-dom/-/react-router-dom-6.30.1.tgz",
++      "integrity": "sha512-llKsgOkZdbPU1Eg3zK8lCn+sjD9wMRZZPuzmdWWX5SUs8OFkN5HnFVC0u5KMeMaC9aoancFI/KoLuKPqN+hxHw==",
++      "license": "MIT",
++      "dependencies": {
++        "@remix-run/router": "1.23.0",
++        "react-router": "6.30.1"
++      },
++      "engines": {
++        "node": ">=14.0.0"
++      },
++      "peerDependencies": {
++        "react": ">=16.8",
++        "react-dom": ">=16.8"
++      }
++    },
++    "node_modules/reflect.getprototypeof": {
++      "version": "1.0.10",
++      "dev": true,
++      "license": "MIT",
++      "dependencies": {
++        "call-bind": "^1.0.8",
++        "define-properties": "^1.2.1",
++        "es-abstract": "^1.23.9",
++        "es-errors": "^1.3.0",
++        "es-object-atoms": "^1.0.0",
++        "get-intrinsic": "^1.2.7",
++        "get-proto": "^1.0.1",
++        "which-builtin-type": "^1.2.1"
++      },
++      "engines": {
++        "node": ">= 0.4"
++      },
++      "funding": {
++        "url": "https://github.com/sponsors/ljharb"
++      }
++    },
++    "node_modules/regexp.prototype.flags": {
++      "version": "1.5.4",
++      "dev": true,
++      "license": "MIT",
++      "dependencies": {
++        "call-bind": "^1.0.8",
++        "define-properties": "^1.2.1",
++        "es-errors": "^1.3.0",
++        "get-proto": "^1.0.1",
++        "gopd": "^1.2.0",
++        "set-function-name": "^2.0.2"
++      },
++      "engines": {
++        "node": ">= 0.4"
++      },
++      "funding": {
++        "url": "https://github.com/sponsors/ljharb"
++      }
++    },
++    "node_modules/resolve": {
++      "version": "2.0.0-next.5",
++      "dev": true,
++      "license": "MIT",
++      "dependencies": {
++        "is-core-module": "^2.13.0",
++        "path-parse": "^1.0.7",
++        "supports-preserve-symlinks-flag": "^1.0.0"
++      },
++      "bin": {
++        "resolve": "bin/resolve"
++      },
++      "funding": {
++        "url": "https://github.com/sponsors/ljharb"
++      }
++    },
++    "node_modules/resolve-from": {
++      "version": "4.0.0",
++      "dev": true,
++      "license": "MIT",
++      "engines": {
++        "node": ">=4"
++      }
++    },
++    "node_modules/reusify": {
++      "version": "1.1.0",
++      "dev": true,
++      "license": "MIT",
++      "engines": {
++        "iojs": ">=1.0.0",
++        "node": ">=0.10.0"
++      }
++    },
++    "node_modules/rimraf": {
++      "version": "3.0.2",
++      "dev": true,
++      "license": "ISC",
++      "dependencies": {
++        "glob": "^7.1.3"
++      },
++      "bin": {
++        "rimraf": "bin.js"
++      },
++      "funding": {
++        "url": "https://github.com/sponsors/isaacs"
++      }
++    },
++    "node_modules/rollup": {
++      "version": "4.52.4",
++      "dev": true,
++      "license": "MIT",
++      "dependencies": {
++        "@types/estree": "1.0.8"
++      },
++      "bin": {
++        "rollup": "dist/bin/rollup"
++      },
++      "engines": {
++        "node": ">=18.0.0",
++        "npm": ">=8.0.0"
++      },
++      "optionalDependencies": {
++        "@rollup/rollup-android-arm-eabi": "4.52.4",
++        "@rollup/rollup-android-arm64": "4.52.4",
++        "@rollup/rollup-darwin-arm64": "4.52.4",
++        "@rollup/rollup-darwin-x64": "4.52.4",
++        "@rollup/rollup-freebsd-arm64": "4.52.4",
++        "@rollup/rollup-freebsd-x64": "4.52.4",
++        "@rollup/rollup-linux-arm-gnueabihf": "4.52.4",
++        "@rollup/rollup-linux-arm-musleabihf": "4.52.4",
++        "@rollup/rollup-linux-arm64-gnu": "4.52.4",
++        "@rollup/rollup-linux-arm64-musl": "4.52.4",
++        "@rollup/rollup-linux-loong64-gnu": "4.52.4",
++        "@rollup/rollup-linux-ppc64-gnu": "4.52.4",
++        "@rollup/rollup-linux-riscv64-gnu": "4.52.4",
++        "@rollup/rollup-linux-riscv64-musl": "4.52.4",
++        "@rollup/rollup-linux-s390x-gnu": "4.52.4",
++        "@rollup/rollup-linux-x64-gnu": "4.52.4",
++        "@rollup/rollup-linux-x64-musl": "4.52.4",
++        "@rollup/rollup-openharmony-arm64": "4.52.4",
++        "@rollup/rollup-win32-arm64-msvc": "4.52.4",
++        "@rollup/rollup-win32-ia32-msvc": "4.52.4",
++        "@rollup/rollup-win32-x64-gnu": "4.52.4",
++        "@rollup/rollup-win32-x64-msvc": "4.52.4",
++        "fsevents": "~2.3.2"
++      }
++    },
++    "node_modules/run-parallel": {
++      "version": "1.2.0",
++      "dev": true,
++      "funding": [
++        {
++          "type": "github",
++          "url": "https://github.com/sponsors/feross"
++        },
++        {
++          "type": "patreon",
++          "url": "https://www.patreon.com/feross"
++        },
++        {
++          "type": "consulting",
++          "url": "https://feross.org/support"
++        }
++      ],
++      "license": "MIT",
++      "dependencies": {
++        "queue-microtask": "^1.2.2"
++      }
++    },
++    "node_modules/safe-array-concat": {
++      "version": "1.1.3",
++      "dev": true,
++      "license": "MIT",
++      "dependencies": {
++        "call-bind": "^1.0.8",
++        "call-bound": "^1.0.2",
++        "get-intrinsic": "^1.2.6",
++        "has-symbols": "^1.1.0",
++        "isarray": "^2.0.5"
++      },
++      "engines": {
++        "node": ">=0.4"
++      },
++      "funding": {
++        "url": "https://github.com/sponsors/ljharb"
++      }
++    },
++    "node_modules/safe-push-apply": {
++      "version": "1.0.0",
++      "dev": true,
++      "license": "MIT",
++      "dependencies": {
++        "es-errors": "^1.3.0",
++        "isarray": "^2.0.5"
++      },
++      "engines": {
++        "node": ">= 0.4"
++      },
++      "funding": {
++        "url": "https://github.com/sponsors/ljharb"
++      }
++    },
++    "node_modules/safe-regex-test": {
++      "version": "1.1.0",
++      "dev": true,
++      "license": "MIT",
++      "dependencies": {
++        "call-bound": "^1.0.2",
++        "es-errors": "^1.3.0",
++        "is-regex": "^1.2.1"
++      },
++      "engines": {
++        "node": ">= 0.4"
++      },
++      "funding": {
++        "url": "https://github.com/sponsors/ljharb"
++      }
++    },
++    "node_modules/scheduler": {
++      "version": "0.23.2",
++      "license": "MIT",
++      "dependencies": {
++        "loose-envify": "^1.1.0"
++      }
++    },
++    "node_modules/semver": {
++      "version": "6.3.1",
++      "dev": true,
++      "license": "ISC",
++      "bin": {
++        "semver": "bin/semver.js"
++      }
++    },
++    "node_modules/set-function-length": {
++      "version": "1.2.2",
++      "dev": true,
++      "license": "MIT",
++      "dependencies": {
++        "define-data-property": "^1.1.4",
++        "es-errors": "^1.3.0",
++        "function-bind": "^1.1.2",
++        "get-intrinsic": "^1.2.4",
++        "gopd": "^1.0.1",
++        "has-property-descriptors": "^1.0.2"
++      },
++      "engines": {
++        "node": ">= 0.4"
++      }
++    },
++    "node_modules/set-function-name": {
++      "version": "2.0.2",
++      "dev": true,
++      "license": "MIT",
++      "dependencies": {
++        "define-data-property": "^1.1.4",
++        "es-errors": "^1.3.0",
++        "functions-have-names": "^1.2.3",
++        "has-property-descriptors": "^1.0.2"
++      },
++      "engines": {
++        "node": ">= 0.4"
++      }
++    },
++    "node_modules/set-proto": {
++      "version": "1.0.0",
++      "dev": true,
++      "license": "MIT",
++      "dependencies": {
++        "dunder-proto": "^1.0.1",
++        "es-errors": "^1.3.0",
++        "es-object-atoms": "^1.0.0"
++      },
++      "engines": {
++        "node": ">= 0.4"
++      }
++    },
++    "node_modules/shebang-command": {
++      "version": "2.0.0",
++      "dev": true,
++      "license": "MIT",
++      "dependencies": {
++        "shebang-regex": "^3.0.0"
++      },
++      "engines": {
++        "node": ">=8"
++      }
++    },
++    "node_modules/shebang-regex": {
++      "version": "3.0.0",
++      "dev": true,
++      "license": "MIT",
++      "engines": {
++        "node": ">=8"
++      }
++    },
++    "node_modules/side-channel": {
++      "version": "1.1.0",
++      "dev": true,
++      "license": "MIT",
++      "dependencies": {
++        "es-errors": "^1.3.0",
++        "object-inspect": "^1.13.3",
++        "side-channel-list": "^1.0.0",
++        "side-channel-map": "^1.0.1",
++        "side-channel-weakmap": "^1.0.2"
++      },
++      "engines": {
++        "node": ">= 0.4"
++      },
++      "funding": {
++        "url": "https://github.com/sponsors/ljharb"
++      }
++    },
++    "node_modules/side-channel-list": {
++      "version": "1.0.0",
++      "dev": true,
++      "license": "MIT",
++      "dependencies": {
++        "es-errors": "^1.3.0",
++        "object-inspect": "^1.13.3"
++      },
++      "engines": {
++        "node": ">= 0.4"
++      },
++      "funding": {
++        "url": "https://github.com/sponsors/ljharb"
++      }
++    },
++    "node_modules/side-channel-map": {
++      "version": "1.0.1",
++      "dev": true,
++      "license": "MIT",
++      "dependencies": {
++        "call-bound": "^1.0.2",
++        "es-errors": "^1.3.0",
++        "get-intrinsic": "^1.2.5",
++        "object-inspect": "^1.13.3"
++      },
++      "engines": {
++        "node": ">= 0.4"
++      },
++      "funding": {
++        "url": "https://github.com/sponsors/ljharb"
++      }
++    },
++    "node_modules/side-channel-weakmap": {
++      "version": "1.0.2",
++      "dev": true,
++      "license": "MIT",
++      "dependencies": {
++        "call-bound": "^1.0.2",
++        "es-errors": "^1.3.0",
++        "get-intrinsic": "^1.2.5",
++        "object-inspect": "^1.13.3",
++        "side-channel-map": "^1.0.1"
++      },
++      "engines": {
++        "node": ">= 0.4"
++      },
++      "funding": {
++        "url": "https://github.com/sponsors/ljharb"
++      }
++    },
++    "node_modules/source-map-js": {
++      "version": "1.2.1",
++      "dev": true,
++      "license": "BSD-3-Clause",
++      "engines": {
++        "node": ">=0.10.0"
++      }
++    },
++    "node_modules/stop-iteration-iterator": {
++      "version": "1.1.0",
++      "dev": true,
++      "license": "MIT",
++      "dependencies": {
++        "es-errors": "^1.3.0",
++        "internal-slot": "^1.1.0"
++      },
++      "engines": {
++        "node": ">= 0.4"
++      }
++    },
++    "node_modules/string.prototype.includes": {
++      "version": "2.0.1",
++      "dev": true,
++      "license": "MIT",
++      "dependencies": {
++        "call-bind": "^1.0.7",
++        "define-properties": "^1.2.1",
++        "es-abstract": "^1.23.3"
++      },
++      "engines": {
++        "node": ">= 0.4"
++      }
++    },
++    "node_modules/string.prototype.matchall": {
++      "version": "4.0.12",
++      "dev": true,
++      "license": "MIT",
++      "dependencies": {
++        "call-bind": "^1.0.8",
++        "call-bound": "^1.0.3",
++        "define-properties": "^1.2.1",
++        "es-abstract": "^1.23.6",
++        "es-errors": "^1.3.0",
++        "es-object-atoms": "^1.0.0",
++        "get-intrinsic": "^1.2.6",
++        "gopd": "^1.2.0",
++        "has-symbols": "^1.1.0",
++        "internal-slot": "^1.1.0",
++        "regexp.prototype.flags": "^1.5.3",
++        "set-function-name": "^2.0.2",
++        "side-channel": "^1.1.0"
++      },
++      "engines": {
++        "node": ">= 0.4"
++      },
++      "funding": {
++        "url": "https://github.com/sponsors/ljharb"
++      }
++    },
++    "node_modules/string.prototype.repeat": {
++      "version": "1.0.0",
++      "dev": true,
++      "license": "MIT",
++      "dependencies": {
++        "define-properties": "^1.1.3",
++        "es-abstract": "^1.17.5"
++      }
++    },
++    "node_modules/string.prototype.trim": {
++      "version": "1.2.10",
++      "dev": true,
++      "license": "MIT",
++      "dependencies": {
++        "call-bind": "^1.0.8",
++        "call-bound": "^1.0.2",
++        "define-data-property": "^1.1.4",
++        "define-properties": "^1.2.1",
++        "es-abstract": "^1.23.5",
++        "es-object-atoms": "^1.0.0",
++        "has-property-descriptors": "^1.0.2"
++      },
++      "engines": {
++        "node": ">= 0.4"
++      },
++      "funding": {
++        "url": "https://github.com/sponsors/ljharb"
++      }
++    },
++    "node_modules/string.prototype.trimend": {
++      "version": "1.0.9",
++      "dev": true,
++      "license": "MIT",
++      "dependencies": {
++        "call-bind": "^1.0.8",
++        "call-bound": "^1.0.2",
++        "define-properties": "^1.2.1",
++        "es-object-atoms": "^1.0.0"
++      },
++      "engines": {
++        "node": ">= 0.4"
++      },
++      "funding": {
++        "url": "https://github.com/sponsors/ljharb"
++      }
++    },
++    "node_modules/string.prototype.trimstart": {
++      "version": "1.0.8",
++      "dev": true,
++      "license": "MIT",
++      "dependencies": {
++        "call-bind": "^1.0.7",
++        "define-properties": "^1.2.1",
++        "es-object-atoms": "^1.0.0"
++      },
++      "engines": {
++        "node": ">= 0.4"
++      },
++      "funding": {
++        "url": "https://github.com/sponsors/ljharb"
++      }
++    },
++    "node_modules/strip-ansi": {
++      "version": "6.0.1",
++      "dev": true,
++      "license": "MIT",
++      "dependencies": {
++        "ansi-regex": "^5.0.1"
++      },
++      "engines": {
++        "node": ">=8"
++      }
++    },
++    "node_modules/strip-json-comments": {
++      "version": "3.1.1",
++      "dev": true,
++      "license": "MIT",
++      "engines": {
++        "node": ">=8"
++      },
++      "funding": {
++        "url": "https://github.com/sponsors/sindresorhus"
++      }
++    },
++    "node_modules/supports-color": {
++      "version": "7.2.0",
++      "dev": true,
++      "license": "MIT",
++      "dependencies": {
++        "has-flag": "^4.0.0"
++      },
++      "engines": {
++        "node": ">=8"
++      }
++    },
++    "node_modules/supports-preserve-symlinks-flag": {
++      "version": "1.0.0",
++      "dev": true,
++      "license": "MIT",
++      "engines": {
++        "node": ">= 0.4"
++      },
++      "funding": {
++        "url": "https://github.com/sponsors/ljharb"
++      }
++    },
++    "node_modules/text-table": {
++      "version": "0.2.0",
++      "dev": true,
++      "license": "MIT"
++    },
++    "node_modules/type-check": {
++      "version": "0.4.0",
++      "dev": true,
++      "license": "MIT",
++      "dependencies": {
++        "prelude-ls": "^1.2.1"
++      },
++      "engines": {
++        "node": ">= 0.8.0"
++      }
++    },
++    "node_modules/type-fest": {
++      "version": "0.20.2",
++      "dev": true,
++      "license": "(MIT OR CC0-1.0)",
++      "engines": {
++        "node": ">=10"
++      },
++      "funding": {
++        "url": "https://github.com/sponsors/sindresorhus"
++      }
++    },
++    "node_modules/typed-array-buffer": {
++      "version": "1.0.3",
++      "dev": true,
++      "license": "MIT",
++      "dependencies": {
++        "call-bound": "^1.0.3",
++        "es-errors": "^1.3.0",
++        "is-typed-array": "^1.1.14"
++      },
++      "engines": {
++        "node": ">= 0.4"
++      }
++    },
++    "node_modules/typed-array-byte-length": {
++      "version": "1.0.3",
++      "dev": true,
++      "license": "MIT",
++      "dependencies": {
++        "call-bind": "^1.0.8",
++        "for-each": "^0.3.3",
++        "gopd": "^1.2.0",
++        "has-proto": "^1.2.0",
++        "is-typed-array": "^1.1.14"
++      },
++      "engines": {
++        "node": ">= 0.4"
++      },
++      "funding": {
++        "url": "https://github.com/sponsors/ljharb"
++      }
++    },
++    "node_modules/typed-array-byte-offset": {
++      "version": "1.0.4",
++      "dev": true,
++      "license": "MIT",
++      "dependencies": {
++        "available-typed-arrays": "^1.0.7",
++        "call-bind": "^1.0.8",
++        "for-each": "^0.3.3",
++        "gopd": "^1.2.0",
++        "has-proto": "^1.2.0",
++        "is-typed-array": "^1.1.15",
++        "reflect.getprototypeof": "^1.0.9"
++      },
++      "engines": {
++        "node": ">= 0.4"
++      },
++      "funding": {
++        "url": "https://github.com/sponsors/ljharb"
++      }
++    },
++    "node_modules/typed-array-length": {
++      "version": "1.0.7",
++      "dev": true,
++      "license": "MIT",
++      "dependencies": {
++        "call-bind": "^1.0.7",
++        "for-each": "^0.3.3",
++        "gopd": "^1.0.1",
++        "is-typed-array": "^1.1.13",
++        "possible-typed-array-names": "^1.0.0",
++        "reflect.getprototypeof": "^1.0.6"
++      },
++      "engines": {
++        "node": ">= 0.4"
++      },
++      "funding": {
++        "url": "https://github.com/sponsors/ljharb"
++      }
++    },
++    "node_modules/unbox-primitive": {
++      "version": "1.1.0",
++      "dev": true,
++      "license": "MIT",
++      "dependencies": {
++        "call-bound": "^1.0.3",
++        "has-bigints": "^1.0.2",
++        "has-symbols": "^1.1.0",
++        "which-boxed-primitive": "^1.1.1"
++      },
++      "engines": {
++        "node": ">= 0.4"
++      },
++      "funding": {
++        "url": "https://github.com/sponsors/ljharb"
++      }
++    },
++    "node_modules/update-browserslist-db": {
++      "version": "1.1.3",
++      "dev": true,
++      "funding": [
++        {
++          "type": "opencollective",
++          "url": "https://opencollective.com/browserslist"
++        },
++        {
++          "type": "tidelift",
++          "url": "https://tidelift.com/funding/github/npm/browserslist"
++        },
++        {
++          "type": "github",
++          "url": "https://github.com/sponsors/ai"
++        }
++      ],
++      "license": "MIT",
++      "dependencies": {
++        "escalade": "^3.2.0",
++        "picocolors": "^1.1.1"
++      },
++      "bin": {
++        "update-browserslist-db": "cli.js"
++      },
++      "peerDependencies": {
++        "browserslist": ">= 4.21.0"
++      }
++    },
++    "node_modules/uri-js": {
++      "version": "4.4.1",
++      "dev": true,
++      "license": "BSD-2-Clause",
++      "dependencies": {
++        "punycode": "^2.1.0"
++      }
++    },
++    "node_modules/vite": {
++      "version": "5.4.20",
++      "dev": true,
++      "license": "MIT",
++      "dependencies": {
++        "esbuild": "^0.21.3",
++        "postcss": "^8.4.43",
++        "rollup": "^4.20.0"
++      },
++      "bin": {
++        "vite": "bin/vite.js"
++      },
++      "engines": {
++        "node": "^18.0.0 || >=20.0.0"
++      },
++      "funding": {
++        "url": "https://github.com/vitejs/vite?sponsor=1"
++      },
++      "optionalDependencies": {
++        "fsevents": "~2.3.3"
++      },
++      "peerDependencies": {
++        "@types/node": "^18.0.0 || >=20.0.0",
++        "less": "*",
++        "lightningcss": "^1.21.0",
++        "sass": "*",
++        "sass-embedded": "*",
++        "stylus": "*",
++        "sugarss": "*",
++        "terser": "^5.4.0"
++      },
++      "peerDependenciesMeta": {
++        "@types/node": {
++          "optional": true
++        },
++        "less": {
++          "optional": true
++        },
++        "lightningcss": {
++          "optional": true
++        },
++        "sass": {
++          "optional": true
++        },
++        "sass-embedded": {
++          "optional": true
++        },
++        "stylus": {
++          "optional": true
++        },
++        "sugarss": {
++          "optional": true
++        },
++        "terser": {
++          "optional": true
++        }
++      }
++    },
++    "node_modules/which": {
++      "version": "2.0.2",
++      "dev": true,
++      "license": "ISC",
++      "dependencies": {
++        "isexe": "^2.0.0"
++      },
++      "bin": {
++        "node-which": "bin/node-which"
++      },
++      "engines": {
++        "node": ">= 8"
++      }
++    },
++    "node_modules/which-boxed-primitive": {
++      "version": "1.1.1",
++      "dev": true,
++      "license": "MIT",
++      "dependencies": {
++        "is-bigint": "^1.1.0",
++        "is-boolean-object": "^1.2.1",
++        "is-number-object": "^1.1.1",
++        "is-string": "^1.1.1",
++        "is-symbol": "^1.1.1"
++      },
++      "engines": {
++        "node": ">= 0.4"
++      },
++      "funding": {
++        "url": "https://github.com/sponsors/ljharb"
++      }
++    },
++    "node_modules/which-builtin-type": {
++      "version": "1.2.1",
++      "dev": true,
++      "license": "MIT",
++      "dependencies": {
++        "call-bound": "^1.0.2",
++        "function.prototype.name": "^1.1.6",
++        "has-tostringtag": "^1.0.2",
++        "is-async-function": "^2.0.0",
++        "is-date-object": "^1.1.0",
++        "is-finalizationregistry": "^1.1.0",
++        "is-generator-function": "^1.0.10",
++        "is-regex": "^1.2.1",
++        "is-weakref": "^1.0.2",
++        "isarray": "^2.0.5",
++        "which-boxed-primitive": "^1.1.0",
++        "which-collection": "^1.0.2",
++        "which-typed-array": "^1.1.16"
++      },
++      "engines": {
++        "node": ">= 0.4"
++      },
++      "funding": {
++        "url": "https://github.com/sponsors/ljharb"
++      }
++    },
++    "node_modules/which-collection": {
++      "version": "1.0.2",
++      "dev": true,
++      "license": "MIT",
++      "dependencies": {
++        "is-map": "^2.0.3",
++        "is-set": "^2.0.3",
++        "is-weakmap": "^2.0.2",
++        "is-weakset": "^2.0.3"
++      },
++      "engines": {
++        "node": ">= 0.4"
++      },
++      "funding": {
++        "url": "https://github.com/sponsors/ljharb"
++      }
++    },
++    "node_modules/which-typed-array": {
++      "version": "1.1.19",
++      "dev": true,
++      "license": "MIT",
++      "dependencies": {
++        "available-typed-arrays": "^1.0.7",
++        "call-bind": "^1.0.8",
++        "call-bound": "^1.0.4",
++        "for-each": "^0.3.5",
++        "get-proto": "^1.0.1",
++        "gopd": "^1.2.0",
++        "has-tostringtag": "^1.0.2"
++      },
++      "engines": {
++        "node": ">= 0.4"
++      },
++      "funding": {
++        "url": "https://github.com/sponsors/ljharb"
++      }
++    },
++    "node_modules/word-wrap": {
++      "version": "1.2.5",
++      "dev": true,
++      "license": "MIT",
++      "engines": {
++        "node": ">=0.10.0"
++      }
++    },
++    "node_modules/wrappy": {
++      "version": "1.0.2",
++      "dev": true,
++      "license": "ISC"
++    },
++    "node_modules/yallist": {
++      "version": "3.1.1",
++      "dev": true,
++      "license": "ISC"
++    },
++    "node_modules/yocto-queue": {
++      "version": "0.1.0",
++      "dev": true,
++      "license": "MIT",
++      "engines": {
++        "node": ">=10"
++      },
++      "funding": {
++        "url": "https://github.com/sponsors/sindresorhus"
++      }
++    }
++  }
++}
+diff --git a/frontend/package.json b/frontend/package.json
+index 29e30c9..4765cd6 100644
+--- a/frontend/package.json
++++ b/frontend/package.json
+@@ -5,17 +5,17 @@
+   "private": true,
+   "description": "WarpInsight - PageSpeed Analysis Platform",
+   "dependencies": {
++    "axios": "^1.12.2",
+     "react": "^18.2.0",
+     "react-dom": "^18.2.0",
+-    "react-router-dom": "^6.20.0",
+-    "axios": "^1.6.2"
++    "react-router-dom": "^6.30.1"
+   },
+   "devDependencies": {
+     "@vitejs/plugin-react": "^4.2.1",
+-    "vite": "^5.0.8",
+     "eslint": "^8.55.0",
++    "eslint-plugin-jsx-a11y": "^6.8.0",
+     "eslint-plugin-react": "^7.33.2",
+-    "eslint-plugin-jsx-a11y": "^6.8.0"
++    "vite": "^5.0.8"
+   },
+   "scripts": {
+     "dev": "vite",
+@@ -36,4 +36,4 @@
+       "last 1 safari version"
+     ]
+   }
+-}
+\ No newline at end of file
++}
+diff --git a/frontend/src/App.jsx b/frontend/src/App.jsx
+index 950a893..a0a859b 100644
+--- a/frontend/src/App.jsx
++++ b/frontend/src/App.jsx
+@@ -1,64 +1,106 @@
+-// App.jsx - WarpInsight Main Application Component
++// frontend/src/App.jsx - WarpInsight Main Application Component
+ import React from 'react';
+ import { BrowserRouter as Router, Routes, Route } from 'react-router-dom';
+ 
+ // Import Pages
+ import WelcomePage from './pages/WelcomePage';
+-import RequestInfoPage from './pages/RequestInfoPage';
+-import RequestDemoPage from './pages/RequestDemoPage';
+-import SubscriptionsPage from './pages/SubscriptionsPage';
+ import LoginPage from './pages/LoginPage';
++import SubscriptionsPage from './pages/SubscriptionsPage';
+ import CreateAccountPage from './pages/CreateAccountPage';
+-import NotFoundPage from './pages/NotFoundPage';
+-import Layout from '../components/Layout';
+-
+-// Import Styles
++import RequestDemoPage from './pages/RequestDemoPage';
++import RequestInfoPage from './pages/RequestInfoPage';   
++ 
++// Import Styles (if they exist at frontend/styles/)
++// Comment out any that don't exist yet
+ import '../styles/variables.css';
+ import '../styles/base.css';
+-import '../styles/components.css';
+ import '../styles/accessibility.css';
+-import '../styles/welcome.css';
+ 
+ function App() {
+   return (
+-    
+     <Router>
+-      <Layout title="WarpInsight — Discover the final frontier — your data.">
+-        <Routes>
+-          {/* Public Routes */}
+-          <Route path="/" element={<WelcomePage />} />
+-          <Route path="/request-info" element={<RequestInfoPage />} />
+-          <Route path="/request-demo" element={<RequestDemoPage />} />
+-          <Route path="/subscriptions" element={<SubscriptionsPage />} />
+-          <Route path="/login" element={<LoginPage />} />
+-          <Route path="/create-account" element={<CreateAccountPage />} />
+-          
+-          {/* Placeholder routes for footer links */}
+-          <Route path="/privacy" element={<PlaceholderPage title="Privacy Policy" />} />
+-          <Route path="/terms" element={<PlaceholderPage title="Terms of Service" />} />
+-          <Route path="/accessibility" element={<PlaceholderPage title="Accessibility Statement" />} />
+-          <Route path="/contact" element={<PlaceholderPage title="Contact Us" />} />
+-          
+-          {/* 404 Not Found */}
+-          <Route path="*" element={<NotFoundPage />} />
+-        </Routes>
+-      </Layout>
++      <Routes>
++        {/* Public Routes */}
++        <Route path="/" element={<WelcomePage />} />
++        <Route path="/login" element={<LoginPage />} />
++        
++        {/* Placeholder routes */}
++        <Route path="/request-info" element={<RequestInfoPage title="Request Information" />} />
++        <Route path="/request-demo" element={<RequestDemoPage title="Request Demo" />} />
++        <Route path="/subscriptions" element={<SubscriptionsPage title="Subscriptions" />} />
++        <Route path="/create-account" element={<CreateAccountPage title="Create Account" />} />
++        
++        {/* 404 Not Found */}
++        <Route path="*" element={<NotFoundPage />} />
++      </Routes>
+     </Router>
+-
+   );
+ }
+ 
+ // Temporary placeholder component for routes not yet implemented
+ const PlaceholderPage = ({ title }) => {
+   return (
+-    <div className="container" style={{ paddingTop: 'var(--spacing-4xl)', minHeight: '100vh' }}>
+-      <h1>{title}</h1>
+-      <p>This page is under construction. Please check back later.</p>
+-      <a href="/" className="btn btn-primary" style={{ marginTop: 'var(--spacing-lg)' }}>
++    <div style={{ 
++      minHeight: '100vh', 
++      display: 'flex', 
++      flexDirection: 'column',
++      alignItems: 'center', 
++      justifyContent: 'center',
++      background: 'linear-gradient(135deg, #071122 0%, #0a1628 100%)',
++      color: '#E6F0FF',
++      padding: '2rem'
++    }}>
++      <h1 style={{ color: '#00E5FF', marginBottom: '1rem' }}>{title}</h1>
++      <p style={{ marginBottom: '2rem' }}>This page is under construction. Please check back later.</p>
++      <a 
++        href="/" 
++        style={{
++          background: 'linear-gradient(135deg, #00E5FF 0%, #00B4D8 100%)',
++          color: '#071122',
++          padding: '0.875rem 2rem',
++          textDecoration: 'none',
++          borderRadius: '8px',
++          fontWeight: '600'
++        }}
++      >
+         Return to Home
+       </a>
+     </div>
+   );
+ };
+ 
++// Simple 404 page
++const NotFoundPage = () => {
++  return (
++    <div style={{ 
++      minHeight: '100vh', 
++      display: 'flex', 
++      flexDirection: 'column',
++      alignItems: 'center', 
++      justifyContent: 'center',
++      background: 'linear-gradient(135deg, #071122 0%, #0a1628 100%)',
++      color: '#E6F0FF',
++      padding: '2rem',
++      textAlign: 'center'
++    }}>
++      <h1 style={{ color: '#FF6B6B', fontSize: '4rem', marginBottom: '1rem' }}>404</h1>
++      <h2 style={{ color: '#00E5FF', marginBottom: '1rem' }}>Page Not Found</h2>
++      <p style={{ marginBottom: '2rem' }}>The page you're looking for doesn't exist.</p>
++      <a 
++        href="/" 
++        style={{
++          background: 'linear-gradient(135deg, #00E5FF 0%, #00B4D8 100%)',
++          color: '#071122',
++          padding: '0.875rem 2rem',
++          textDecoration: 'none',
++          borderRadius: '8px',
++          fontWeight: '600'
++        }}
++      >
++        Go Home
++      </a>
++    </div>
++  );
++};
++
+ export default App;
+\ No newline at end of file
+diff --git a/frontend/src/components/forms/LoginForm.jsx b/frontend/src/components/forms/LoginForm.jsx
+new file mode 100644
+index 0000000..4205c18
+--- /dev/null
++++ b/frontend/src/components/forms/LoginForm.jsx
+@@ -0,0 +1,189 @@
++// frontend/src/components/forms/LoginForm.jsx
++import { useState } from 'react';
++import CTAButton from '../ui/CTAButton';
++import '../../../styles/forms.css';
++
++const LoginForm = ({ onSubmit, loading }) => {
++  const [email, setEmail] = useState('');
++  const [password, setPassword] = useState('');
++  const [rememberDevice, setRememberDevice] = useState(false);
++  const [showPassword, setShowPassword] = useState(false);
++  const [errors, setErrors] = useState({});
++
++  /**
++   * Validate form fields
++   */
++  const validate = () => {
++    const newErrors = {};
++
++    if (!email.trim()) {
++      newErrors.email = 'Email is required';
++    } else if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
++      newErrors.email = 'Please enter a valid email address';
++    }
++
++    if (!password) {
++      newErrors.password = 'Password is required';
++    } else if (password.length < 8) {
++      newErrors.password = 'Password must be at least 8 characters';
++    }
++
++    setErrors(newErrors);
++    return Object.keys(newErrors).length === 0;
++  };
++
++  /**
++   * Handle form submission
++   */
++  const handleSubmit = (e) => {
++    e.preventDefault();
++
++    if (validate()) {
++      onSubmit(email, password, rememberDevice);
++    }
++  };
++
++  /**
++   * Handle input change and clear errors
++   */
++  const handleInputChange = (field, value) => {
++    if (field === 'email') {
++      setEmail(value);
++    } else if (field === 'password') {
++      setPassword(value);
++    }
++
++    // Clear error for this field
++    if (errors[field]) {
++      setErrors({ ...errors, [field]: null });
++    }
++  };
++
++  return (
++    <form 
++      onSubmit={handleSubmit} 
++      className="login-form"
++      noValidate
++      aria-label="Login form"
++    >
++      <h2 className="form-title">Log in to your account</h2>
++
++      {/* Email Field */}
++      <div className="form-group">
++        <label htmlFor="email" className="form-label">
++          Email address
++          <span className="required" aria-label="required">*</span>
++        </label>
++        <input
++          type="email"
++          id="email"
++          name="email"
++          className={`form-input ${errors.email ? 'form-input-error' : ''}`}
++          value={email}
++          onChange={(e) => handleInputChange('email', e.target.value)}
++          disabled={loading}
++          autoComplete="email"
++          required
++          aria-required="true"
++          aria-invalid={!!errors.email}
++          aria-describedby={errors.email ? 'email-error' : undefined}
++        />
++        {errors.email && (
++          <span 
++            id="email-error" 
++            className="form-error" 
++            role="alert"
++          >
++            {errors.email}
++          </span>
++        )}
++      </div>
++
++      {/* Password Field */}
++      <div className="form-group">
++        <label htmlFor="password" className="form-label">
++          Password
++          <span className="required" aria-label="required">*</span>
++        </label>
++        <div className="password-wrapper">
++          <input
++            type={showPassword ? 'text' : 'password'}
++            id="password"
++            name="password"
++            className={`form-input ${errors.password ? 'form-input-error' : ''}`}
++            value={password}
++            onChange={(e) => handleInputChange('password', e.target.value)}
++            disabled={loading}
++            autoComplete="current-password"
++            required
++            aria-required="true"
++            aria-invalid={!!errors.password}
++            aria-describedby={errors.password ? 'password-error' : undefined}
++          />
++          <button
++            type="button"
++            className="password-toggle"
++            onClick={() => setShowPassword(!showPassword)}
++            aria-label={showPassword ? 'Hide password' : 'Show password'}
++            disabled={loading}
++          >
++            {showPassword ? (
++              <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor">
++                <path d="M17.94 17.94A10.07 10.07 0 0 1 12 20c-7 0-11-8-11-8a18.45 18.45 0 0 1 5.06-5.94M9.9 4.24A9.12 9.12 0 0 1 12 4c7 0 11 8 11 8a18.5 18.5 0 0 1-2.16 3.19m-6.72-1.07a3 3 0 1 1-4.24-4.24" />
++                <line x1="1" y1="1" x2="23" y2="23" />
++              </svg>
++            ) : (
++              <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor">
++                <path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z" />
++                <circle cx="12" cy="12" r="3" />
++              </svg>
++            )}
++          </button>
++        </div>
++        {errors.password && (
++          <span 
++            id="password-error" 
++            className="form-error" 
++            role="alert"
++          >
++            {errors.password}
++          </span>
++        )}
++      </div>
++
++      {/* Remember Device Checkbox */}
++      <div className="form-group form-checkbox-group">
++        <label className="checkbox-label">
++          <input
++            type="checkbox"
++            id="rememberDevice"
++            name="rememberDevice"
++            checked={rememberDevice}
++            onChange={(e) => setRememberDevice(e.target.checked)}
++            disabled={loading}
++          />
++          <span className="checkbox-text">
++            Remember this device for 30 days
++          </span>
++        </label>
++        <p className="form-hint">
++          You won't need to verify your identity on this device for 30 days
++        </p>
++      </div>
++
++      {/* Submit Button */}
++      <CTAButton
++        type="submit"
++        variant="primary"
++        fullWidth
++        loading={loading}
++        disabled={loading}
++        aria-label="Log in to your account"
++      >
++        {loading ? 'Logging in...' : 'Log in'}
++      </CTAButton>
++    </form>
++  );
++};
++
++export default LoginForm;
+\ No newline at end of file
+diff --git a/frontend/src/components/forms/OTPInput.jsx b/frontend/src/components/forms/OTPInput.jsx
+new file mode 100644
+index 0000000..bc3b64c
+--- /dev/null
++++ b/frontend/src/components/forms/OTPInput.jsx
+@@ -0,0 +1,84 @@
++// frontend/src/components/forms/OTPInput.jsx
++import { forwardRef } from 'react';
++import '../../../styles/forms.css';
++
++/**
++ * Single-field OTP Input Component
++ * More accessible than multi-field approach
++ */
++const OTPInput = forwardRef(({
++  id,
++  value = '',
++  onChange,
++  length = 6,
++  disabled = false,
++  error = null,
++  ...props
++}, ref) => {
++  /**
++   * Handle input change
++   */
++  const handleChange = (e) => {
++    const newValue = e.target.value.replace(/\D/g, '').slice(0, length);
++    onChange(newValue);
++  };
++
++  /**
++   * Handle paste
++   */
++  const handlePaste = (e) => {
++    e.preventDefault();
++    const pastedData = e.clipboardData.getData('text').replace(/\D/g, '').slice(0, length);
++    onChange(pastedData);
++  };
++
++  /**
++   * Handle key down for better UX
++   */
++  const handleKeyDown = (e) => {
++    // Allow: backspace, delete, tab, escape, enter
++    if ([8, 9, 13, 27, 46].includes(e.keyCode)) {
++      return;
++    }
++    
++    // Allow: Ctrl+A, Ctrl+C, Ctrl+V, Ctrl+X
++    if ((e.ctrlKey || e.metaKey) && [65, 67, 86, 88].includes(e.keyCode)) {
++      return;
++    }
++    
++    // Ensure it's a number
++    if (e.keyCode < 48 || (e.keyCode > 57 && e.keyCode < 96) || e.keyCode > 105) {
++      e.preventDefault();
++    }
++  };
++
++  return (
++    <div className="otp-input-container">
++      <input
++        ref={ref}
++        type="text"
++        id={id}
++        inputMode="numeric"
++        pattern="[0-9]*"
++        autoComplete="one-time-code"
++        maxLength={length}
++        value={value}
++        onChange={handleChange}
++        onPaste={handlePaste}
++        onKeyDown={handleKeyDown}
++        disabled={disabled}
++        className={`otp-input ${error ? 'otp-input-error' : ''}`}
++        placeholder="000000"
++        aria-invalid={!!error}
++        {...props}
++      />
++      <div className="otp-input-hint" aria-live="polite">
++        {value.length}/{length} digits
++      </div>
++    </div>
++  );
++});
++
++OTPInput.displayName = 'OTPInput';
++
++export default OTPInput
+\ No newline at end of file
+diff --git a/frontend/src/components/forms/TwoFactorChallenge.jsx b/frontend/src/components/forms/TwoFactorChallenge.jsx
+new file mode 100644
+index 0000000..46b2470
+--- /dev/null
++++ b/frontend/src/components/forms/TwoFactorChallenge.jsx
+@@ -0,0 +1,289 @@
++// frontend/src/components/forms/TwoFactorChallenge.jsx
++import { useState, useEffect, useRef } from 'react';
++import authService from '../../services/authService';
++import CTAButton from '../ui/CTAButton';
++import OTPInput from './OTPInput';
++import '../../../styles/forms.css';
++
++const TwoFactorChallenge = ({
++  method,
++  availableMethods,
++  contactInfo,
++  sessionToken,
++  onVerify,
++  onMethodChange,
++  onCancel,
++  loading
++}) => {
++  const [code, setCode] = useState('');
++  const [error, setError] = useState(null);
++  const [resendCountdown, setResendCountdown] = useState(0);
++  const [codeExpiry, setCodeExpiry] = useState(null);
++  const otpInputRef = useRef(null);
++
++  // Set initial expiry time for OTP codes
++  useEffect(() => {
++    if (method === 'email' || method === 'sms') {
++      setCodeExpiry(Date.now() + 5 * 60 * 1000); // 5 minutes
++    }
++  }, [method]);
++
++  // Countdown timer for resend
++  useEffect(() => {
++    if (resendCountdown > 0) {
++      const timer = setTimeout(() => {
++        setResendCountdown(resendCountdown - 1);
++      }, 1000);
++      
++      return () => clearTimeout(timer);
++    }
++  }, [resendCountdown]);
++
++  // Focus OTP input on mount
++  useEffect(() => {
++    if (otpInputRef.current) {
++      otpInputRef.current.focus();
++    }
++  }, []);
++
++  /**
++   * Get method display text
++   */
++  const getMethodText = () => {
++    switch (method) {
++      case 'totp':
++        return 'Authenticator app';
++      case 'email':
++        return 'Email';
++      case 'sms':
++        return 'Text message (SMS)';
++      default:
++        return 'Two-factor authentication';
++    }
++  };
++
++  /**
++   * Get instruction text
++   */
++  const getInstructionText = () => {
++    switch (method) {
++      case 'totp':
++        return `Open your Authenticator app and enter the 6-digit code.`;
++      case 'email':
++        return `A verification code was sent to ${contactInfo}. Code expires in 5:00.`;
++      case 'sms':
++        return `A verification code was sent to ${contactInfo}. Code expires in 5:00.`;
++      default:
++        return 'Enter your verification code.';
++    }
++  };
++
++  /**
++   * Handle verification submission
++   */
++  const handleSubmit = (e) => {
++    e.preventDefault();
++    setError(null);
++
++    if (!code || code.length !== 6) {
++      setError('Please enter a 6-digit code');
++      return;
++    }
++
++    onVerify(code);
++  };
++
++  /**
++   * Handle resend code
++   */
++  const handleResend = async () => {
++    if (resendCountdown > 0) return;
++
++    setError(null);
++    setResendCountdown(60); // 60 second cooldown
++
++    try {
++      await authService.request2FAChallenge(sessionToken, method);
++      setCodeExpiry(Date.now() + 5 * 60 * 1000);
++      
++      // Announce to screen readers
++      const message = `New verification code sent to ${contactInfo}`;
++      announceToScreenReader(message);
++    } catch (err) {
++      setError(err.message);
++      setResendCountdown(0);
++    }
++  };
++
++  /**
++   * Handle method switch
++   */
++  const handleSwitchMethod = (newMethod) => {
++    setCode('');
++    setError(null);
++    onMethodChange(newMethod);
++  };
++
++  /**
++   * Announce message to screen readers
++   */
++  const announceToScreenReader = (message) => {
++    const announcement = document.createElement('div');
++    announcement.setAttribute('role', 'status');
++    announcement.setAttribute('aria-live', 'polite');
++    announcement.className = 'sr-only';
++    announcement.textContent = message;
++    document.body.appendChild(announcement);
++    
++    setTimeout(() => {
++      document.body.removeChild(announcement);
++    }, 1000);
++  };
++
++  return (
++    <div className="two-factor-challenge">
++      <h2 className="form-title">Two-Factor Authentication</h2>
++      <p className="form-description">{getInstructionText()}</p>
++
++      <form onSubmit={handleSubmit} className="login-form" noValidate>
++        {/* OTP Input */}
++        <div className="form-group">
++          <label htmlFor="otp-code" className="form-label">
++            Verification code
++            <span className="required" aria-label="required">*</span>
++          </label>
++          <OTPInput
++            ref={otpInputRef}
++            id="otp-code"
++            value={code}
++            onChange={setCode}
++            length={6}
++            disabled={loading}
++            error={error}
++            aria-label="Two-factor authentication code"
++            aria-describedby={error ? 'otp-error' : 'otp-hint'}
++          />
++          {error && (
++            <span 
++              id="otp-error" 
++              className="form-error" 
++              role="alert"
++            >
++              {error}
++            </span>
++          )}
++          {!error && (
++            <span id="otp-hint" className="form-hint">
++              Enter the 6-digit code
++            </span>
++          )}
++        </div>
++
++        {/* Submit Button */}
++        <CTAButton
++          type="submit"
++          variant="primary"
++          fullWidth
++          loading={loading}
++          disabled={loading || code.length !== 6}
++          aria-label="Verify authentication code"
++        >
++          {loading ? 'Verifying...' : 'Verify'}
++        </CTAButton>
++
++        {/* Secondary Actions */}
++        <div className="two-factor-actions">
++          {/* Resend Code (for email/sms only) */}
++          {(method === 'email' || method === 'sms') && (
++            <button
++              type="button"
++              className="action-link"
++              onClick={handleResend}
++              disabled={resendCountdown > 0 || loading}
++              aria-label={resendCountdown > 0 
++                ? `Resend code available in ${resendCountdown} seconds`
++                : 'Resend verification code'
++              }
++            >
++              {resendCountdown > 0 
++                ? `Resend code (${resendCountdown}s)` 
++                : 'Resend code'
++              }
++            </button>
++          )}
++
++          {/* Switch Method */}
++          {availableMethods.length > 1 && (
++            <div className="method-switcher">
++              <p className="form-hint">Use a different method:</p>
++              <div className="method-buttons">
++                {availableMethods
++                  .filter(m => m !== method)
++                  .map((m) => (
++                    <button
++                      key={m}
++                      type="button"
++                      className="action-link"
++                      onClick={() => handleSwitchMethod(m)}
++                      disabled={loading}
++                      aria-label={`Switch to ${getMethodName(m)}`}
++                    >
++                      {getMethodName(m)}
++                    </button>
++                  ))
++                }
++              </div>
++            </div>
++          )}
++
++          {/* Use Backup Code */}
++          <button
++            type="button"
++            className="action-link"
++            onClick={() => handleSwitchMethod('backup')}
++            disabled={loading}
++            aria-label="Use a backup code instead"
++          >
++            Use a backup code
++          </button>
++
++          {/* Cancel */}
++          <button
++            type="button"
++            className="action-link cancel-link"
++            onClick={onCancel}
++            disabled={loading}
++            aria-label="Cancel and return to login"
++          >
++            Cancel
++          </button>
++        </div>
++      </form>
++
++      {/* Method Badge */}
++      <div className="method-badge" aria-live="polite">
++        Using: {getMethodText()}
++      </div>
++    </div>
++  );
++};
++
++/**
++ * Helper function to get method display name
++ */
++const getMethodName = (method) => {
++  switch (method) {
++    case 'totp':
++      return 'Authenticator';
++    case 'email':
++      return 'Email';
++    case 'sms':
++      return 'SMS';
++    case 'backup':
++      return 'Backup code';
++    default:
++      return method;
++  }
++};
++
++export default TwoFactorChallenge;
+\ No newline at end of file
+diff --git a/frontend/src/components/ui/CTAButton.jsx b/frontend/src/components/ui/CTAButton.jsx
+new file mode 100644
+index 0000000..251ddce
+--- /dev/null
++++ b/frontend/src/components/ui/CTAButton.jsx
+@@ -0,0 +1,70 @@
++// frontend/src/components/ui/CTAButton.jsx
++import React from 'react';
++import '../../../styles/components.css';
++
++/**
++ * CTA Button Component
++ * Reusable button with multiple variants and states
++ * 
++ * @param {string} variant - Button style: 'primary' | 'secondary' | 'ghost'
++ * @param {boolean} fullWidth - Make button full width
++ * @param {boolean} loading - Show loading state
++ * @param {boolean} disabled - Disable button
++ * @param {string} type - Button type: 'button' | 'submit' | 'reset'
++ * @param {function} onClick - Click handler
++ * @param {React.ReactNode} children - Button content
++ */
++const CTAButton = ({
++  variant = 'primary',
++  fullWidth = false,
++  loading = false,
++  disabled = false,
++  type = 'button',
++  onClick,
++  className = '',
++  children,
++  ...props
++}) => {
++  const buttonClasses = [
++    'cta-button',
++    `cta-button-${variant}`,
++    fullWidth && 'cta-button-full',
++    loading && 'cta-button-loading',
++    className
++  ].filter(Boolean).join(' ');
++
++  return (
++    <button
++      type={type}
++      className={buttonClasses}
++      onClick={onClick}
++      disabled={disabled || loading}
++      {...props}
++    >
++      {loading && (
++        <span className="cta-button-spinner" aria-hidden="true">
++          <svg
++            className="spinner"
++            viewBox="0 0 24 24"
++            fill="none"
++            xmlns="http://www.w3.org/2000/svg"
++          >
++            <circle
++              className="spinner-circle"
++              cx="12"
++              cy="12"
++              r="10"
++              stroke="currentColor"
++              strokeWidth="3"
++            />
++          </svg>
++        </span>
++      )}
++      <span className={loading ? 'cta-button-text-loading' : ''}>
++        {children}
++      </span>
++    </button>
++  );
++};
++
++export default CTAButton;
+\ No newline at end of file
+diff --git a/frontend/src/components/ui/Toast/StatusBanner.jsx b/frontend/src/components/ui/Toast/StatusBanner.jsx
+new file mode 100644
+index 0000000..0ba1248
+--- /dev/null
++++ b/frontend/src/components/ui/Toast/StatusBanner.jsx
+@@ -0,0 +1,96 @@
++// frontend/src/components/ui/Toast/StatusBanner.jsx
++import { useEffect } from 'react';
++import '../../../../styles/components.css';
++
++/**
++ * Status Banner Component
++ * Accessible notification banner with auto-dismiss
++ * 
++ * @param {string} type - Banner type: 'success' | 'error' | 'warning' | 'info'
++ * @param {string} message - Message to display
++ * @param {function} onDismiss - Callback when dismissed
++ * @param {number} autoDismiss - Auto-dismiss after ms (0 = no auto-dismiss)
++ */
++const StatusBanner = ({
++  type = 'info',
++  message,
++  onDismiss,
++  autoDismiss = 5000
++}) => {
++  useEffect(() => {
++    if (autoDismiss > 0 && onDismiss) {
++      const timer = setTimeout(() => {
++        onDismiss();
++      }, autoDismiss);
++
++      return () => clearTimeout(timer);
++    }
++  }, [autoDismiss, onDismiss]);
++
++  const getIcon = () => {
++    switch (type) {
++      case 'success':
++        return (
++          <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor">
++            <path d="M22 11.08V12a10 10 0 1 1-5.93-9.14" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"/>
++            <polyline points="22 4 12 14.01 9 11.01" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"/>
++          </svg>
++        );
++      case 'error':
++        return (
++          <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor">
++            <circle cx="12" cy="12" r="10" strokeWidth="2"/>
++            <line x1="12" y1="8" x2="12" y2="12" strokeWidth="2" strokeLinecap="round"/>
++            <line x1="12" y1="16" x2="12.01" y2="16" strokeWidth="2" strokeLinecap="round"/>
++          </svg>
++        );
++      case 'warning':
++        return (
++          <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor">
++            <path d="M10.29 3.86L1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0z" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"/>
++            <line x1="12" y1="9" x2="12" y2="13" strokeWidth="2" strokeLinecap="round"/>
++            <line x1="12" y1="17" x2="12.01" y2="17" strokeWidth="2" strokeLinecap="round"/>
++          </svg>
++        );
++      case 'info':
++      default:
++        return (
++          <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor">
++            <circle cx="12" cy="12" r="10" strokeWidth="2"/>
++            <line x1="12" y1="16" x2="12" y2="12" strokeWidth="2" strokeLinecap="round"/>
++            <line x1="12" y1="8" x2="12.01" y2="8" strokeWidth="2" strokeLinecap="round"/>
++          </svg>
++        );
++    }
++  };
++
++  return (
++    <div
++      className={`status-banner status-banner-${type}`}
++      role="alert"
++      aria-live="polite"
++      aria-atomic="true"
++    >
++      <div className="status-banner-icon" aria-hidden="true">
++        {getIcon()}
++      </div>
++      <div className="status-banner-message">
++        {message}
++      </div>
++      {onDismiss && (
++        <button
++          className="status-banner-close"
++          onClick={onDismiss}
++          aria-label="Dismiss notification"
++        >
++          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor">
++            <line x1="18" y1="6" x2="6" y2="18" strokeWidth="2" strokeLinecap="round"/>
++            <line x1="6" y1="6" x2="18" y2="18" strokeWidth="2" strokeLinecap="round"/>
++          </svg>
++        </button>
++      )}
++    </div>
++  );
++};
++
++export default StatusBanner;
+\ No newline at end of file
+diff --git a/frontend/src/pages/LoginPage.jsx b/frontend/src/pages/LoginPage.jsx
+index 072c5fd..8f9a9a3 100644
+--- a/frontend/src/pages/LoginPage.jsx
++++ b/frontend/src/pages/LoginPage.jsx
+@@ -1,134 +1,183 @@
+ // frontend/src/pages/LoginPage.jsx
+-import React, { useState } from 'react';
++import { useState } from 'react';
++import { useNavigate, Link } from 'react-router-dom';
++import authService from '../services/authService';
++import LoginForm from '../components/forms/LoginForm';
++import TwoFactorChallenge from '../components/forms/TwoFactorChallenge';
++import StatusBanner from '../components/ui/Toast/StatusBanner';
++import '../../styles/loginpage.css';
+ 
+-export default function LoginPage() {
+-  const [email, setEmail] = useState('');
+-  const [password, setPassword] = useState('');
+-  const [remember, setRemember] = useState(false);
+-  const [loading, setLoading] = useState(false);
++const LoginPage = () => {
++  const navigate = useNavigate();
++  
++  // State management
++  const [stage, setStage] = useState('login'); // 'login' | '2fa'
++  const [sessionToken, setSessionToken] = useState(null);
++  const [twoFactorMethod, setTwoFactorMethod] = useState(null);
++  const [availableMethods, setAvailableMethods] = useState([]);
++  const [contactInfo, setContactInfo] = useState('');
++  const [rememberDevice, setRememberDevice] = useState(false);
+   const [error, setError] = useState(null);
+-  const [successMsg, setSuccessMsg] = useState(null);
++  const [loading, setLoading] = useState(false);
+ 
+-  const handleSubmit = async (e) => {
+-    e.preventDefault();
++  /**
++   * Handle login form submission
++   */
++  const handleLogin = async (email, password, remember) => {
++    setLoading(true);
+     setError(null);
+-    setSuccessMsg(null);
++    setRememberDevice(remember);
+ 
+-    // Simple client-side validation
+-    if (!email) return setError('Please enter your email.');
+-    if (!password) return setError('Please enter your password.');
++    try {
++      const response = await authService.login(email, password, remember);
+ 
++      if (response.requires2FA) {
++        // 2FA is required
++        setSessionToken(response.sessionToken);
++        setAvailableMethods(response.methods);
++        setTwoFactorMethod(response.methods[0]); // Default to first method
++        setContactInfo(response.contactInfo);
++        setStage('2fa');
++      } else {
++        // Direct login success
++        authService.setSession(response.token, response.refreshToken);
++        navigate('/dashboard');
++      }
++    } catch (err) {
++      setError(err.message);
++    } finally {
++      setLoading(false);
++    }
++  };
++
++  /**
++   * Handle 2FA verification
++   */
++  const handle2FAVerification = async (code) => {
+     setLoading(true);
++    setError(null);
++
+     try {
+-      // Replace the URL with your real auth endpoint
+-      const res = await fetch('/api/auth/login', {
+-        method: 'POST',
+-        headers: { 'Content-Type': 'application/json' },
+-        body: JSON.stringify({ email, password, remember }),
+-      });
+-
+-      if (!res.ok) {
+-        const body = await res.json().catch(() => ({}));
+-        throw new Error(body.message || `Login failed (${res.status})`);
+-      }
++      const response = await authService.verify2FA(
++        sessionToken,
++        code,
++        twoFactorMethod,
++        rememberDevice
++      );
++
++      // Login successful
++      navigate('/dashboard');
++    } catch (err) {
++      setError(err.message);
++      setLoading(false);
++    }
++  };
++
++  /**
++   * Handle 2FA method change
++   */
++  const handleMethodChange = async (method) => {
++    setLoading(true);
++    setError(null);
++    setTwoFactorMethod(method);
+ 
+-      const body = await res.json();
+-      setSuccessMsg('Signed in successfully.');
+-      // TODO: Save token / redirect / update auth state
+-      // e.g., localStorage.setItem('token', body.token);
+-      // navigate to dashboard: window.location.href = '/dashboard';
++    try {
++      // Request new challenge for email/sms
++      if (method === 'email' || method === 'sms') {
++        const response = await authService.request2FAChallenge(sessionToken, method);
++        setContactInfo(response.contactInfo);
++      }
+     } catch (err) {
+-      setError(err.message || 'An unexpected error occurred.');
++      setError(err.message);
+     } finally {
+       setLoading(false);
+     }
+   };
+ 
++  /**
++   * Handle return to login
++   */
++  const handleBackToLogin = () => {
++    setStage('login');
++    setSessionToken(null);
++    setTwoFactorMethod(null);
++    setError(null);
++  };
++
+   return (
+-    <main style={{ padding: '2rem', fontFamily: 'system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial' }}>
+-      <div style={{ maxWidth: 520, margin: '0 auto', background: '#fff', padding: '2rem', borderRadius: 8, boxShadow: '0 6px 18px rgba(7,17,34,0.08)' }}>
+-        <h1 style={{ marginTop: 0 }}>Sign in</h1>
+-        <p style={{ marginTop: 0, color: '#555' }}>Use your WarpInsight account to access the dashboard.</p>
+-
+-        <form onSubmit={handleSubmit} aria-label="Login form" noValidate>
+-          {error && (
+-            <div role="alert" style={{ background: '#ffe6e6', color: '#900', padding: '0.75rem', borderRadius: 6, marginBottom: '1rem' }}>
+-              {error}
+-            </div>
+-          )}
++    <div className="login-page">
++      <div className="login-container">
++        {/* Logo/Brand */}
++        <div className="login-header">
++          <h1 className="login-brand">WarpInsight</h1>
++          <p className="login-tagline">Secure Access Portal</p>
++        </div>
+ 
+-          {successMsg && (
+-            <div role="status" style={{ background: '#e6ffed', color: '#084', padding: '0.75rem', borderRadius: 6, marginBottom: '1rem' }}>
+-              {successMsg}
+-            </div>
+-          )}
+-
+-          <label htmlFor="email" style={{ display: 'block', fontWeight: 600, marginBottom: 6 }}>
+-            Email
+-          </label>
+-          <input
+-            id="email"
+-            name="email"
+-            type="email"
+-            value={email}
+-            onChange={(e) => setEmail(e.target.value)}
+-            required
+-            autoComplete="email"
+-            style={{ width: '100%', padding: '0.75rem', borderRadius: 6, border: '1px solid #ddd', marginBottom: '1rem' }}
++        {/* Error Banner */}
++        {error && (
++          <StatusBanner
++            type="error"
++            message={error}
++            onDismiss={() => setError(null)}
+           />
++        )}
++
++        {/* Login Stage */}
++        {stage === 'login' && (
++          <>
++            <LoginForm
++              onSubmit={handleLogin}
++              loading={loading}
++            />
+ 
+-          <label htmlFor="password" style={{ display: 'block', fontWeight: 600, marginBottom: 6 }}>
+-            Password
+-          </label>
+-          <input
+-            id="password"
+-            name="password"
+-            type="password"
+-            value={password}
+-            onChange={(e) => setPassword(e.target.value)}
+-            required
+-            autoComplete="current-password"
+-            style={{ width: '100%', padding: '0.75rem', borderRadius: 6, border: '1px solid #ddd', marginBottom: '0.75rem' }}
++            {/* Additional Links */}
++            <div className="login-footer">
++              <Link 
++                to="/forgot-password" 
++                className="login-link"
++                aria-label="Reset your password"
++              >
++                Forgot password?
++              </Link>
++              <span className="login-divider">•</span>
++              <Link 
++                to="/create-account" 
++                className="login-link"
++                aria-label="Create a new WarpInsight account"
++              >
++                Create account
++              </Link>
++            </div>
++          </>
++        )}
++
++        {/* 2FA Challenge Stage */}
++        {stage === '2fa' && (
++          <TwoFactorChallenge
++            method={twoFactorMethod}
++            availableMethods={availableMethods}
++            contactInfo={contactInfo}
++            sessionToken={sessionToken}
++            onVerify={handle2FAVerification}
++            onMethodChange={handleMethodChange}
++            onCancel={handleBackToLogin}
++            loading={loading}
+           />
++        )}
+ 
+-          <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: '1rem' }}>
+-            <label style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+-              <input
+-                type="checkbox"
+-                checked={remember}
+-                onChange={(e) => setRemember(e.target.checked)}
+-                aria-label="Remember me"
+-              />
+-              <span>Remember me</span>
+-            </label>
+-
+-            <a href="/forgot-password" style={{ color: '#007bff', textDecoration: 'none' }}>
+-              Forgot password?
+-            </a>
+-          </div>
+-
+-          <button
+-            type="submit"
+-            disabled={loading}
+-            style={{
+-              width: '100%',
+-              padding: '0.9rem',
+-              backgroundColor: loading ? '#7aa7ff' : '#007bff',
+-              color: '#fff',
+-              border: 'none',
+-              borderRadius: 6,
+-              cursor: loading ? 'default' : 'pointer',
+-              fontWeight: 700,
+-            }}
++        {/* Back to Welcome */}
++        <div className="login-back">
++          <Link 
++            to="/" 
++            className="login-link"
++            aria-label="Return to welcome page"
+           >
+-            {loading ? 'Signing in…' : 'Sign in'}
+-          </button>
+-        </form>
+-
+-        <p style={{ marginTop: '1rem', color: '#666' }}>
+-          New to WarpInsight? <a href="/create-account" style={{ color: '#007bff' }}>Create an account</a>
+-        </p>
++            ← Back to Welcome
++          </Link>
++        </div>
+       </div>
+-    </main>
++    </div>
+   );
+-}
+\ No newline at end of file
++};
++
++export default LoginPage;
+\ No newline at end of file
+diff --git a/frontend/src/pages/SubscriptionsPage.jsx b/frontend/src/pages/SubscriptionsPage.jsx
+index fbd4acf..55ef127 100644
+--- a/frontend/src/pages/SubscriptionsPage.jsx
++++ b/frontend/src/pages/SubscriptionsPage.jsx
+@@ -1,60 +1,165 @@
+ // frontend/src/pages/SubscriptionsPage.jsx
+-import React from 'react';
++import { Link } from 'react-router-dom';
++import '../../styles/welcome.css';
++import '../../styles/subscriptions.css';
+ 
+ const plans = [
+-  { id: 'free', title: 'Free', price: '$0', features: ['Basic analytics', 'Community support'] },
+-  { id: 'pro', title: 'Pro', price: '$19/mo', features: ['Advanced reports', 'Priority support', 'Custom dashboards'] },
+-  { id: 'enterprise', title: 'Enterprise', price: 'Contact us', features: ['SLA', 'Dedicated account', 'Onboarding'] }
++  { 
++    id: 'starter', 
++    title: 'Starter', 
++    price: '$0', 
++    period: '/month',
++    features: [
++      '100 URL analyses/month',
++      '7-day data retention',
++      'Basic analytics',
++      'CSV upload',
++      'Email support'
++    ] 
++  },
++  { 
++    id: 'professional', 
++    title: 'Professional', 
++    price: '$29', 
++    period: '/month',
++    features: [
++      '1,000 URL analyses/month',
++      '30-day data retention',
++      'Chat with your Data',
++      'CSV upload',
++      'SEO & AIO Recomendations',
++      'Chat support',
++      'Advanced analytics',
++      'Export reports'
++    ],
++    popular: true
++  },
++  { 
++    id: 'enterprise', 
++    title: 'Enterprise', 
++    price: 'Custom', 
++    period: '',
++    features: [
++      'Unlimited analyses',
++      '1-year data retention',
++      'Chat with your Data',
++      'Priority support',
++      'CSV upload',
++      'SEO & AIO Recomendations',
++      'API access',
++      'Team accounts',
++      'Advanced analytics',
++      'Export reports',
++      'Custom integrations',
++      'Our Staff in your Team'
++    ] 
++  }
+ ];
+ 
+ function SubscriptionsPage() {
+   return (
+-    <main style={{ padding: '2rem', fontFamily: 'system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial', color: '#071122' }}>
+-      <h1>Subscriptions</h1>
+-      <p>Choose a plan that fits your team's needs. You can upgrade or cancel anytime.</p>
+-
+-      <section aria-labelledby="plans-heading" style={{ display: 'grid', gap: '1rem', gridTemplateColumns: 'repeat(auto-fit, minmax(220px, 1fr))', marginTop: '1.5rem' }}>
+-        <h2 id="plans-heading" style={{ position: 'absolute', left: '-9999px', top: 'auto', width: '1px', height: '1px', overflow: 'hidden' }}>Available plans</h2>
+-
+-        {plans.map(plan => (
+-          <article key={plan.id} style={{ border: '1px solid #e6eef6', borderRadius: 8, padding: '1rem', background: '#fff' }}>
+-            <header>
+-              <h3 style={{ margin: 0 }}>{plan.title}</h3>
+-              <p style={{ margin: '0.25rem 0 1rem', fontWeight: 700 }}>{plan.price}</p>
+-            </header>
+-
+-            <ul style={{ margin: 0, paddingLeft: '1.25rem' }}>
+-              {plan.features.map((f, i) => (
+-                <li key={i}>{f}</li>
+-              ))}
+-            </ul>
+-
+-            <div style={{ marginTop: '1rem' }}>
+-              <button
+-                onClick={() => alert(`Selected plan: ${plan.title}`)}
+-                style={{
+-                  padding: '0.6rem 0.9rem',
+-                  backgroundColor: '#007bff',
+-                  color: '#fff',
+-                  border: 'none',
+-                  borderRadius: 6,
+-                  cursor: 'pointer',
+-                  fontWeight: 700
+-                }}
+-                aria-label={`Subscribe to ${plan.title} plan`}
+-              >
+-                {plan.price === '$0' ? 'Get started' : plan.price === 'Contact us' ? 'Contact sales' : 'Subscribe'}
+-              </button>
+-            </div>
+-          </article>
+-        ))}
+-      </section>
+-
+-      <section style={{ marginTop: '2rem', maxWidth: 720 }}>
+-        <h2>Billing details</h2>
+-        <p style={{ marginTop: 0 }}>Billing functionality is not yet connected — this is a demo UI. If you want, I can wire this up to your billing API (Stripe, Paddle, etc.).</p>
+-      </section>
+-    </main>
++    <div className="welcome-root">
++      {/* Skip to main content link for accessibility */}
++      <a href="#main-content" className="skip-link">
++        Skip to main content
++      </a>
++
++      {/* Navigation Bar */}
++      <nav className="welcome-nav" role="navigation" aria-label="Main navigation">
++        <div className="nav-container">
++          <div className="nav-brand">
++            <Link to="/" aria-label="WarpInsight home">
++              WarpInsight
++            </Link>
++          </div>
++          <div className="nav-links">
++            <Link to="/subscriptions" className="nav-link nav-link-active" aria-label="View subscription plans" aria-current="page">
++              Subscriptions
++            </Link>
++            <Link to="/login" className="nav-link" aria-label="Log in to your WarpInsight account">
++              Login
++            </Link>
++            <Link to="/create-account" className="nav-link nav-link-cta" aria-label="Create a new WarpInsight account">
++              Create account
++            </Link>
++          </div>
++        </div>
++      </nav>
++
++      {/* Main Content */}
++      <main id="main-content" className="subscriptions-main">
++        {/* Header Section */}
++        <section className="subscriptions-header">
++          <h1 className="subscriptions-title">Choose Your Plan</h1>
++          <p className="subscriptions-subtitle">
++            Choose a plan that fits your needs. You can upgrade or cancel anytime.
++          </p>
++        </section>
++
++        {/* Plans Grid */}
++        <section 
++          aria-labelledby="plans-heading" 
++          className="plans-grid"
++        >
++          <h2 id="plans-heading" className="sr-only">Available plans</h2>
++
++          {plans.map(plan => (
++            <article 
++              key={plan.id} 
++              className={`plan-card ${plan.popular ? 'plan-card-popular' : ''}`}
++            >
++              {plan.popular && (
++                <div className="plan-badge">Most Popular</div>
++              )}
++              
++              <header className="plan-header">
++                <h3 className="plan-title">{plan.title}</h3>
++                <div className="plan-price">
++                  <span className="price-amount">{plan.price}</span>
++                  {plan.period && <span className="price-period">{plan.period}</span>}
++                </div>
++              </header>
++
++              <ul className="plan-features">
++                {plan.features.map((feature, i) => (
++                  <li key={i} className="plan-feature">
++                    <span className="feature-icon" aria-hidden="true">✓</span>
++                    {feature}
++                  </li>
++                ))}
++              </ul>
++
++              <div className="plan-action">
++                <button
++                  onClick={() => alert(`Selected plan: ${plan.title}`)}
++                  className={`plan-button ${plan.popular ? 'plan-button-primary' : 'plan-button-secondary'}`}
++                  aria-label={`Subscribe to ${plan.title} plan`}
++                >
++                  {plan.price === '$0' ? 'Get Started' : plan.price === 'Custom' ? 'Contact Sales' : 'Subscribe'}
++                </button>
++              </div>
++            </article>
++          ))}
++        </section>
++
++        {/* Additional Info */}
++        <section className="billing-info">
++          <h2 className="billing-title">Billing Information</h2>
++          <p className="billing-text">
++            All plans include secure payment processing via Stripe. Cancel anytime with no hidden fees.
++            Enterprise plans include custom SLAs and dedicated support.
++          </p>
++          <p className="billing-note">
++            <strong>Note:</strong> Billing functionality is not yet connected — this is a demo UI.
++          </p>
++        </section>
++      </main>
++
++      {/* Footer */}
++      <footer className="welcome-footer" role="contentinfo">
++        <p>&copy; {new Date().getFullYear()} WarpInsight. All rights reserved.</p>
++      </footer>
++    </div>
+   );
+ }
+ 
+diff --git a/frontend/src/pages/WelcomePage.jsx b/frontend/src/pages/WelcomePage.jsx
+index 48d106b..9524c60 100644
+--- a/frontend/src/pages/WelcomePage.jsx
++++ b/frontend/src/pages/WelcomePage.jsx
+@@ -1,37 +1,88 @@
+ // src/pages/WelcomePage.jsx
+ 
+-import React from 'react';
+ import { Link } from 'react-router-dom';
+ import '../../styles/welcome.css';
+ 
+ export default function WelcomePage() {
+   return (
+     <div className="welcome-root">
+-        <div className="hero-inner" id="main-content">  
+-          <p className="subheadline">
+-            Embark on a mission to discover, understand, and optimize your site content.
+-            Fast, secure, and accessible — with an AI co‑pilot built for your data.
+-          </p>
+-          <div className="cta-row" role="region" aria-label="Primary actions">
+-            <Link className="btn primary" to="/request-demo" aria-label="Open scheduler: request a demo">
+-              Request a demo
++      {/* Skip to main content link for accessibility */}
++      <a href="#main-content" className="skip-link">
++        Skip to main content
++      </a>
++
++      {/* Navigation Bar */}
++      <nav className="welcome-nav" role="navigation" aria-label="Main navigation">
++        <div className="nav-container">
++          <div className="nav-brand">
++            <Link to="/" aria-label="WarpInsight home">
++              WarpInsight
++            </Link>
++          </div>
++          <div className="nav-links">
++            <Link to="/subscriptions" className="nav-link" aria-label="View subscription plans">
++              Subscriptions
+             </Link>
+-            <Link className="btn secondary" to="/request-info" aria-label="Open form: request more information">
+-              Request more info
++            <Link to="/login" className="nav-link" aria-label="Log in to your WarpInsight account">
++              Login
++            </Link>
++            <Link to="/create-account" className="nav-link" aria-label="Create a new WarpInsight account">
++              Create account
+             </Link>
+           </div>
++        </div>
++      </nav>
+ 
+-          <div className="feature-spotlight" aria-hidden="false">
+-            <ul>
+-              <li>Analyze URLs, sitemaps or CSV uploads</li>
+-              <li>Accessible UI (WCAG 2.1 AA)</li>
+-              <li>AI-powered insights and trends</li>
+-            </ul>
++      {/* Main Content */}
++      <main id="main-content">
++        {/* Hero Section */}
++        <section className="hero-section" role="banner" aria-labelledby="hero-headline">
++          <div className="hero-inner">
++            <h1 id="hero-headline" className="headline">
++              WarpInsight helps your discover your website data: the final frontier
++            </h1>
++            
++            <p className="subheadline">
++              Embark on a mission to discover, understand, and optimize your site content.
++              Fast, secure, and accessible — with an AI co‑pilot built for your data.
++            </p>
++            
++            <div className="cta-row" role="region" aria-label="Primary actions">
++              <Link 
++                className="btn btn-primary" 
++                to="/request-demo" 
++                aria-label="Open scheduler: request a demo"
++              >
++                Request a demo
++              </Link>
++              <Link 
++                className="btn btn-primary" 
++                to="/request-info" 
++                aria-label="Open form: request more information"
++              >
++                Request more info
++              </Link>
++            </div>
++
++            {/* Feature Highlights */}
++            <div className="feature-spotlight">
++              <h2 className="sr-only">Key Features</h2>
++              <ul>
++                <li>Analyze URLs, sitemaps or CSV uploads</li>
++                <li>Accessible UI (WCAG 2.1 AA compliant)</li>
++                <li>AI-powered insights and trends</li>
++              </ul>
++            </div>
+           </div>
+-        </div>
+-      <main>
+-        {/* For a small welcome we keep the rest minimal; dashboard is behind login */}
++        </section>
++
++        {/* Optional: Additional sections can go here */}
+       </main>
++
++      {/* Footer */}
++      <footer className="welcome-footer" role="contentinfo">
++        <p>&copy; {new Date().getFullYear()} ARAGROW,LLC. All rights reserved.</p>
++      </footer>
+     </div>
+   );
+ }
+\ No newline at end of file
+diff --git a/frontend/src/services/apiClient.js b/frontend/src/services/apiClient.js
+new file mode 100644
+index 0000000..5b2fdbe
+--- /dev/null
++++ b/frontend/src/services/apiClient.js
+@@ -0,0 +1,125 @@
++// frontend/src/services/apiClient.js
++import axios from 'axios';
++import authService from './authService';
++
++/**
++ * API Client Configuration
++ * Axios instance with automatic token handling and refresh
++ */
++
++const API_BASE_URL = import.meta.env.VITE_API_URL || 'http://localhost:8000';
++
++// Create axios instance
++const apiClient = axios.create({
++  baseURL: API_BASE_URL,
++  timeout: 30000, // 30 seconds
++  headers: {
++    'Content-Type': 'application/json',
++  },
++});
++
++// Request Interceptor - Add auth token
++apiClient.interceptors.request.use(
++  (config) => {
++    const token = authService.getAccessToken();
++    
++    if (token) {
++      config.headers.Authorization = `Bearer ${token}`;
++    }
++    
++    // Add correlation ID for tracing
++    config.headers['X-Correlation-ID'] = generateCorrelationId();
++    
++    return config;
++  },
++  (error) => {
++    return Promise.reject(error);
++  }
++);
++
++// Response Interceptor - Handle token refresh
++let isRefreshing = false;
++let failedQueue = [];
++
++const processQueue = (error, token = null) => {
++  failedQueue.forEach((prom) => {
++    if (error) {
++      prom.reject(error);
++    } else {
++      prom.resolve(token);
++    }
++  });
++
++  failedQueue = [];
++};
++
++apiClient.interceptors.response.use(
++  (response) => {
++    return response;
++  },
++  async (error) => {
++    const originalRequest = error.config;
++
++    // If error is 401 and we haven't tried to refresh yet
++    if (error.response?.status === 401 && !originalRequest._retry) {
++      if (isRefreshing) {
++        // Queue the request while refresh is in progress
++        return new Promise((resolve, reject) => {
++          failedQueue.push({ resolve, reject });
++        })
++          .then((token) => {
++            originalRequest.headers.Authorization = `Bearer ${token}`;
++            return apiClient(originalRequest);
++          })
++          .catch((err) => {
++            return Promise.reject(err);
++          });
++      }
++
++      originalRequest._retry = true;
++      isRefreshing = true;
++
++      try {
++        const newToken = await authService.refreshToken();
++        processQueue(null, newToken);
++        
++        originalRequest.headers.Authorization = `Bearer ${newToken}`;
++        return apiClient(originalRequest);
++      } catch (refreshError) {
++        processQueue(refreshError, null);
++        
++        // Refresh failed - redirect to login
++        authService.clearSession();
++        window.location.href = '/login';
++        
++        return Promise.reject(refreshError);
++      } finally {
++        isRefreshing = false;
++      }
++    }
++
++    return Promise.reject(error);
++  }
++);
++
++/**
++ * Generate correlation ID for request tracing
++ * @returns {string} Correlation ID
++ */
++function generateCorrelationId() {
++  return `${Date.now()}-${Math.random().toString(36).substr(2, 9)}`;
++}
++
++/**
++ * Helper methods for common HTTP operations
++ */
++const api = {
++  get: (url, config) => apiClient.get(url, config),
++  post: (url, data, config) => apiClient.post(url, data, config),
++  put: (url, data, config) => apiClient.put(url, data, config),
++  patch: (url, data, config) => apiClient.patch(url, data, config),
++  delete: (url, config) => apiClient.delete(url, config),
++};
++
++export default apiClient;
++export { api };
+\ No newline at end of file
+diff --git a/frontend/src/services/authService.js b/frontend/src/services/authService.js
+new file mode 100644
+index 0000000..25d044a
+--- /dev/null
++++ b/frontend/src/services/authService.js
+@@ -0,0 +1,222 @@
++// frontend/src/services/authService.js
++import apiClient from './apiClient';
++
++/**
++ * Authentication Service
++ * Handles all authentication-related API calls
++ */
++class AuthService {
++  /**
++   * Login with email and password
++   * @param {string} email - User email
++   * @param {string} password - User password
++   * @param {boolean} rememberDevice - Whether to remember this device
++   * @returns {Promise<Object>} Login response with session or 2FA requirement
++   */
++  async login(email, password, rememberDevice = false) {
++    try {
++      const response = await apiClient.post('/api/v1/auth/login', {
++        email,
++        password,
++        rememberDevice
++      });
++      
++      return response.data;
++    } catch (error) {
++      throw this.handleAuthError(error);
++    }
++  }
++
++  /**
++   * Request 2FA challenge (for Email/SMS OTP)
++   * @param {string} sessionToken - Temporary session token from login
++   * @param {string} method - 2FA method ('email' | 'sms' | 'totp')
++   * @returns {Promise<Object>} Challenge details with masked contact info
++   */
++  async request2FAChallenge(sessionToken, method) {
++    try {
++      const response = await apiClient.post('/api/v1/auth/2fa/challenge', {
++        sessionToken,
++        method
++      });
++      
++      return response.data;
++    } catch (error) {
++      throw this.handleAuthError(error);
++    }
++  }
++
++  /**
++   * Verify 2FA code
++   * @param {string} sessionToken - Temporary session token
++   * @param {string} code - 2FA verification code
++   * @param {string} method - 2FA method used
++   * @param {boolean} rememberDevice - Remember this device
++   * @returns {Promise<Object>} Session token and user data
++   */
++  async verify2FA(sessionToken, code, method, rememberDevice = false) {
++    try {
++      const response = await apiClient.post('/api/v1/auth/2fa/verify', {
++        sessionToken,
++        code,
++        method,
++        rememberDevice
++      });
++      
++      // Store session token
++      if (response.data.token) {
++        this.setSession(response.data.token, response.data.refreshToken);
++      }
++      
++      return response.data;
++    } catch (error) {
++      throw this.handleAuthError(error);
++    }
++  }
++
++  /**
++   * Request password reset
++   * @param {string} email - User email
++   * @returns {Promise<Object>} Success message
++   */
++  async requestPasswordReset(email) {
++    try {
++      const response = await apiClient.post('/api/v1/auth/forgot-password', {
++        email
++      });
++      
++      return response.data;
++    } catch (error) {
++      throw this.handleAuthError(error);
++    }
++  }
++
++  /**
++   * Reset password with token
++   * @param {string} token - Reset token from email
++   * @param {string} newPassword - New password
++   * @returns {Promise<Object>} Success message
++   */
++  async resetPassword(token, newPassword) {
++    try {
++      const response = await apiClient.post('/api/v1/auth/reset-password', {
++        token,
++        newPassword
++      });
++      
++      return response.data;
++    } catch (error) {
++      throw this.handleAuthError(error);
++    }
++  }
++
++  /**
++   * Logout user
++   * @returns {Promise<void>}
++   */
++  async logout() {
++    try {
++      await apiClient.post('/api/v1/auth/logout');
++    } catch (error) {
++      console.error('Logout error:', error);
++    } finally {
++      this.clearSession();
++    }
++  }
++
++  /**
++   * Refresh access token
++   * @returns {Promise<string>} New access token
++   */
++  async refreshToken() {
++    try {
++      const refreshToken = this.getRefreshToken();
++      
++      if (!refreshToken) {
++        throw new Error('No refresh token available');
++      }
++      
++      const response = await apiClient.post('/api/v1/auth/refresh', {
++        refreshToken
++      });
++      
++      this.setSession(response.data.token, response.data.refreshToken);
++      
++      return response.data.token;
++    } catch (error) {
++      this.clearSession();
++      throw this.handleAuthError(error);
++    }
++  }
++
++  /**
++   * Store session tokens
++   * @param {string} token - Access token
++   * @param {string} refreshToken - Refresh token
++   */
++  setSession(token, refreshToken) {
++    localStorage.setItem('access_token', token);
++    
++    if (refreshToken) {
++      localStorage.setItem('refresh_token', refreshToken);
++    }
++  }
++
++  /**
++   * Clear session tokens
++   */
++  clearSession() {
++    localStorage.removeItem('access_token');
++    localStorage.removeItem('refresh_token');
++  }
++
++  /**
++   * Get access token
++   * @returns {string|null} Access token
++   */
++  getAccessToken() {
++    return localStorage.getItem('access_token');
++  }
++
++  /**
++   * Get refresh token
++   * @returns {string|null} Refresh token
++   */
++  getRefreshToken() {
++    return localStorage.getItem('refresh_token');
++  }
++
++  /**
++   * Check if user is authenticated
++   * @returns {boolean} Authentication status
++   */
++  isAuthenticated() {
++    return !!this.getAccessToken();
++  }
++
++  /**
++   * Handle authentication errors
++   * @param {Error} error - Error object
++   * @returns {Error} Formatted error
++   */
++  handleAuthError(error) {
++    if (error.response) {
++      const { status, data } = error.response;
++      
++      switch (status) {
++        case 401:
++          return new Error(data.message || 'Invalid email or password. Please try again.');
++        case 429:
++          return new Error(data.message || 'Too many failed attempts. Please try again later.');
++        case 403:
++          return new Error(data.message || 'Account locked. Please contact support.');
++        default:
++          return new Error(data.message || 'An error occurred. Please try again.');
++      }
++    }
++    
++    return new Error('Network error. Please check your connection.');
++  }
++}
++
++export default new AuthService();
+\ No newline at end of file
+diff --git a/frontend/styles/components.css b/frontend/styles/components.css
+index 35734b8..ba8cec4 100644
+--- a/frontend/styles/components.css
++++ b/frontend/styles/components.css
+@@ -716,4 +716,267 @@ @media (max-width: 768px) {
+     align-items: center;
+     gap: var(--spacing-md);
+   }
++}
++
++/* frontend/src/styles/components.css */
++
++/* ============================================================================
++   CTA Button Styles
++   ============================================================================ */
++
++.cta-button {
++  position: relative;
++  display: inline-flex;
++  align-items: center;
++  justify-content: center;
++  gap: 0.5rem;
++  padding: 0.75rem 1.5rem;
++  font-size: 1rem;
++  font-weight: 600;
++  font-family: inherit;
++  border: none;
++  border-radius: 8px;
++  cursor: pointer;
++  transition: all 0.2s ease;
++  text-decoration: none;
++  white-space: nowrap;
++  user-select: none;
++}
++
++.cta-button:disabled {
++  opacity: 0.5;
++  cursor: not-allowed;
++}
++
++.cta-button:focus {
++  outline: none;
++  box-shadow: 0 0 0 3px rgba(0, 229, 255, 0.3);
++}
++
++/* Primary Variant */
++.cta-button-primary {
++  background: linear-gradient(135deg, #00E5FF 0%, #00B4D8 100%);
++  color: #071122;
++  box-shadow: 
++    0 4px 12px rgba(0, 229, 255, 0.3),
++    0 0 0 1px rgba(0, 229, 255, 0.2) inset;
++}
++
++.cta-button-primary:hover:not(:disabled) {
++  background: linear-gradient(135deg, #00B4D8 0%, #0096B8 100%);
++  box-shadow: 
++    0 6px 16px rgba(0, 229, 255, 0.4),
++    0 0 0 1px rgba(0, 229, 255, 0.3) inset;
++  transform: translateY(-1px);
++}
++
++.cta-button-primary:active:not(:disabled) {
++  transform: translateY(0);
++  box-shadow: 
++    0 2px 8px rgba(0, 229, 255, 0.3),
++    0 0 0 1px rgba(0, 229, 255, 0.2) inset;
++}
++
++/* Secondary Variant */
++.cta-button-secondary {
++  background: transparent;
++  color: #00E5FF;
++  border: 2px solid #00E5FF;
++}
++
++.cta-button-secondary:hover:not(:disabled) {
++  background: rgba(0, 229, 255, 0.1);
++  border-color: #00B4D8;
++  color: #00B4D8;
++}
++
++.cta-button-secondary:active:not(:disabled) {
++  background: rgba(0, 229, 255, 0.2);
++}
++
++/* Ghost Variant */
++.cta-button-ghost {
++  background: transparent;
++  color: #E6F0FF;
++  border: 1px solid rgba(230, 240, 255, 0.2);
++}
++
++.cta-button-ghost:hover:not(:disabled) {
++  background: rgba(230, 240, 255, 0.05);
++  border-color: rgba(230, 240, 255, 0.3);
++}
++
++/* Full Width */
++.cta-button-full {
++  width: 100%;
++}
++
++/* Loading State */
++.cta-button-loading {
++  pointer-events: none;
++}
++
++.cta-button-spinner {
++  display: inline-flex;
++  align-items: center;
++  justify-content: center;
++}
++
++.spinner {
++  width: 18px;
++  height: 18px;
++  animation: spin 1s linear infinite;
++}
++
++.spinner-circle {
++  stroke-dasharray: 60;
++  stroke-dashoffset: 45;
++  stroke-linecap: round;
++}
++
++.cta-button-text-loading {
++  opacity: 0.7;
++}
++
++@keyframes spin {
++  to {
++    transform: rotate(360deg);
++  }
++}
++
++/* ============================================================================
++   Status Banner Styles
++   ============================================================================ */
++
++.status-banner {
++  display: flex;
++  align-items: flex-start;
++  gap: 0.75rem;
++  padding: 1rem;
++  border-radius: 8px;
++  margin-bottom: 1.5rem;
++  border: 1px solid;
++  animation: slideIn 0.3s ease;
++}
++
++.status-banner-icon {
++  flex-shrink: 0;
++  display: flex;
++  align-items: center;
++  justify-content: center;
++  margin-top: 0.125rem;
++}
++
++.status-banner-message {
++  flex: 1;
++  font-size: 0.875rem;
++  line-height: 1.5;
++}
++
++.status-banner-close {
++  flex-shrink: 0;
++  background: none;
++  border: none;
++  color: inherit;
++  cursor: pointer;
++  padding: 0.25rem;
++  display: flex;
++  align-items: center;
++  justify-content: center;
++  border-radius: 4px;
++  opacity: 0.7;
++  transition: opacity 0.2s ease;
++}
++
++.status-banner-close:hover {
++  opacity: 1;
++}
++
++.status-banner-close:focus {
++  outline: 2px solid currentColor;
++  outline-offset: 2px;
++}
++
++/* Success Variant */
++.status-banner-success {
++  background: rgba(72, 187, 120, 0.1);
++  border-color: rgba(72, 187, 120, 0.3);
++  color: #9AE6B4;
++}
++
++/* Error Variant */
++.status-banner-error {
++  background: rgba(255, 107, 107, 0.1);
++  border-color: rgba(255, 107, 107, 0.3);
++  color: #FEB2B2;
++}
++
++/* Warning Variant */
++.status-banner-warning {
++  background: rgba(237, 137, 54, 0.1);
++  border-color: rgba(237, 137, 54, 0.3);
++  color: #F6AD55;
++}
++
++/* Info Variant */
++.status-banner-info {
++  background: rgba(0, 229, 255, 0.1);
++  border-color: rgba(0, 229, 255, 0.3);
++  color: #63B3ED;
++}
++
++@keyframes slideIn {
++  from {
++    opacity: 0;
++    transform: translateY(-10px);
++  }
++  to {
++    opacity: 1;
++    transform: translateY(0);
++  }
++}
++
++/* ============================================================================
++   Responsive Design
++   ============================================================================ */
++
++@media (max-width: 640px) {
++  .cta-button {
++    padding: 0.625rem 1.25rem;
++    font-size: 0.938rem;
++  }
++
++  .status-banner {
++    padding: 0.875rem;
++  }
++
++  .status-banner-message {
++    font-size: 0.813rem;
++  }
++}
++
++/* ============================================================================
++   Accessibility
++   ============================================================================ */
++
++/* Reduced Motion */
++@media (prefers-reduced-motion: reduce) {
++  .cta-button,
++  .status-banner,
++  .spinner {
++    transition: none;
++    animation: none;
++  }
++}
++
++/* High Contrast */
++@media (prefers-contrast: high) {
++  .cta-button:focus {
++    outline: 3px solid currentColor;
++    outline-offset: 3px;
++  }
++
++  .status-banner {
++    border-width: 2px;
++  }
+ }
+\ No newline at end of file
+diff --git a/frontend/styles/forms.css b/frontend/styles/forms.css
+new file mode 100644
+index 0000000..e054ed4
+--- /dev/null
++++ b/frontend/styles/forms.css
+@@ -0,0 +1,320 @@
++/* frontend/src/styles/forms.css */
++
++/* Form Container */
++.login-form {
++  display: flex;
++  flex-direction: column;
++  gap: 1.5rem;
++}
++
++/* Form Title */
++.form-title {
++  font-size: 1.5rem;
++  font-weight: 600;
++  color: #E6F0FF;
++  margin: 0 0 0.5rem 0;
++  text-align: center;
++}
++
++.form-description {
++  font-size: 0.875rem;
++  color: #8AA4C5;
++  margin: 0 0 1.5rem 0;
++  text-align: center;
++  line-height: 1.5;
++}
++
++/* Form Groups */
++.form-group {
++  display: flex;
++  flex-direction: column;
++  gap: 0.5rem;
++}
++
++/* Labels */
++.form-label {
++  font-size: 0.875rem;
++  font-weight: 500;
++  color: #E6F0FF;
++  display: flex;
++  align-items: center;
++  gap: 0.25rem;
++}
++
++.required {
++  color: #FF6B6B;
++  font-weight: 600;
++}
++
++/* Input Fields */
++.form-input {
++  width: 100%;
++  padding: 0.75rem 1rem;
++  font-size: 1rem;
++  color: #E6F0FF;
++  background: rgba(14, 26, 46, 0.6);
++  border: 1px solid rgba(0, 229, 255, 0.3);
++  border-radius: 6px;
++  transition: all 0.2s ease;
++  font-family: inherit;
++}
++
++.form-input::placeholder {
++  color: #4A5568;
++}
++
++.form-input:hover:not(:disabled) {
++  border-color: rgba(0, 229, 255, 0.5);
++}
++
++.form-input:focus {
++  outline: none;
++  border-color: #00E5FF;
++  box-shadow: 0 0 0 3px rgba(0, 229, 255, 0.1);
++  background: rgba(14, 26, 46, 0.8);
++}
++
++.form-input:disabled {
++  opacity: 0.5;
++  cursor: not-allowed;
++  background: rgba(14, 26, 46, 0.3);
++}
++
++.form-input-error {
++  border-color: #FF6B6B;
++}
++
++.form-input-error:focus {
++  border-color: #FF6B6B;
++  box-shadow: 0 0 0 3px rgba(255, 107, 107, 0.1);
++}
++
++/* Password Wrapper */
++.password-wrapper {
++  position: relative;
++  display: flex;
++  align-items: center;
++}
++
++.password-wrapper .form-input {
++  padding-right: 3rem;
++}
++
++.password-toggle {
++  position: absolute;
++  right: 0.75rem;
++  top: 50%;
++  transform: translateY(-50%);
++  background: none;
++  border: none;
++  color: #8AA4C5;
++  cursor: pointer;
++  padding: 0.5rem;
++  display: flex;
++  align-items: center;
++  justify-content: center;
++  transition: color 0.2s ease;
++  border-radius: 4px;
++}
++
++.password-toggle:hover:not(:disabled) {
++  color: #00E5FF;
++}
++
++.password-toggle:focus {
++  outline: 2px solid #00E5FF;
++  outline-offset: 2px;
++}
++
++.password-toggle:disabled {
++  opacity: 0.5;
++  cursor: not-allowed;
++}
++
++.password-toggle svg {
++  width: 20px;
++  height: 20px;
++  stroke-width: 2;
++}
++
++/* Checkbox */
++.form-checkbox-group {
++  margin: 0.5rem 0;
++}
++
++.checkbox-label {
++  display: flex;
++  align-items: flex-start;
++  gap: 0.75rem;
++  cursor: pointer;
++  user-select: none;
++}
++
++.checkbox-label input[type="checkbox"] {
++  margin-top: 0.25rem;
++  width: 18px;
++  height: 18px;
++  cursor: pointer;
++  accent-color: #00E5FF;
++  flex-shrink: 0;
++}
++
++.checkbox-label input[type="checkbox"]:focus {
++  outline: 2px solid #00E5FF;
++  outline-offset: 2px;
++}
++
++.checkbox-text {
++  font-size: 0.875rem;
++  color: #E6F0FF;
++  line-height: 1.4;
++}
++
++/* Form Hints and Errors */
++.form-hint {
++  font-size: 0.813rem;
++  color: #8AA4C5;
++  margin: 0;
++  line-height: 1.4;
++}
++
++.form-error {
++  font-size: 0.813rem;
++  color: #FF6B6B;
++  display: flex;
++  align-items: center;
++  gap: 0.375rem;
++  margin: 0;
++  animation: slideDown 0.2s ease;
++}
++
++.form-error::before {
++  content: "⚠";
++  font-size: 1rem;
++}
++
++/* OTP Input */
++.otp-input-container {
++  display: flex;
++  flex-direction: column;
++  gap: 0.5rem;
++}
++
++.otp-input {
++  width: 100%;
++  padding: 1rem;
++  font-size: 1.5rem;
++  font-weight: 600;
++  text-align: center;
++  letter-spacing: 0.5em;
++  color: #E6F0FF;
++  background: rgba(14, 26, 46, 0.6);
++  border: 2px solid rgba(0, 229, 255, 0.3);
++  border-radius: 8px;
++  transition: all 0.2s ease;
++  font-family: 'Courier New', monospace;
++}
++
++.otp-input::placeholder {
++  color: #4A5568;
++  letter-spacing: 0.3em;
++}
++
++.otp-input:focus {
++  outline: none;
++  border-color: #00E5FF;
++  box-shadow: 0 0 0 4px rgba(0, 229, 255, 0.1);
++  background: rgba(14, 26, 46, 0.8);
++}
++
++.otp-input-error {
++  border-color: #FF6B6B;
++}
++
++.otp-input-error:focus {
++  border-color: #FF6B6B;
++  box-shadow: 0 0 0 4px rgba(255, 107, 107, 0.1);
++}
++
++.otp-input-hint {
++  font-size: 0.75rem;
++  color: #8AA4C5;
++  text-align: center;
++}
++
++/* Animations */
++@keyframes slideDown {
++  from {
++    opacity: 0;
++    transform: translateY(-4px);
++  }
++  to {
++    opacity: 1;
++    transform: translateY(0);
++  }
++}
++
++/* Screen Reader Only */
++.sr-only {
++  position: absolute;
++  width: 1px;
++  height: 1px;
++  padding: 0;
++  margin: -1px;
++  overflow: hidden;
++  clip: rect(0, 0, 0, 0);
++  white-space: nowrap;
++  border-width: 0;
++}
++
++/* Autofill Styling */
++.form-input:-webkit-autofill,
++.form-input:-webkit-autofill:hover,
++.form-input:-webkit-autofill:focus {
++  -webkit-text-fill-color: #E6F0FF;
++  -webkit-box-shadow: 0 0 0 1000px rgba(14, 26, 46, 0.8) inset;
++  transition: background-color 5000s ease-in-out 0s;
++}
++
++/* Responsive */
++@media (max-width: 640px) {
++  .form-title {
++    font-size: 1.25rem;
++  }
++
++  .form-input {
++    font-size: 0.938rem;
++    padding: 0.625rem 0.875rem;
++  }
++
++  .otp-input {
++    font-size: 1.25rem;
++    letter-spacing: 0.4em;
++  }
++}
++
++/* Reduced Motion */
++@media (prefers-reduced-motion: reduce) {
++  .form-input,
++  .password-toggle,
++  .form-error {
++    transition: none;
++    animation: none;
++  }
++}
++
++/* High Contrast */
++@media (prefers-contrast: high) {
++  .form-input {
++    border-width: 2px;
++  }
++
++  .form-input:focus {
++    outline: 3px solid #00E5FF;
++    outline-offset: 2px;
++  }
++
++  .form-error::before {
++    font-weight: bold;
++  }
++}
+\ No newline at end of file
+diff --git a/frontend/styles/loginpage.css b/frontend/styles/loginpage.css
+new file mode 100644
+index 0000000..c5ccfa9
+--- /dev/null
++++ b/frontend/styles/loginpage.css
+@@ -0,0 +1,241 @@
++/* frontend/src/styles/loginpage.css */
++
++/* Login Page Layout */
++.login-page {
++  min-height: 100vh;
++  display: flex;
++  align-items: center;
++  justify-content: center;
++  background: linear-gradient(135deg, #071122 0%, #0a1628 100%);
++  padding: 2rem 1rem;
++}
++
++.login-container {
++  width: 100%;
++  max-width: 480px;
++  background: rgba(14, 26, 46, 0.8);
++  border: 1px solid rgba(0, 229, 255, 0.2);
++  border-radius: 12px;
++  padding: 2.5rem;
++  box-shadow: 
++    0 8px 32px rgba(0, 0, 0, 0.4),
++    0 0 0 1px rgba(0, 229, 255, 0.1) inset;
++  backdrop-filter: blur(10px);
++}
++
++/* Header */
++.login-header {
++  text-align: center;
++  margin-bottom: 2rem;
++}
++
++.login-brand {
++  font-size: 2rem;
++  font-weight: 700;
++  color: #00E5FF;
++  margin: 0 0 0.5rem 0;
++  text-shadow: 0 0 20px rgba(0, 229, 255, 0.5);
++  letter-spacing: 0.05em;
++}
++
++.login-tagline {
++  font-size: 0.875rem;
++  color: #8AA4C5;
++  margin: 0;
++  font-weight: 300;
++}
++
++/* Footer Links */
++.login-footer {
++  display: flex;
++  align-items: center;
++  justify-content: center;
++  gap: 0.75rem;
++  margin-top: 1.5rem;
++  padding-top: 1.5rem;
++  border-top: 1px solid rgba(0, 229, 255, 0.1);
++}
++
++.login-link {
++  color: #00E5FF;
++  text-decoration: none;
++  font-size: 0.875rem;
++  transition: all 0.2s ease;
++  position: relative;
++}
++
++.login-link:hover {
++  color: #00B4D8;
++  text-shadow: 0 0 8px rgba(0, 229, 255, 0.3);
++}
++
++.login-link:focus {
++  outline: 2px solid #00E5FF;
++  outline-offset: 4px;
++  border-radius: 2px;
++}
++
++.login-divider {
++  color: #4A5568;
++  font-size: 0.75rem;
++}
++
++/* Back Link */
++.login-back {
++  margin-top: 2rem;
++  text-align: center;
++}
++
++.login-back .login-link {
++  font-size: 0.875rem;
++  color: #8AA4C5;
++}
++
++.login-back .login-link:hover {
++  color: #00E5FF;
++}
++
++/* Two Factor Specific Styles */
++.two-factor-challenge {
++  animation: fadeIn 0.3s ease;
++}
++
++.two-factor-actions {
++  margin-top: 1.5rem;
++  padding-top: 1.5rem;
++  border-top: 1px solid rgba(0, 229, 255, 0.1);
++  display: flex;
++  flex-direction: column;
++  gap: 0.75rem;
++}
++
++.action-link {
++  background: none;
++  border: none;
++  color: #00E5FF;
++  font-size: 0.875rem;
++  cursor: pointer;
++  padding: 0.5rem;
++  text-align: center;
++  transition: all 0.2s ease;
++  border-radius: 4px;
++}
++
++.action-link:hover:not(:disabled) {
++  color: #00B4D8;
++  background: rgba(0, 229, 255, 0.05);
++}
++
++.action-link:focus {
++  outline: 2px solid #00E5FF;
++  outline-offset: 2px;
++}
++
++.action-link:disabled {
++  color: #4A5568;
++  cursor: not-allowed;
++}
++
++.cancel-link {
++  color: #8AA4C5;
++  margin-top: 0.5rem;
++}
++
++/* Method Switcher */
++.method-switcher {
++  margin-top: 1rem;
++}
++
++.method-switcher .form-hint {
++  margin-bottom: 0.5rem;
++  text-align: center;
++}
++
++.method-buttons {
++  display: flex;
++  gap: 0.5rem;
++  justify-content: center;
++  flex-wrap: wrap;
++}
++
++.method-buttons .action-link {
++  padding: 0.5rem 1rem;
++  border: 1px solid rgba(0, 229, 255, 0.3);
++  border-radius: 6px;
++  font-size: 0.813rem;
++}
++
++.method-buttons .action-link:hover:not(:disabled) {
++  border-color: #00E5FF;
++  background: rgba(0, 229, 255, 0.1);
++}
++
++/* Method Badge */
++.method-badge {
++  margin-top: 1.5rem;
++  padding: 0.75rem;
++  background: rgba(124, 77, 255, 0.1);
++  border: 1px solid rgba(124, 77, 255, 0.3);
++  border-radius: 6px;
++  text-align: center;
++  font-size: 0.813rem;
++  color: #B4A3FF;
++}
++
++/* Animations */
++@keyframes fadeIn {
++  from {
++    opacity: 0;
++    transform: translateY(-10px);
++  }
++  to {
++    opacity: 1;
++    transform: translateY(0);
++  }
++}
++
++/* Responsive Design */
++@media (max-width: 640px) {
++  .login-page {
++    padding: 1rem;
++  }
++
++  .login-container {
++    padding: 2rem 1.5rem;
++  }
++
++  .login-brand {
++    font-size: 1.75rem;
++  }
++
++  .login-footer {
++    flex-direction: column;
++    gap: 0.5rem;
++  }
++
++  .login-divider {
++    display: none;
++  }
++}
++
++/* Reduced Motion */
++@media (prefers-reduced-motion: reduce) {
++  .login-link,
++  .action-link,
++  .two-factor-challenge {
++    transition: none;
++    animation: none;
++  }
++}
++
++/* High Contrast Mode */
++@media (prefers-contrast: high) {
++  .login-container {
++    border: 2px solid #00E5FF;
++  }
++
++  .login-link:focus,
++  .action-link:focus {
++    outline-width: 3px;
++  }
++}
+\ No newline at end of file
+diff --git a/frontend/styles/subscriptions.css b/frontend/styles/subscriptions.css
+new file mode 100644
+index 0000000..a809f25
+--- /dev/null
++++ b/frontend/styles/subscriptions.css
+@@ -0,0 +1,288 @@
++/* styles/subscriptions.css */
++
++/* Main Content */
++.subscriptions-main {
++  padding: 4rem 2rem;
++  max-width: 1200px;
++  margin: 0 auto;
++}
++
++/* Header Section */
++.subscriptions-header {
++  text-align: center;
++  margin-bottom: 4rem;
++}
++
++.subscriptions-title {
++  font-size: 2.5rem;
++  font-weight: 700;
++  color: #00E5FF;
++  margin: 0 0 1rem 0;
++  text-shadow: 0 0 30px rgba(0, 229, 255, 0.4);
++}
++
++.subscriptions-subtitle {
++  font-size: 1.125rem;
++  color: #8AA4C5;
++  margin: 0;
++  max-width: 600px;
++  margin-left: auto;
++  margin-right: auto;
++}
++
++/* Plans Grid */
++.plans-grid {
++  display: grid;
++  grid-template-columns: repeat(auto-fit, minmax(300px, 1fr));
++  gap: 2rem;
++  margin-bottom: 4rem;
++}
++
++/* Plan Card */
++.plan-card {
++  position: relative;
++  background: rgba(14, 26, 46, 0.6);
++  border: 1px solid rgba(0, 229, 255, 0.2);
++  border-radius: 12px;
++  padding: 2rem;
++  backdrop-filter: blur(10px);
++  transition: all 0.3s ease;
++  display: flex;
++  flex-direction: column;
++}
++
++.plan-card:hover {
++  transform: translateY(-4px);
++  border-color: rgba(0, 229, 255, 0.4);
++  box-shadow: 0 8px 24px rgba(0, 229, 255, 0.2);
++}
++
++.plan-card-popular {
++  border-color: #00E5FF;
++  box-shadow: 0 0 20px rgba(0, 229, 255, 0.3);
++}
++
++.plan-card-popular:hover {
++  box-shadow: 0 8px 32px rgba(0, 229, 255, 0.4);
++}
++
++/* Popular Badge */
++.plan-badge {
++  position: absolute;
++  top: -12px;
++  right: 20px;
++  background: linear-gradient(135deg, #00E5FF 0%, #00B4D8 100%);
++  color: #071122;
++  padding: 0.375rem 1rem;
++  border-radius: 20px;
++  font-size: 0.75rem;
++  font-weight: 700;
++  text-transform: uppercase;
++  letter-spacing: 0.05em;
++}
++
++/* Plan Header */
++.plan-header {
++  margin-bottom: 1.5rem;
++}
++
++.plan-title {
++  font-size: 1.5rem;
++  font-weight: 600;
++  color: #E6F0FF;
++  margin: 0 0 1rem 0;
++}
++
++.plan-price {
++  display: flex;
++  align-items: baseline;
++  gap: 0.25rem;
++}
++
++.price-amount {
++  font-size: 2.5rem;
++  font-weight: 700;
++  color: #00E5FF;
++}
++
++.price-period {
++  font-size: 1rem;
++  color: #8AA4C5;
++}
++
++/* Plan Features */
++.plan-features {
++  list-style: none;
++  padding: 0;
++  margin: 0 0 2rem 0;
++  flex: 1;
++}
++
++.plan-feature {
++  display: flex;
++  align-items: flex-start;
++  gap: 0.75rem;
++  padding: 0.75rem 0;
++  color: #8AA4C5;
++  font-size: 0.938rem;
++  line-height: 1.5;
++  border-bottom: 1px solid rgba(0, 229, 255, 0.1);
++}
++
++.plan-feature:last-child {
++  border-bottom: none;
++}
++
++.feature-icon {
++  color: #00E5FF;
++  font-weight: 700;
++  flex-shrink: 0;
++  font-size: 1.125rem;
++}
++
++/* Plan Action */
++.plan-action {
++  margin-top: auto;
++}
++
++.plan-button {
++  width: 100%;
++  padding: 0.875rem 1.5rem;
++  font-size: 1rem;
++  font-weight: 600;
++  border: none;
++  border-radius: 8px;
++  cursor: pointer;
++  transition: all 0.2s ease;
++  font-family: inherit;
++}
++
++.plan-button-primary {
++  background: linear-gradient(135deg, #00E5FF 0%, #00B4D8 100%);
++  color: #071122;
++  box-shadow: 0 4px 12px rgba(0, 229, 255, 0.3);
++}
++
++.plan-button-primary:hover {
++  background: linear-gradient(135deg, #00B4D8 0%, #0096B8 100%);
++  box-shadow: 0 6px 16px rgba(0, 229, 255, 0.4);
++  transform: translateY(-2px);
++}
++
++.plan-button-primary:focus {
++  outline: none;
++  box-shadow: 0 0 0 3px rgba(0, 229, 255, 0.3);
++}
++
++.plan-button-secondary {
++  background: transparent;
++  color: #00E5FF;
++  border: 2px solid #00E5FF;
++}
++
++.plan-button-secondary:hover {
++  background: rgba(0, 229, 255, 0.1);
++  border-color: #00B4D8;
++  color: #00B4D8;
++}
++
++.plan-button-secondary:focus {
++  outline: none;
++  box-shadow: 0 0 0 3px rgba(0, 229, 255, 0.3);
++}
++
++/* Billing Info Section */
++.billing-info {
++  background: rgba(14, 26, 46, 0.6);
++  border: 1px solid rgba(0, 229, 255, 0.2);
++  border-radius: 12px;
++  padding: 2rem;
++  backdrop-filter: blur(10px);
++  text-align: center;
++}
++
++.billing-title {
++  font-size: 1.5rem;
++  font-weight: 600;
++  color: #00E5FF;
++  margin: 0 0 1rem 0;
++}
++
++.billing-text {
++  color: #8AA4C5;
++  margin: 0 0 1rem 0;
++  line-height: 1.6;
++}
++
++.billing-note {
++  color: #B4A3FF;
++  font-size: 0.875rem;
++  margin: 0;
++  font-style: italic;
++}
++
++/* Active Nav Link */
++.nav-link-active {
++  color: #00E5FF;
++  position: relative;
++}
++
++.nav-link-active::after {
++  content: '';
++  position: absolute;
++  bottom: -8px;
++  left: 0;
++  right: 0;
++  height: 2px;
++  background: #00E5FF;
++  border-radius: 2px;
++}
++
++/* Responsive Design */
++@media (max-width: 768px) {
++  .subscriptions-main {
++    padding: 2rem 1rem;
++  }
++
++  .subscriptions-title {
++    font-size: 2rem;
++  }
++
++  .plans-grid {
++    grid-template-columns: 1fr;
++    gap: 1.5rem;
++  }
++
++  .plan-card {
++    padding: 1.5rem;
++  }
++
++  .price-amount {
++    font-size: 2rem;
++  }
++}
++
++/* Reduced Motion */
++@media (prefers-reduced-motion: reduce) {
++  .plan-card,
++  .plan-button {
++    transition: none;
++  }
++
++  .plan-card:hover,
++  .plan-button-primary:hover {
++    transform: none;
++  }
++}
++
++/* High Contrast */
++@media (prefers-contrast: high) {
++  .plan-card {
++    border-width: 2px;
++  }
++
++  .plan-button:focus {
++    outline: 3px solid #00E5FF;
++    outline-offset: 2px;
++  }
++}
+\ No newline at end of file
+diff --git a/frontend/styles/welcome.css b/frontend/styles/welcome.css
+index 484cb31..7b303f4 100644
+--- a/frontend/styles/welcome.css
++++ b/frontend/styles/welcome.css
+@@ -1,228 +1,313 @@
+-/* welcome.css */
++/* styles/welcome.css */
+ 
+-:root {
+-  --color-bg: #0a1a2a;
+-  --color-text-primary: #f0f4f8;
+-  --color-text-secondary: #a0b8d9;
+-  --color-accent: #4fc3f7;
+-  --color-accent-hover: #3aa0d9;
+-  --font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif;
+-  --max-content-width: 900px;
+-  --border-radius: 6px;
+-  --transition: 0.3s ease;
++/* Root Container */
++.welcome-root {
++  min-height: 100vh;
++  display: flex;
++  flex-direction: column;
++  background: linear-gradient(135deg, #071122 0%, #0a1628 100%);
++  color: #E6F0FF;
+ }
+ 
+-body, html, #root {
+-  margin: 0;
++/* Skip Link for Accessibility */
++.skip-link {
++  position: absolute;
++  top: -40px;
++  left: 0;
++  background: #00E5FF;
++  color: #071122;
++  padding: 8px 16px;
++  text-decoration: none;
++  font-weight: bold;
++  border-radius: 0 0 4px 0;
++  z-index: 100;
++}
++
++.skip-link:focus {
++  top: 0;
++}
++
++/* Screen Reader Only */
++.sr-only {
++  position: absolute;
++  width: 1px;
++  height: 1px;
+   padding: 0;
+-  height: 100%;
+-  background: var(--color-bg);
+-  color: var(--color-text-primary);
+-  font-family: var(--font-family);
+-  -webkit-font-smoothing: antialiased;
+-  -moz-osx-font-smoothing: grayscale;
++  margin: -1px;
++  overflow: hidden;
++  clip: rect(0, 0, 0, 0);
++  white-space: nowrap;
++  border-width: 0;
+ }
+ 
+-.welcome-root {
+-  min-height: 100vh;
+-  display: flex;
+-  background: var(--color-bg);
+-  color: var(--color-text-primary);
+-  font-family: var(--font-family);
+-  padding: 2rem 3rem;
+-  gap: 4rem;
+-  align-items: baseline;
+-  justify-content: center;
++/* Navigation */
++.welcome-nav {
++  background: rgba(14, 26, 46, 0.8);
++  border-bottom: 1px solid rgba(0, 229, 255, 0.2);
++  padding: 1rem 0;
++  backdrop-filter: blur(10px);
+ }
+ 
+-/* Left nav column */
+-.top-nav {
++.nav-container {
++  max-width: 1200px;
++  margin: 0 auto;
++  padding: 0 2rem;
+   display: flex;
+-  flex-direction: column;
+-  align-items: flex-start;
+-  gap: 1.5rem;
+-  min-width: 180px;
+-  font-weight: 600;
+-  font-size: 1rem;
+-  color: var(--color-accent);
+-  user-select: none;
++  justify-content: space-between;
++  align-items: center;
+ }
+ 
+-.brand {
+-  font-weight: 900;
++.nav-brand a {
+   font-size: 1.5rem;
+-  margin-bottom: 2rem;
+-  color: var(--color-accent);
++  font-weight: 700;
++  color: #00E5FF;
++  text-decoration: none;
++  text-shadow: 0 0 20px rgba(0, 229, 255, 0.5);
++  letter-spacing: 0.05em;
++}
++
++.nav-brand a:hover {
++  color: #00B4D8;
+ }
+ 
+ .nav-links {
+   display: flex;
+-  flex-direction: column;
+-  gap: 1rem;
++  gap: 2rem;
++  align-items: center;
+ }
+ 
+-.nav-links a {
+-  color: var(--color-accent);
++.nav-link {
++  color: #8AA4C5;
+   text-decoration: none;
+-  transition: color var(--transition);
++  font-size: 0.938rem;
++  font-weight: 500;
++  transition: color 0.2s ease;
+ }
+ 
+-.nav-links a:hover,
+-.nav-links a:focus {
+-  color: var(--color-accent-hover);
+-  outline: none;
+-  text-decoration: underline;
++.nav-link:hover {
++  color: #00E5FF;
++}
++
++.nav-link:focus {
++  outline: 2px solid #00E5FF;
++  outline-offset: 4px;
++  border-radius: 2px;
+ }
+ 
+-/* Right main content column */
+-.hero {
+-  max-width: 600px;
++.nav-link-cta {
++  background: linear-gradient(135deg, #00E5FF 0%, #00B4D8 100%);
++  color: #071122;
++  padding: 0.5rem 1.25rem;
++  border-radius: 6px;
++  font-weight: 600;
++}
++
++.nav-link-cta:hover {
++  background: linear-gradient(135deg, #00B4D8 0%, #0096B8 100%);
++  color: #071122;
++}
++
++/* Hero Section */
++.hero-section {
+   flex: 1;
+-  text-align: left;
++  display: flex;
++  align-items: center;
++  justify-content: center;
++  padding: 4rem 2rem;
++  text-align: center;
+ }
+ 
+ .hero-inner {
+-  padding: 0;
++  max-width: 900px;
++  margin: 0 auto;
+ }
+ 
+-#hero-title {
+-  font-size: clamp(2.5rem, 5vw, 3.5rem);
+-  font-weight: 900;
+-  margin-bottom: 1rem;
+-  line-height: 1.1;
+-  color: var(--color-text-primary);
++.headline {
++  font-size: 3rem;
++  font-weight: 700;
++  color: #00E5FF;
++  margin: 0 0 1.5rem 0;
++  text-shadow: 0 0 30px rgba(0, 229, 255, 0.4);
++  letter-spacing: 0.02em;
++  line-height: 1.2;
+ }
+ 
+ .subheadline {
+-  font-size: 1.125rem;
+-  font-weight: 400;
+-  color: var(--color-text-secondary);
+-  margin-bottom: 2rem;
+-  line-height: 1.5;
++  font-size: 1.25rem;
++  color: #8AA4C5;
++  margin: 0 0 2.5rem 0;
++  line-height: 1.6;
++  max-width: 700px;
++  margin-left: auto;
++  margin-right: auto;
+ }
+ 
++/* CTA Buttons */
+ .cta-row {
+   display: flex;
+-  flex-direction: column;
+   gap: 1rem;
+-  margin-bottom: 2.5rem;
+-  align-items: flex-start;
++  justify-content: center;
++  flex-wrap: wrap;
++  margin-bottom: 3rem;
+ }
+ 
+ .btn {
+-  padding: 0.75rem 1.75rem;
+-  font-weight: 700;
+-  font-size: 1rem;
+-  border-radius: var(--border-radius);
+-  cursor: pointer;
+-  user-select: none;
+-  transition: background-color var(--transition), color var(--transition);
+-  border: 2px solid transparent;
+   display: inline-flex;
+   align-items: center;
+   justify-content: center;
+-  min-width: 140px;
+-  text-align: center;
++  padding: 0.875rem 2rem;
++  font-size: 1rem;
++  font-weight: 600;
+   text-decoration: none;
++  border-radius: 8px;
++  transition: all 0.2s ease;
++  cursor: pointer;
++  border: none;
++  font-family: inherit;
+ }
+ 
+-.btn.primary {
+-  background-color: var(--color-accent);
+-  color: var(--color-bg);
+-  border-color: var(--color-accent);
++.btn-primary {
++  background: linear-gradient(135deg, #00E5FF 0%, #00B4D8 100%);
++  color: #071122;
++  box-shadow: 
++    0 4px 12px rgba(0, 229, 255, 0.3),
++    0 0 0 1px rgba(0, 229, 255, 0.2) inset;
+ }
+ 
+-.btn.primary:hover,
+-.btn.primary:focus {
+-  background-color: var(--color-accent-hover);
+-  border-color: var(--color-accent-hover);
++.btn-primary:hover {
++  background: linear-gradient(135deg, #00B4D8 0%, #0096B8 100%);
++  box-shadow: 
++    0 6px 16px rgba(0, 229, 255, 0.4),
++    0 0 0 1px rgba(0, 229, 255, 0.3) inset;
++  transform: translateY(-2px);
++  color: #071122;
++}
++
++.btn-primary:focus {
+   outline: none;
++  box-shadow: 
++    0 6px 16px rgba(0, 229, 255, 0.4),
++    0 0 0 3px rgba(0, 229, 255, 0.3);
+ }
+ 
+-.btn.secondary {
+-  background: none;
+-  border: none;
+-  color: var(--color-accent);
+-  font-weight: 600;
+-  cursor: pointer;
+-  padding: 0;
+-  text-decoration: underline;
+-  font-size: 1rem;
++.btn-secondary {
++  background: transparent;
++  color: #00E5FF;
++  border: 2px solid #00E5FF;
++}
++
++.btn-secondary:hover {
++  background: rgba(0, 229, 255, 0.1);
++  border-color: #00B4D8;
++  color: #00B4D8;
+ }
+ 
+-.btn.secondary:hover,
+-.btn.secondary:focus {
+-  color: var(--color-accent-hover);
++.btn-secondary:focus {
+   outline: none;
++  box-shadow: 0 0 0 3px rgba(0, 229, 255, 0.3);
+ }
+ 
++/* Feature Spotlight */
+ .feature-spotlight {
+-  color: var(--color-text-secondary);
+-  font-weight: 500;
+-  font-size: 1rem;
+-  line-height: 1.6;
+-  padding-left: 1rem;
++  background: rgba(14, 26, 46, 0.6);
++  border: 1px solid rgba(0, 229, 255, 0.2);
++  border-radius: 8px;
++  padding: 2rem;
++  backdrop-filter: blur(10px);
+ }
+ 
+ .feature-spotlight ul {
++  list-style: none;
++  padding: 0;
+   margin: 0;
+-  padding-left: 1.25rem;
+-  list-style-type: disc;
++  display: flex;
++  flex-direction: column;
++  gap: 1rem;
+ }
+ 
+-.feature-spotlight ul li {
+-  margin-bottom: 0.5rem;
++.feature-spotlight li {
++  font-size: 1rem;
++  color: #8AA4C5;
++  display: flex;
++  align-items: center;
++  gap: 0.75rem;
+ }
+ 
+-/* Skip link */
+-.skip-link {
+-  position: absolute;
+-  top: 1rem;
+-  left: 1rem;
+-  background: var(--color-accent);
+-  color: var(--color-bg);
+-  padding: 0.5rem 1rem;
+-  border-radius: var(--border-radius);
+-  font-weight: 600;
+-  text-decoration: none;
+-  opacity: 0.9;
+-  transition: opacity var(--transition);
+-  z-index: 1000;
++.feature-spotlight li::before {
++  content: "✦";
++  color: #00E5FF;
++  font-size: 1.25rem;
+ }
+ 
+-.skip-link:focus,
+-.skip-link:hover {
+-  opacity: 1;
+-  outline: none;
+-  box-shadow: 0 0 0 3px var(--color-accent-hover);
++/* Footer */
++.welcome-footer {
++  background: rgba(14, 26, 46, 0.8);
++  border-top: 1px solid rgba(0, 229, 255, 0.2);
++  padding: 2rem;
++  text-align: center;
++}
++
++.welcome-footer p {
++  color: #8AA4C5;
++  font-size: 0.875rem;
++  margin: 0;
+ }
+ 
+-/* Responsive for smaller screens */
+-@media (max-width: 900px) {
+-  .welcome-root {
++/* Responsive Design */
++@media (max-width: 768px) {
++  .nav-container {
+     flex-direction: column;
+-    padding: 2rem 1rem;
+-    gap: 2rem;
++    gap: 1rem;
++    padding: 0 1rem;
+   }
+ 
+-  .top-nav {
+-    flex-direction: row;
+-    justify-content: center;
+-    min-width: auto;
+-    gap: 2rem;
++  .nav-links {
++    gap: 1rem;
+   }
+ 
+-  .nav-links {
+-    flex-direction: row;
+-    gap: 1.5rem;
++  .headline {
++    font-size: 2rem;
+   }
+ 
+-  .hero {
+-    max-width: 100%;
+-    text-align: center;
++  .subheadline {
++    font-size: 1rem;
+   }
+ 
+   .cta-row {
+-    align-items: center;
++    flex-direction: column;
++  }
++
++  .btn {
++    width: 100%;
++    max-width: 300px;
++  }
++
++  .feature-spotlight ul {
++    text-align: left;
++  }
++}
++
++/* Reduced Motion */
++@media (prefers-reduced-motion: reduce) {
++  .btn,
++  .nav-link {
++    transition: none;
++  }
++
++  .btn-primary:hover {
++    transform: none;
++  }
++}
++
++/* High Contrast */
++@media (prefers-contrast: high) {
++  .welcome-nav,
++  .feature-spotlight {
++    border-width: 2px;
++  }
++
++  .btn:focus,
++  .nav-link:focus {
++    outline-width: 3px;
+   }
+ }
+\ No newline at end of file
+diff --git a/frontend/vite.config.js b/frontend/vite.config.js
+index 72399aa..775d52b 100644
+--- a/frontend/vite.config.js
++++ b/frontend/vite.config.js
+@@ -40,7 +40,7 @@ export default defineConfig({
+       '@': resolve(__dirname, './src'),
+       '@components': resolve(__dirname, './src/components'),
+       '@pages': resolve(__dirname, './src/pages'),
+-      '@utils': resolve(__dirname, './src/utils'),
++      '@utils': resolve(__dirname, './utils'),
+       '@styles': resolve(__dirname, './src/styles'),
+       '@services': resolve(__dirname, './src/services'),
+       '@constants': resolve(__dirname, './src/constants'),
+```
+

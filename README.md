@@ -9,7 +9,7 @@ npm
 
 npm install zustand
 npm install -D @redux-devtools/extension
-
+npm install lucide-react
 
 ## zustand
 
