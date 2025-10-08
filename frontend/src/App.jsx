@@ -11,6 +11,8 @@ import RequestInfoPage from './pages/RequestInfoPage';
 import RequestDemoPage from './pages/RequestDemoPage';
 import SubscriptionsPage from './pages/SubscriptionsPage';
 import DashboardHomePage from './pages/DashboardHomePage';
+import ProfilePage from './pages/ProfilePage';
+import TeamPage from './pages/TeamPage';
 import ToastContainer from './components/ui/Toast/ToastContainer';
 // Protected Pages (will create these later)
 // import DashboardPage from './pages/DashboardPage';
@@ -20,6 +22,7 @@ import ToastContainer from './components/ui/Toast/ToastContainer';
 import '../styles/variables.css';
 import '../styles/base.css';
 import '../styles/accessibility.css';
+
 
 function App() {
   return (
@@ -34,7 +37,8 @@ function App() {
           <Route path="/request-demo" element={<RequestDemoPage />} />
           <Route path="/subscriptions" element={<SubscriptionsPage />} />
           <Route path="/dashboard" element={<DashboardHomePage />} />
-          
+          <Route path="/profile" element={<ProfilePage />} />
+          <Route path="/team" element={<TeamPage />} />
           <Route 
             path="/settings" 
             element={

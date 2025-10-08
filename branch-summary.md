@@ -51237,3 +51237,8357 @@ index 72399aa..775d52b 100644
        '@constants': resolve(__dirname, './src/constants'),
 ```
 
+
+---
+## Branch: dev-7
+**Created:** 2025-10-07 23:44:49  
+**Commit Message:** Dashboard Working
+
+### Files Changed:
+```
+ README.md                                          |   20 +
+ backend/app/auth/__init__.py                       |    0
+ backend/app/auth/password_utils.py                 |   41 +-
+ backend/app/config.py                              |    4 +-
+ backend/app/db/mongo.py                            |  127 +-
+ backend/app/main.py                                |    2 +-
+ backend/app/routes/auth.py                         |  131 +-
+ backend/app/services/auth_service.py               |   61 +-
+ backend/app/services/otp_service.py                |   43 +-
+ backend/app/utils/rate_limiter.py                  |   29 +-
+ backend/{auth.py => auth-x.py}                     |    0
+ backend/tests/unit/password_creation.py            |  110 +
+ backend/{utils.py => utils-x.py}                   |    0
+ backend/x.env                                      |   63 +
+ branch-summary.md                                  | 2101 ++++++++++++++++++++
+ consolidated_code.txt                              |  Bin 149626 -> 566480 bytes
+ docs/backend.app.db.md                             |  152 ++
+ docs/frontend.src.hook.md                          |  137 ++
+ docs/frontend.src.pages.md                         |   94 +
+ docs/frontend.src.services.md                      |  596 ++++++
+ docs/frontend.src.store.md                         |  308 +++
+ docs/zustand_quick_ref.md                          |  983 +++++++++
+ frontend/{index.jsx => index-x.jsx}                |    0
+ frontend/package-lock.json                         |   72 +-
+ frontend/package.json                              |    4 +-
+ frontend/src/App.jsx                               |  141 +-
+ frontend/src/components/ProtectedRoute.jsx         |   35 +
+ frontend/src/components/layout/NavBar.jsx          |   70 +
+ .../src/components/ui/Toast/ToastContainer.jsx     |   62 +
+ frontend/src/hooks/useAuth.js                      |   22 +
+ frontend/src/hooks/useToast.js                     |   14 +
+ frontend/src/pages/CreateAccountPage.jsx           |  280 ++-
+ frontend/src/pages/LoginPage.jsx                   |  138 +-
+ frontend/src/services/analysisService.js           |  253 +++
+ frontend/src/services/apiClient.js                 |  189 +-
+ frontend/src/services/authService.js               |  166 +-
+ frontend/src/services/chatService.js               |   28 +
+ frontend/src/services/subscriptionService.js       |  164 ++
+ frontend/src/store/analysisStore.js                |  180 ++
+ frontend/src/store/authStore.js                    |  168 ++
+ frontend/src/store/index.js                        |   23 +
+ frontend/src/store/subscriptionStore.js            |  141 ++
+ frontend/src/store/uiStore.js                      |   70 +
+ frontend/utils/{a11y.jsx => a11y.js}               |    0
+ frontend/utils/{utils.py => utils-x.py}            |    0
+ frontend/x.env                                     |    1 +
+ 46 files changed, 6847 insertions(+), 376 deletions(-)
+```
+
+### Code Changes:
+```diff
+diff --git a/README.md b/README.md
+index 975e99a..29b32ad 100644
+--- a/README.md
++++ b/README.md
+@@ -4,3 +4,23 @@ # WarpInsight
+ To start the React frontend in Dev: npm run dev 
+ 
+ To start the Fast Api backend: uvicorn app.main:app --reload --port 8000
++
++npm
++
++npm install zustand
++npm install -D @redux-devtools/extension
++
++
++## zustand
++
++What it is: Zustand provides a straightforward way to manage and share application state without a lot of boilerplate code. It uses simple hooks and is designed to be minimalistic and easy to use.
++
++What it's for: It manages data (the "state") that needs to be accessed and updated across different components in your application, such as user login status, shopping cart items, or theme settings.
++
++## redux-devtools/extension
++
++What it is: This package enables your state management system (like Redux, or in this case, Zustand) to connect to the browser extension called "Redux DevTools."
++
++What it's for: It's a debugging tool that allows you to inspect, track, and time-travel through every state change (action) that occurs in your application. This is extremely helpful for finding bugs and understanding the flow of data.
++
++Why it's optional: It's optional because it's only needed for debugging during development, not for the final production build of your application. The -D flag ensures it's installed as a devDependency.
+\ No newline at end of file
+diff --git a/backend/app/auth/__init__.py b/backend/app/auth/__init__.py
+new file mode 100644
+index 0000000..e69de29
+diff --git a/backend/app/auth/password_utils.py b/backend/app/auth/password_utils.py
+index f24d963..42d987d 100644
+--- a/backend/app/auth/password_utils.py
++++ b/backend/app/auth/password_utils.py
+@@ -3,19 +3,34 @@
+ Password Utilities
+ Handles password hashing and verification using bcrypt
+ """
+-from passlib.context import CryptContext
+ import logging
++import warnings
++
++# --- WARNING SUPPRESSION FIX ---
++# This specific warning is non-fatal but noisy, caused by a version mismatch
++# between passlib and bcrypt in newer Python environments.
++try:
++    warnings.filterwarnings(
++        "ignore", 
++        category=UserWarning, 
++        message=".*error reading bcrypt version.*",
++        module="passlib.handlers.bcrypt"
++    )
++except Exception:
++    # Fail silently if warning filtering setup fails for some reason
++    pass
++
++# Now import CryptContext after setting the filter
++from passlib.context import CryptContext
+ 
+ logger = logging.getLogger(__name__)
+ 
+ # Create password context with bcrypt
+ pwd_context = CryptContext(
+-    schemes=["bcrypt"],
+-    deprecated="auto",
+-    bcrypt__rounds=12  # Cost factor of 12 (good balance of security and performance)
++    schemes=["argon2", "bcrypt"],
++    deprecated="auto"
+ )
+ 
+-
+ def hash_password(password: str) -> str:
+     """
+     Hash a password using bcrypt
+@@ -26,8 +41,15 @@ def hash_password(password: str) -> str:
+     Returns:
+         Hashed password string
+     """
+-    hashed = pwd_context.hash(password)
+-    logger.debug("Password hashed successfully")
++
++    try:
++        hashed = pwd_context.hash(password)
++        logger.debug("Password hashed successfully")
++    except Exception as e:
++        logger.error(f"Password hashing error: {str(e)}", exc_info=True)
++        # Re-raise the exception for the API endpoint to handle
++        raise
++    
+     return hashed
+ 
+ 
+@@ -43,6 +65,7 @@ def verify_password(plain_password: str, hashed_password: str) -> bool:
+         True if password matches, False otherwise
+     """
+     try:
++            
+         is_valid = pwd_context.verify(plain_password, hashed_password)
+         
+         if is_valid:
+@@ -53,7 +76,7 @@ def verify_password(plain_password: str, hashed_password: str) -> bool:
+         return is_valid
+         
+     except Exception as e:
+-        logger.error(f"Password verification error: {str(e)}")
++        logger.error(f"Password verification error: {str(e)}", exc_info=True)
+         return False
+ 
+ 
+@@ -67,4 +90,4 @@ def get_password_hash(password: str) -> str:
+     Returns:
+         Hashed password string
+     """
+-    return hash_password(password)
+\ No newline at end of file
++    return hash_password(password)
+diff --git a/backend/app/config.py b/backend/app/config.py
+index 32a68ea..e1f5b76 100644
+--- a/backend/app/config.py
++++ b/backend/app/config.py
+@@ -20,7 +20,7 @@ class Settings(BaseSettings):
+     
+     # Database
+     MONGODB_URI: str = "mongodb+srv://python:cwNFqHAjsMx6mCas@cluster0.abl026o.mongodb.net/?retryWrites=true&w=majority&appName=Cluster0"
+-    DATABASE_NAME: str = "warpinsight_ai"
++    MONGODB_DB_NAME: str = "warpinsight_ai"
+ 
+     # JWT Authentication
+     JWT_SECRET: str = "f8b7e0c1d2a3b4c5d6e7f8a9b0c1d2e3f4a5b6c7d8e9f0a1"
+@@ -33,6 +33,8 @@ class Settings(BaseSettings):
+         "http://localhost:3000",
+         "http://127.0.0.1:3000",
+         "http://localhost:5173",
++        "http://127.0.0.1:8000",
++        "http://localhost:8000",
+     ]
+     
+     # Email (SMTP)
+diff --git a/backend/app/db/mongo.py b/backend/app/db/mongo.py
+index 4ec375d..2d8a07b 100644
+--- a/backend/app/db/mongo.py
++++ b/backend/app/db/mongo.py
+@@ -15,6 +15,43 @@
+ _client: Optional[AsyncIOMotorClient] = None
+ _database: Optional[AsyncIOMotorDatabase] = None
+ 
++INDEX_CONFIGS = [
++    # Collection: users
++    {"collection": "users", "key": "email", "options": {"unique": True, "name": "unique_email_idx"}},
++    {"collection": "users", "key": "failedLoginAttempts", "options": {"name": "failed_login_attempts_idx"}},
++
++    # Collection: otp_codes (TTL and compound for lookup)
++    {"collection": "otp_codes", "key": "expiresAt", "options": {"expireAfterSeconds": 0, "name": "ttl_otp_expires_idx"}},
++    {"collection": "otp_codes", "key": [("userId", 1), ("method", 1)], "options": {"name": "user_method_otp_idx"}},
++
++    # Collection: two_factor_sessions (TTL and unique token)
++    {"collection": "two_factor_sessions", "key": "expiresAt", "options": {"expireAfterSeconds": 0, "name": "ttl_2fa_expires_idx"}},
++    {"collection": "two_factor_sessions", "key": "sessionToken", "options": {"unique": True, "name": "unique_session_token_idx"}},
++
++    # Collection: password_reset_tokens (TTL, unique token, and user lookup)
++    {"collection": "password_reset_tokens", "key": "expiresAt", "options": {"expireAfterSeconds": 0, "name": "ttl_reset_expires_idx"}},
++    {"collection": "password_reset_tokens", "key": "token", "options": {"unique": True, "name": "unique_reset_token_idx"}},
++    {"collection": "password_reset_tokens", "key": "userId", "options": {"name": "reset_token_user_idx"}},
++
++    # Collection: analysis_results (user isolation, sorting, and job lookups)
++    {"collection": "analysis_results", "key": "userId", "options": {"name": "analysis_result_user_idx"}},
++    {"collection": "analysis_results", "key": [("userId", 1), ("timestamp", -1)], "options": {"name": "user_timestamp_result_idx"}},
++    {"collection": "analysis_results", "key": "url", "options": {"name": "analysis_result_url_idx"}},
++    {"collection": "analysis_results", "key": "jobId", "options": {"name": "analysis_result_jobid_idx"}},
++
++    # Collection: analysis_jobs (user isolation, unique job ID, status lookup)
++    {"collection": "analysis_jobs", "key": "userId", "options": {"name": "analysis_job_user_idx"}},
++    {"collection": "analysis_jobs", "key": "jobId", "options": {"unique": True, "name": "unique_analysis_jobid_idx"}},
++    {"collection": "analysis_jobs", "key": [("userId", 1), ("status", 1)], "options": {"name": "user_status_job_idx"}},
++
++    # Collection: subscriptions (unique user, stripe customer ID lookup)
++    {"collection": "subscriptions", "key": "userId", "options": {"unique": True, "name": "unique_subscription_user_idx"}},
++    {"collection": "subscriptions", "key": "stripeCustomerId", "options": {"name": "stripe_customer_id_idx"}},
++
++    # Collection: auth_events (security monitoring)
++    {"collection": "auth_events", "key": [("userId", 1), ("timestamp", -1)], "options": {"name": "user_timestamp_auth_event_idx"}},
++    {"collection": "auth_events", "key": "eventType", "options": {"name": "auth_event_type_idx"}},
++]
+ 
+ async def connect_to_mongo():
+     """
+@@ -78,69 +115,41 @@ def get_database() -> AsyncIOMotorDatabase:
+ 
+ async def create_indexes():
+     """
+-    Create database indexes for optimal performance
++    Create database indexes for optimal performance and data integrity.
++
++    NOTE: MongoDB's create_index is idempotent. We iterate over a structured 
++    configuration list, logging any errors but continuing the process to ensure 
++    all possible indexes are created.
+     """
+     db = get_database()
+     
+-    try:
+-        # Users collection indexes
+-        await db.users.create_index("email", unique=True)
+-        await db.users.create_index("failedLoginAttempts")
+-        logger.info("Created indexes on 'users' collection")
+-        
+-        # OTP codes - TTL index for automatic cleanup
+-        await db.otp_codes.create_index(
+-            "expiresAt",
+-            expireAfterSeconds=0  # Delete when expiresAt is reached
+-        )
+-        await db.otp_codes.create_index([("userId", 1), ("method", 1)])
+-        logger.info("Created indexes on 'otp_codes' collection")
+-        
+-        # 2FA sessions - TTL index
+-        await db.two_factor_sessions.create_index(
+-            "expiresAt",
+-            expireAfterSeconds=0
+-        )
+-        await db.two_factor_sessions.create_index("sessionToken", unique=True)
+-        logger.info("Created indexes on 'two_factor_sessions' collection")
+-        
+-        # Password reset tokens - TTL index
+-        await db.password_reset_tokens.create_index(
+-            "expiresAt",
+-            expireAfterSeconds=0
+-        )
+-        await db.password_reset_tokens.create_index("token", unique=True)
+-        await db.password_reset_tokens.create_index("userId")
+-        logger.info("Created indexes on 'password_reset_tokens' collection")
+-        
+-        # Analysis results - user isolation and queries
+-        await db.analysis_results.create_index("userId")
+-        await db.analysis_results.create_index([("userId", 1), ("timestamp", -1)])
+-        await db.analysis_results.create_index("url")
+-        await db.analysis_results.create_index("jobId")
+-        logger.info("Created indexes on 'analysis_results' collection")
+-        
+-        # Analysis jobs
+-        await db.analysis_jobs.create_index("userId")
+-        await db.analysis_jobs.create_index("jobId", unique=True)
+-        await db.analysis_jobs.create_index([("userId", 1), ("status", 1)])
+-        logger.info("Created indexes on 'analysis_jobs' collection")
+-        
+-        # Subscriptions
+-        await db.subscriptions.create_index("userId", unique=True)
+-        await db.subscriptions.create_index("stripeCustomerId")
+-        logger.info("Created indexes on 'subscriptions' collection")
+-        
+-        # Auth events - for security monitoring
+-        await db.auth_events.create_index([("userId", 1), ("timestamp", -1)])
+-        await db.auth_events.create_index("eventType")
+-        logger.info("Created indexes on 'auth_events' collection")
+-        
+-        logger.info("All database indexes created successfully")
++    logger.info("Starting database index verification and creation...")
++
++    # Iterate over the structured configuration list
++    for config in INDEX_CONFIGS:
++        collection_name = config["collection"]
++        key = config["key"]
++        options = config["options"]
++        index_name = options.get("name", str(key)) # Use provided name or generate default
++
++        # Use getattr to dynamically access the collection object
++        collection = getattr(db, collection_name, None)
+         
+-    except Exception as e:
+-        logger.error(f"Error creating indexes: {str(e)}")
+-        # Don't raise - indexes are not critical for basic functionality
++        if collection is None:
++            logger.critical(f"Collection '{collection_name}' not found in database instance. Skipping index creation.")
++            continue
++
++        try:
++            # The core idempotent index creation call
++            await collection.create_index(key, **options)
++            logger.info(f"Created/verified index '{index_name}' on collection '{collection_name}'")
++        except Exception as e:
++            # Isolate failure of one index to ensure subsequent indexes are created
++            if "already exists" not in str(e):
++                logger.warning(str(e))
++            
++    logger.info("All database index creation process completed.")
++
+ 
+ 
+ async def check_database_health() -> bool:
+diff --git a/backend/app/main.py b/backend/app/main.py
+index d64b709..12a9a50 100644
+--- a/backend/app/main.py
++++ b/backend/app/main.py
+@@ -52,7 +52,7 @@ async def lifespan(app: FastAPI):
+ # Configure CORS
+ app.add_middleware(
+     CORSMiddleware,
+-    allow_origins=settings.CORS_ORIGINS,
++    allow_origins=settings.BACKEND_CORS_ORIGINS,
+     allow_credentials=True,
+     allow_methods=["*"],
+     allow_headers=["*"],
+diff --git a/backend/app/routes/auth.py b/backend/app/routes/auth.py
+index 76f97ed..bdebadd 100644
+--- a/backend/app/routes/auth.py
++++ b/backend/app/routes/auth.py
+@@ -3,10 +3,10 @@
+ Authentication Routes
+ Handles login, 2FA, password reset, and session management
+ """
+-from fastapi import APIRouter, HTTPException, Depends, status
++from fastapi import APIRouter, HTTPException, Depends, status, Request
+ from fastapi.responses import JSONResponse
+ from pydantic import BaseModel, EmailStr, Field
+-from typing import Optional, List
++from typing import Optional, List, Dict
+ from datetime import datetime, timedelta
+ import logging
+ 
+@@ -15,7 +15,7 @@
+ from ..services.otp_service import OTPService
+ from ..services.email_service import EmailService
+ from ..auth.jwt import create_access_token, create_refresh_token
+-from ..auth.password_utils import verify_password
++from ..auth.password_utils import verify_password, hash_password
+ from ..utils.rate_limiter import rate_limit
+ from ..db.mongo import get_database
+ 
+@@ -35,7 +35,8 @@
+ 
+ class LoginRequest(BaseModel):
+     email: EmailStr
+-    password: str = Field(..., min_length=8)
++    # ADDED max_length=64 to prevent bcrypt 72-byte error
++    password: str = Field(..., min_length=8, max_length=64) 
+     rememberDevice: bool = False
+ 
+ 
+@@ -48,6 +49,21 @@ class LoginResponse(BaseModel):
+     refreshToken: Optional[str] = None
+     user: Optional[dict] = None
+ 
++# --- NEW REGISTRATION MODELS ---
++class RegisterRequest(BaseModel):
++    name: str = Field(..., min_length=1, max_length=100)
++    email: EmailStr
++    # ADDED max_length=64 to prevent bcrypt 72-byte error
++    password: str = Field(..., min_length=8, max_length=64)
++
++
++class RegisterResponse(BaseModel):
++    success: bool
++    user: Dict # User data (id, name, email)
++    token: str
++    refreshToken: str
++# ---------------------------------
++
+ 
+ class TwoFactorChallengeRequest(BaseModel):
+     sessionToken: str
+@@ -80,7 +96,8 @@ class ForgotPasswordRequest(BaseModel):
+ 
+ class ResetPasswordRequest(BaseModel):
+     token: str
+-    newPassword: str = Field(..., min_length=8)
++    # ADDED max_length=64 to prevent bcrypt 72-byte error
++    newPassword: str = Field(..., min_length=8, max_length=64)
+ 
+ 
+ class RefreshTokenRequest(BaseModel):
+@@ -91,9 +108,99 @@ class RefreshTokenRequest(BaseModel):
+ # ENDPOINTS
+ # ============================================================================
+ 
++# --- NEW REGISTER ENDPOINT ---
++@router.post("/register", response_model=RegisterResponse, status_code=status.HTTP_201_CREATED)
++@rate_limit(max_attempts=5, window_seconds=3600)  # 5 attempts per hour
++async def register(request: Request, user_data: RegisterRequest):
++    """
++    Register a new user account
++    
++    Returns user data and authentication tokens
++    """
++    try:
++        # Get database instance
++        db = get_database()
++        
++        # Check if email already exists
++        existing_user = await db.users.find_one({"email": user_data.email.lower()})
++        if existing_user:
++            logger.warning(f"Registration attempt with existing email: {user_data.email}")
++            # Use HTTP_409_CONFLICT as expected by robust frontend error handling
++            raise HTTPException(
++                status_code=status.HTTP_409_CONFLICT, 
++                detail="Email already registered. Please login or use a different email."
++            )
++        
++        # Hash password
++        # Pydantic validation now ensures user_data.password is <= 64 characters.
++        hashed_password = hash_password(user_data.password)
++        
++        # Create user document
++        user_doc = {
++            "name": user_data.name.strip(),
++            "email": user_data.email.lower(),
++            "passwordHash": hashed_password, # Renamed to align with `login` endpoint's check
++            "createdAt": datetime.utcnow(),
++            "updatedAt": datetime.utcnow(),
++            "isActive": True,
++            "emailVerified": False, 
++            "mfaMethods": [], 
++            "failedLoginAttempts": 0,
++            "roles": ["user"] 
++        }
++        
++        # Insert into database
++        result = await db.users.insert_one(user_doc)
++        user_id = result.inserted_id
++        
++        logger.info(f"New user registered: {user_id} - {user_data.email}")
++        
++        # Create access and refresh tokens
++        access_token = create_access_token(
++            data={"sub": str(user_id), "email": user_data.email}
++        )
++        refresh_token = create_refresh_token(
++            data={"sub": str(user_id)}
++        )
++        
++        # Log registration event
++        await auth_service.log_auth_event(
++            user_id=user_id,
++            event_type="user_registered",
++            method="email_password"
++        )
++        
++        # Send welcome email (optional)
++        try:
++            await email_service.send_welcome_email(user_data.email, user_data.name)
++        except Exception as e:
++            logger.warning(f"Failed to send welcome email: {str(e)}")
++            
++        return RegisterResponse(
++            success=True,
++            user={
++                "id": str(user_id),
++                "name": user_data.name,
++                "email": user_data.email,
++                "emailVerified": False
++            },
++            token=access_token,
++            refreshToken=refresh_token
++        )
++        
++    except HTTPException:
++        raise
++    except Exception as e:
++        logger.error(f"Registration error: {str(e)}", exc_info=True)
++        raise HTTPException(
++            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
++            detail="An error occurred during registration. Please try again."
++        )
++# -----------------------------
++
+ @router.post("/login", response_model=LoginResponse)
+ @rate_limit(max_attempts=5, window_seconds=900)  # 5 attempts per 15 minutes
+-async def login(request: LoginRequest):
++async def login(request: Request, user_data: LoginRequest):
+     """
+     Authenticate user with email and password
+     Returns session token if 2FA enabled, or access token if not
+@@ -103,18 +210,18 @@ async def login(request: LoginRequest):
+         users_collection = db.users
+         
+         # Find user by email
+-        user = await users_collection.find_one({"email": request.email.lower()})
++        user = await users_collection.find_one({"email": user_data.email.lower()})
+         
+         if not user:
+             # Generic error to prevent email enumeration
+-            logger.warning(f"Login attempt for non-existent email: {request.email}")
++            logger.warning(f"Login attempt for non-existent email: {user_data.email}")
+             raise HTTPException(
+                 status_code=status.HTTP_401_UNAUTHORIZED,
+                 detail="Invalid email or password. Please try again."
+             )
+         
+         # Verify password
+-        if not verify_password(request.password, user.get("passwordHash")):
++        if not verify_password(user_data.password, user.get("passwordHash")):
+             logger.warning(f"Failed login attempt for user: {user['_id']}")
+             
+             # Increment failed attempts
+@@ -143,7 +250,7 @@ async def login(request: LoginRequest):
+             # 2FA is enabled - create temporary session token
+             session_token = await auth_service.create_2fa_session(
+                 user_id=str(user['_id']),
+-                remember_device=request.rememberDevice
++                remember_device=user_data.rememberDevice
+             )
+             
+             # Get contact info for default method
+@@ -172,7 +279,7 @@ async def login(request: LoginRequest):
+             )
+             
+             # Handle remember device
+-            if request.rememberDevice:
++            if user_data.rememberDevice:
+                 await auth_service.create_device_token(user['_id'])
+             
+             # Log successful login
+@@ -497,4 +604,4 @@ async def logout():
+     return {
+         "success": True,
+         "message": "Logged out successfully."
+-    }
+\ No newline at end of file
++    }
+diff --git a/backend/app/services/auth_service.py b/backend/app/services/auth_service.py
+index f3e791a..763e8ea 100644
+--- a/backend/app/services/auth_service.py
++++ b/backend/app/services/auth_service.py
+@@ -1,4 +1,3 @@
+-# backend/app/services/auth_service.py
+ """
+ Authentication Service
+ Handles user authentication, 2FA sessions, device tokens, and security events
+@@ -20,9 +19,12 @@
+ 
+ class AuthService:
+     def __init__(self):
++        # Initialize other services (which now also have lazy DB access)
+         self.email_service = EmailService()
+         self.otp_service = OTPService()
+-        self.db = get_database()
++        
++        # REMOVED: self.db = get_database()
++        # The database connection will now be accessed inside the async methods.
+ 
+     # ========================================================================
+     # Failed Login Attempts & Account Lockout
+@@ -30,7 +32,8 @@ def __init__(self):
+ 
+     async def increment_failed_attempts(self, user_id: ObjectId) -> None:
+         """Increment failed login attempts counter"""
+-        await self.db.users.update_one(
++        db = get_database() # Access database instance here
++        await db.users.update_one(
+             {"_id": user_id},
+             {
+                 "$inc": {"failedLoginAttempts": 1},
+@@ -40,7 +43,8 @@ async def increment_failed_attempts(self, user_id: ObjectId) -> None:
+ 
+     async def reset_failed_attempts(self, user_id: ObjectId) -> None:
+         """Reset failed login attempts counter"""
+-        await self.db.users.update_one(
++        db = get_database() # Access database instance here
++        await db.users.update_one(
+             {"_id": user_id},
+             {
+                 "$set": {
+@@ -52,7 +56,8 @@ async def reset_failed_attempts(self, user_id: ObjectId) -> None:
+ 
+     async def is_account_locked(self, user_id: ObjectId) -> bool:
+         """Check if account is locked due to failed attempts"""
+-        user = await self.db.users.find_one({"_id": user_id})
++        db = get_database() # Access database instance here
++        user = await db.users.find_one({"_id": user_id})
+         
+         if not user:
+             return False
+@@ -88,6 +93,7 @@ async def create_2fa_session(
+         Create temporary session token for 2FA flow
+         Returns session token that's valid for 10 minutes
+         """
++        db = get_database() # Access database instance here
+         session_token = secrets.token_urlsafe(32)
+         session_data = {
+             "sessionToken": session_token,
+@@ -97,14 +103,15 @@ async def create_2fa_session(
+             "expiresAt": datetime.utcnow() + timedelta(minutes=10)
+         }
+ 
+-        await self.db.two_factor_sessions.insert_one(session_data)
++        await db.two_factor_sessions.insert_one(session_data)
+         logger.info(f"Created 2FA session for user: {user_id}")
+ 
+         return session_token
+ 
+     async def validate_2fa_session(self, session_token: str) -> Optional[Dict]:
+         """Validate 2FA session token"""
+-        session = await self.db.two_factor_sessions.find_one({
++        db = get_database() # Access database instance here
++        session = await db.two_factor_sessions.find_one({
+             "sessionToken": session_token,
+             "expiresAt": {"$gt": datetime.utcnow()}
+         })
+@@ -119,12 +126,13 @@ async def validate_2fa_session(self, session_token: str) -> Optional[Dict]:
+ 
+     async def invalidate_2fa_session(self, session_token: str) -> None:
+         """Invalidate 2FA session after successful verification"""
+-        await self.db.two_factor_sessions.delete_one({
++        db = get_database() # Access database instance here
++        await db.two_factor_sessions.delete_one({
+             "sessionToken": session_token
+         })
+ 
+     # ========================================================================
+-    # Contact Info Masking
++    # Contact Info Masking (No DB needed)
+     # ========================================================================
+ 
+     async def get_masked_contact_info(self, user: Dict, method: str) -> str:
+@@ -150,7 +158,7 @@ async def get_masked_contact_info(self, user: Dict, method: str) -> str:
+         return ''
+ 
+     # ========================================================================
+-    # OTP Code Sending
++    # OTP Code Sending (Relies on otp_service, no direct DB)
+     # ========================================================================
+ 
+     async def send_otp_code(self, user: Dict, method: str) -> None:
+@@ -158,7 +166,8 @@ async def send_otp_code(self, user: Dict, method: str) -> None:
+         user_id = str(user['_id'])
+ 
+         if method == 'email':
+-            code = await self.otp_service.generate_otp(user_id, method)
++            # otp_service handles its own DB connection
++            code = await self.otp_service.generate_otp(user_id, method) 
+             await self.email_service.send_2fa_code_email(
+                 email=user['email'],
+                 name=user.get('name', ''),
+@@ -167,7 +176,8 @@ async def send_otp_code(self, user: Dict, method: str) -> None:
+             logger.info(f"Sent email OTP to user: {user_id}")
+ 
+         elif method == 'sms':
+-            code = await self.otp_service.generate_otp(user_id, method)
++            # otp_service handles its own DB connection
++            code = await self.otp_service.generate_otp(user_id, method) 
+             # SMS sending would be implemented here
+             # await self.sms_service.send_2fa_code(user['phone'], code)
+             logger.info(f"Sent SMS OTP to user: {user_id}")
+@@ -178,7 +188,8 @@ async def send_otp_code(self, user: Dict, method: str) -> None:
+ 
+     async def verify_backup_code(self, user_id: ObjectId, code: str) -> bool:
+         """Verify and consume backup code"""
+-        user = await self.db.users.find_one({"_id": user_id})
++        db = get_database() # Access database instance here
++        user = await db.users.find_one({"_id": user_id})
+         
+         if not user:
+             return False
+@@ -188,7 +199,7 @@ async def verify_backup_code(self, user_id: ObjectId, code: str) -> bool:
+ 
+         if code_hash in backup_codes:
+             # Remove used backup code
+-            await self.db.users.update_one(
++            await db.users.update_one(
+                 {"_id": user_id},
+                 {"$pull": {"backupCodes": code_hash}}
+             )
+@@ -203,6 +214,7 @@ async def verify_backup_code(self, user_id: ObjectId, code: str) -> bool:
+ 
+     async def create_device_token(self, user_id: ObjectId) -> str:
+         """Create a remember-device token"""
++        db = get_database() # Access database instance here
+         device_token = secrets.token_urlsafe(32)
+         device_data = {
+             "deviceId": secrets.token_urlsafe(16),
+@@ -212,7 +224,7 @@ async def create_device_token(self, user_id: ObjectId) -> str:
+             "lastUsed": datetime.utcnow()
+         }
+ 
+-        await self.db.users.update_one(
++        await db.users.update_one(
+             {"_id": user_id},
+             {"$push": {"rememberDevices": device_data}}
+         )
+@@ -226,6 +238,7 @@ async def create_device_token(self, user_id: ObjectId) -> str:
+ 
+     async def create_password_reset_token(self, user_id: ObjectId) -> str:
+         """Create password reset token"""
++        db = get_database() # Access database instance here
+         reset_token = secrets.token_urlsafe(32)
+         reset_data = {
+             "token": reset_token,
+@@ -234,14 +247,15 @@ async def create_password_reset_token(self, user_id: ObjectId) -> str:
+             "expiresAt": datetime.utcnow() + timedelta(hours=1)
+         }
+ 
+-        await self.db.password_reset_tokens.insert_one(reset_data)
++        await db.password_reset_tokens.insert_one(reset_data)
+         logger.info(f"Created password reset token for user: {user_id}")
+ 
+         return reset_token
+ 
+     async def validate_password_reset_token(self, token: str) -> Optional[ObjectId]:
+         """Validate password reset token"""
+-        reset_doc = await self.db.password_reset_tokens.find_one({
++        db = get_database() # Access database instance here
++        reset_doc = await db.password_reset_tokens.find_one({
+             "token": token,
+             "expiresAt": {"$gt": datetime.utcnow()}
+         })
+@@ -253,13 +267,15 @@ async def validate_password_reset_token(self, token: str) -> Optional[ObjectId]:
+ 
+     async def invalidate_password_reset_token(self, token: str) -> None:
+         """Invalidate password reset token after use"""
+-        await self.db.password_reset_tokens.delete_one({"token": token})
++        db = get_database() # Access database instance here
++        await db.password_reset_tokens.delete_one({"token": token})
+ 
+     async def update_password(self, user_id: ObjectId, new_password: str) -> None:
+         """Update user password"""
++        db = get_database() # Access database instance here
+         password_hash = hash_password(new_password)
+         
+-        await self.db.users.update_one(
++        await db.users.update_one(
+             {"_id": user_id},
+             {
+                 "$set": {
+@@ -272,7 +288,7 @@ async def update_password(self, user_id: ObjectId, new_password: str) -> None:
+         logger.info(f"Password updated for user: {user_id}")
+ 
+     # ========================================================================
+-    # Token Refresh
++    # Token Refresh (No direct DB needed, relies on JWT)
+     # ========================================================================
+ 
+     async def refresh_access_token(self, refresh_token: str) -> Optional[Dict[str, str]]:
+@@ -322,6 +338,7 @@ async def log_auth_event(
+         metadata: Dict = None
+     ) -> None:
+         """Log authentication events for security monitoring"""
++        db = get_database() # Access database instance here
+         event = {
+             "userId": user_id,
+             "eventType": event_type,
+@@ -330,5 +347,5 @@ async def log_auth_event(
+             "metadata": metadata or {}
+         }
+ 
+-        await self.db.auth_events.insert_one(event)
+-        logger.info(f"Auth event logged: {event_type} for user: {user_id}")
+\ No newline at end of file
++        await db.auth_events.insert_one(event)
++        logger.info(f"Auth event logged: {event_type} for user: {user_id}")
+diff --git a/backend/app/services/otp_service.py b/backend/app/services/otp_service.py
+index 9cfa2c7..dbeb1a4 100644
+--- a/backend/app/services/otp_service.py
++++ b/backend/app/services/otp_service.py
+@@ -17,7 +17,8 @@
+ 
+ class OTPService:
+     def __init__(self):
+-        self.db = get_database()
++        # REMOVED: self.db = get_database() 
++        # The database connection will now be accessed inside the async methods.
+         self.code_length = 6
+         self.expiry_minutes = 5
+         self.max_attempts = 5
+@@ -37,14 +38,9 @@ async def generate_otp(
+     ) -> str:
+         """
+         Generate and store OTP code
+-        
+-        Args:
+-            user_id: User ID
+-            method: Delivery method ('email' or 'sms')
+-            
+-        Returns:
+-            Plain text OTP code (to be sent to user)
+         """
++        db = get_database() # Access database instance here
++        
+         code = self._generate_numeric_code()
+         code_hash = self._hash_code(code)
+ 
+@@ -58,13 +54,13 @@ async def generate_otp(
+         }
+ 
+         # Invalidate any existing OTP codes for this user and method
+-        await self.db.otp_codes.delete_many({
++        await db.otp_codes.delete_many({
+             "userId": ObjectId(user_id),
+             "method": method
+         })
+ 
+         # Store new OTP
+-        await self.db.otp_codes.insert_one(otp_data)
++        await db.otp_codes.insert_one(otp_data)
+         
+         logger.info(f"Generated OTP for user: {user_id}, method: {method}")
+         
+@@ -78,19 +74,13 @@ async def verify_otp(
+     ) -> bool:
+         """
+         Verify OTP code
+-        
+-        Args:
+-            user_id: User ID
+-            code: OTP code from user
+-            method: Delivery method
+-            
+-        Returns:
+-            True if code is valid
+         """
++        db = get_database() # Access database instance here
++
+         code_hash = self._hash_code(code)
+ 
+         # Find OTP record
+-        otp_doc = await self.db.otp_codes.find_one({
++        otp_doc = await db.otp_codes.find_one({
+             "userId": user_id,
+             "method": method,
+             "expiresAt": {"$gt": datetime.utcnow()}
+@@ -103,11 +93,11 @@ async def verify_otp(
+         # Check attempt limit
+         if otp_doc['attempts'] >= self.max_attempts:
+             logger.warning(f"OTP max attempts exceeded for user: {user_id}")
+-            await self.db.otp_codes.delete_one({"_id": otp_doc['_id']})
++            await db.otp_codes.delete_one({"_id": otp_doc['_id']})
+             return False
+ 
+         # Increment attempts
+-        await self.db.otp_codes.update_one(
++        await db.otp_codes.update_one(
+             {"_id": otp_doc['_id']},
+             {"$inc": {"attempts": 1}}
+         )
+@@ -115,7 +105,7 @@ async def verify_otp(
+         # Verify code
+         if otp_doc['codeHash'] == code_hash:
+             # Code is valid - delete it (one-time use)
+-            await self.db.otp_codes.delete_one({"_id": otp_doc['_id']})
++            await db.otp_codes.delete_one({"_id": otp_doc['_id']})
+             logger.info(f"OTP verified successfully for user: {user_id}")
+             return True
+         else:
+@@ -125,11 +115,10 @@ async def verify_otp(
+     async def cleanup_expired_codes(self) -> int:
+         """
+         Clean up expired OTP codes (should be run periodically)
+-        
+-        Returns:
+-            Number of codes deleted
+         """
+-        result = await self.db.otp_codes.delete_many({
++        db = get_database() # Access database instance here
++
++        result = await db.otp_codes.delete_many({
+             "expiresAt": {"$lt": datetime.utcnow()}
+         })
+         
+@@ -137,4 +126,4 @@ async def cleanup_expired_codes(self) -> int:
+         if deleted_count > 0:
+             logger.info(f"Cleaned up {deleted_count} expired OTP codes")
+             
+-        return deleted_count
+\ No newline at end of file
++        return deleted_count
+diff --git a/backend/app/utils/rate_limiter.py b/backend/app/utils/rate_limiter.py
+index cf494d2..32ca653 100644
+--- a/backend/app/utils/rate_limiter.py
++++ b/backend/app/utils/rate_limiter.py
+@@ -4,7 +4,7 @@
+ Implements rate limiting for API endpoints to prevent abuse
+ """
+ from functools import wraps
+-from typing import Callable
++from typing import Callable, Any
+ from datetime import datetime, timedelta
+ from collections import defaultdict
+ from fastapi import HTTPException, Request, status
+@@ -26,29 +26,40 @@ def rate_limit(max_attempts: int, window_seconds: int):
+         
+     Example:
+         @rate_limit(max_attempts=5, window_seconds=900)  # 5 attempts per 15 minutes
+-        async def login(request: LoginRequest):
++        async def login(request: Request, body: LoginRequest):
+             ...
+     """
+     def decorator(func: Callable):
+         @wraps(func)
+-        async def wrapper(*args, **kwargs):
+-            # Get request object from kwargs
++        async def wrapper(*args: Any, **kwargs: Any):
++            # --- START: Robust Request Object Retrieval ---
++            # The previous logic could mistakenly assign a Pydantic model if it
++            # was passed in as a positional arg, causing an AttributeError.
++            # We now reliably search for the Request object by type in both args and kwargs.
+             request = None
++            
++            # Check positional arguments first
+             for arg in args:
+                 if isinstance(arg, Request):
+                     request = arg
+                     break
+             
++            # If not found, check keyword arguments (FastAPI usually passes dependencies as kwargs)
+             if request is None:
+-                # If no request object, try to get from kwargs
+-                request = kwargs.get('request')
+-            
++                for kwarg_value in kwargs.values():
++                    if isinstance(kwarg_value, Request):
++                        request = kwarg_value
++                        break
++            # --- END: Robust Request Object Retrieval ---
++
+             if request is None:
+                 # No request object found, skip rate limiting
+-                logger.warning(f"No request object found for rate limiting in {func.__name__}")
++                # This should only happen if the endpoint signature does not include Request
++                logger.warning(f"No request object found for rate limiting in {func.__name__}. Skipping.")
+                 return await func(*args, **kwargs)
+             
+             # Get client identifier (IP address)
++            # This line is now safe because 'request' is confirmed to be the FastAPI Request object
+             client_ip = request.client.host if request.client else "unknown"
+             
+             # Create unique key for this endpoint and client
+@@ -168,4 +179,4 @@ def cleanup_old_entries():
+     for key in keys_to_remove:
+         del _rate_limit_store[key]
+     
+-    logger.info(f"Cleaned up {len(keys_to_remove)} old rate limit entries")
+\ No newline at end of file
++    logger.info(f"Cleaned up {len(keys_to_remove)} old rate limit entries")
+diff --git a/backend/auth.py b/backend/auth-x.py
+similarity index 100%
+rename from backend/auth.py
+rename to backend/auth-x.py
+diff --git a/backend/tests/unit/password_creation.py b/backend/tests/unit/password_creation.py
+new file mode 100644
+index 0000000..882b73e
+--- /dev/null
++++ b/backend/tests/unit/password_creation.py
+@@ -0,0 +1,110 @@
++# backend/tests/unit/password_creation.py
++"""
++Standalone test script for backend/test/unit/password_creation.py.
++
++This script demonstrates and verifies the functionality of password hashing,
++verification, and defensive truncation against the 72-byte bcrypt limit.
++
++TO RUN:
++1. Ensure your current working directory is the parent of the 'backend' folder.
++2. Run: python3 test_password_utils.py
++"""
++import sys
++import os
++import logging
++
++# Setup logging to see the debug output and warnings
++logging.basicConfig(level=logging.DEBUG, format='%(asctime)s - %(name)s - %(levelname)s - %(message)s')
++logger = logging.getLogger("test_script")
++
++# --- Configuration to allow importing the module using project structure ---
++# This ensures the directory containing 'backend' is on the path, allowing 
++# the 'backend.app.auth.password_utils' import to resolve correctly.
++current_dir = os.path.dirname(os.path.abspath(__file__))
++# Navigate up two levels to the directory containing the 'backend' folder
++project_root_containing_backend = os.path.abspath(os.path.join(current_dir, '..', '..')) 
++sys.path.insert(0, project_root_containing_backend)
++
++try:
++    # Adjusted import path: From project_root, path is backend.app.auth.password_utils
++    # This assumes the test file is executed in a way that allows root path resolution.
++    from app.auth.password_utils import hash_password, verify_password
++    logger.info("Successfully imported hash_password and verify_password.")
++except ImportError as e:
++    logger.error(f"Failed to import password_utils. Check the import path and ensure the 'backend' directory is in your PYTHONPATH. Error: {e}")
++    sys.exit(1)
++# --- End Configuration ---
++
++# Setup logging to see the debug output and warnings
++logging.basicConfig(level=logging.DEBUG, format='%(asctime)s - %(name)s - %(levelname)s - %(message)s')
++logger = logging.getLogger("test_script")
++
++# --- Configuration to allow importing the module ---
++# Add the parent directory of 'backend' to the path to resolve the module import
++sys.path.insert(0, os.path.join(os.path.dirname(__file__), 'backend', 'app'))
++# --- End Configuration ---
++
++def run_test_scenario(name: str, password: str, expected_to_hash: bool = True):
++    """Runs a single test case for hashing and verification."""
++    print("-" * 50)
++    logger.info(f"TEST SCENARIO: {name}")
++    logger.info(f"Original Password Length (chars): {len(password)}")
++    logger.info(f"Original Password Byte Length: {len(password.encode('utf-8'))} bytes")
++    
++    hashed_password = None
++    
++    try:
++        # 1. Hashing
++        hashed_password = hash_password(password)
++        logger.info("HASHING SUCCESSFUL.")
++        print(f"Hashed Password: {hashed_password[:30]}...")
++        
++        # 2. Verification
++        is_valid = verify_password(password, hashed_password)
++        
++        if is_valid:
++            logger.info("VERIFICATION SUCCESS: Password matched hash.")
++        else:
++            logger.error("VERIFICATION FAILED: Password did not match hash.")
++            
++    except ValueError as e:
++        if not expected_to_hash:
++            logger.info(f"TEST SUCCESS: Hashing failed as expected. Error: {e}")
++        else:
++            logger.error(f"TEST FAILURE: Hashing failed unexpectedly. Error: {e}")
++            
++    except Exception as e:
++        logger.error(f"An unexpected error occurred: {e}", exc_info=True)
++
++
++if __name__ == "__main__":
++    
++    # 1. Normal Password (Should work fine)
++    run_test_scenario(
++        name="1. Normal Password (30 chars / 30 bytes)",
++        password="my_short_and_safe_password_123"
++    )
++
++    # 2. Edge-Case Password (Exactly 72 bytes - should work fine)
++    # 72 characters (1 byte each)
++    run_test_scenario(
++        name="2. Edge-Case Password (72 chars / 72 bytes)",
++        password="a" * 72
++    )
++    
++    # 3. Oversized Password (73+ bytes - should trigger truncation)
++    # 73 characters (1 byte each)
++    run_test_scenario(
++        name="3. Oversized Password (73 chars / 73 bytes)",
++        password="a" * 73
++    )
++
++    # 4. Multi-byte Oversized Password (Should trigger truncation)
++    # A password that uses 3-byte characters, quickly exceeding the limit
++    run_test_scenario(
++        name="4. Multi-byte Oversized Password (50 chars, ~150 bytes)",
++        password="✅" * 50 # 50 characters, 3 bytes each = 150 bytes
++    )
++
++    print("-" * 50)
++    logger.info("Testing complete.")
+diff --git a/backend/utils.py b/backend/utils-x.py
+similarity index 100%
+rename from backend/utils.py
+rename to backend/utils-x.py
+diff --git a/backend/x.env b/backend/x.env
+new file mode 100644
+index 0000000..1566b8d
+--- /dev/null
++++ b/backend/x.env
+@@ -0,0 +1,63 @@
++# .env.example
++# Copy this file to .env and fill in your actual values
++
++# Application
++APP_NAME=WarpInsight
++APP_VERSION=1.0.0
++DEBUG=True
++
++# API
++API_V1_PREFIX=/api/v1
++
++# Database
++MONGODB_URI=mongodb+srv://python:cwNFqHAjsMx6mCas@cluster0.abl026o.mongodb.net/?retryWrites=true&w=majority&appName=Cluster0
++MONGODB_DB_NAME=warpinsight_ai
++
++# JWT Security (REQUIRED - generate a secure random string)
++# Generate with: openssl rand -hex 32
++JWT_SECRET=f8b7e0c1d2a3b4c5d6e7f8a9b0c1d2e3f4a5b6c7d8e9f0a1
++JWT_ALGORITHM=HS256
++ACCESS_TOKEN_EXPIRE_MINUTES=15
++REFRESH_TOKEN_EXPIRE_DAYS=30
++
++# Email Configuration (SMTP)
++SMTP_HOST=smtp.gmail.com
++SMTP_PORT=587
++SMTP_USER=slpminn@gmail.com
++SMTP_PASSWORD=your-app-password
++SMTP_FROM_EMAIL=noreply@warpinsight.com
++SMTP_FROM_NAME=WarpInsight
++
++#Debug
++DEBUG=True
++
++# SMS Configuration (Optional - for SMS 2FA)
++SMS_PROVIDER=twilio
++SMS_API_KEY=your-sms-api-key
++SMS_FROM_NUMBER=+15551234567
++
++# Security
++CORS_ORIGINS=["http://localhost:3000", "http://localhost:3001"]
++
++# Rate Limiting
++RATE_LIMIT_ENABLED=True
++RATE_LIMIT_STORAGE=memory
++REDIS_URL=redis://localhost:6379
++
++# Encryption (for TOTP secrets)
++# Generate with: python -c "from cryptography.fernet import Fernet; print(Fernet.generate_key().decode())"
++ENCRYPTION_KEY=your-fernet-encryption-key
++
++# PageSpeed API
++PAGESPEED_API_KEY=your-pagespeed-api-key
++
++# Stripe (for subscriptions)
++STRIPE_API_KEY=sk_test_your-stripe-secret-key
++STRIPE_WEBHOOK_SECRET=whsec_your-webhook-secret
++
++# Logging
++LOG_LEVEL=INFO
++LOG_FORMAT=json
++
++# Frontend URL (for email links)
++FRONTEND_URL=http://localhost:3000
+\ No newline at end of file
+diff --git a/branch-summary.md b/branch-summary.md
+index 6037331..dcac45d 100644
+--- a/branch-summary.md
++++ b/branch-summary.md
+@@ -26176,3 +26176,2104 @@  # Additional utilities
+  import App from './App';
+ ```
+ 
++
++---
++## Branch: dev-5
++**Created:** 2025-10-06 22:28:07  
++**Commit Message:** Frontend working, Pending backend.
++
++### Files Changed:
++```
++ README.md                             |   4 +
++ backend/api/auth.py                   |  40 --
++ backend/app.py                        |  13 -
++ backend/app/config.py                 |  75 +++
++ backend/app/main.py                   | 174 +++++++
++ backend/backend.py                    |  88 ----
++ backend/config.py                     |  19 -
++ backend/extensions.py                 |  68 ---
++ backend/models/role.py                | 179 +++++++-
++ backend/models/user.py                | 167 ++++---
++ backend/services/auth_service.py      |   3 +-
++ backend/tasks.py                      |  10 -
++ backend/utils/__init__.py             |  32 ++
++ backend/utils/datetime_utils.py       | 104 +++++
++ branch-summary.md                     | 838 ++++++++++++++++++++++++++++++++++
++ frontend/components/layout/NavBar.jsx |  13 +
++ frontend/utils/__init__.py            |   0
++ frontend/utils/utils.py               |   6 +
++ 18 files changed, 1518 insertions(+), 315 deletions(-)
++```
++
++### Code Changes:
++```diff
++diff --git a/README.md b/README.md
++index 52e3949..975e99a 100644
++--- a/README.md
+++++ b/README.md
++@@ -1,2 +1,6 @@
++ # WarpInsight
++ We empower teams to chart, analyze, and converse with their website universe — by URL, sitemap, or CSV
+++
+++To start the React frontend in Dev: npm run dev 
+++
+++To start the Fast Api backend: uvicorn app.main:app --reload --port 8000
++diff --git a/backend/api/auth.py b/backend/api/auth.py
++deleted file mode 100644
++index 4eb0c3e..0000000
++--- a/backend/api/auth.py
+++++ /dev/null
++@@ -1,40 +0,0 @@
++-from flask import Blueprint, request, jsonify, current_app
++-from pymongo.errors import DuplicateKeyError
++-from ..services.auth_service import register, verify_password
++-from ..models.user import find_by_email, to_public
++-
++-bp = Blueprint("auth", __name__)
++-
++-@bp.route("/register", methods=["POST"])
++-def register_route():
++-    data = request.get_json() or {}
++-    name = data.get("name","").strip()
++-    email = data.get("email","").strip().lower()
++-    password = data.get("password","")
++-
++-    try:
++-        user_id = register(current_app.db, name, email, password)
++-        return jsonify({"message":"Account created", "user_id": user_id}), 201
++-    except DuplicateKeyError:
++-        return jsonify({"message":"Email already registered"}), 409
++-    except ValueError as ve:
++-        return jsonify({"message": str(ve)}), 400
++-    except Exception as e:
++-        current_app.logger.exception("Register error: %s", e)
++-        return jsonify({"message":"Internal error"}), 500
++-
++-@bp.route("/login", methods=["POST"])
++-def login_route():
++-    data = request.get_json() or {}
++-    email = data.get("email","").strip().lower()
++-    password = data.get("password","")
++-
++-    user = find_by_email(current_app.db, email)
++-    if not user:
++-        return jsonify({"message":"Invalid credentials"}), 401
++-
++-    if not verify_password(user["password"], password):
++-        return jsonify({"message":"Invalid credentials"}), 401
++-
++-    # TODO: issue JWT or session cookie here
++-    return jsonify({"message":"Login successful", "user": to_public(user)}), 200
++\ No newline at end of file
++diff --git a/backend/app.py b/backend/app.py
++deleted file mode 100644
++index 0181cac..0000000
++--- a/backend/app.py
+++++ /dev/null
++@@ -1,13 +0,0 @@
++-# backend/app.py
++-# How to run: flask --app backend --debug run --port=5001uv
++-
++-from . import create_app
++-import os
++-
++-app = create_app()
++-
++-if __name__ == "__main__":
++-    port = int(os.getenv("PORT", 5001))
++-    debug = os.getenv("FLASK_ENV") == "development"
++-    # Note: Flask's built-in server is for development only
++-    app.run(host="0.0.0.0", port=port, debug=debug) 
++\ No newline at end of file
++diff --git a/backend/app/config.py b/backend/app/config.py
++new file mode 100644
++index 0000000..e8a081e
++--- /dev/null
+++++ b/backend/app/config.py
++@@ -0,0 +1,75 @@
+++# config.py - WarpInsight Configuration
+++# Path: backend/app/config.py
+++
+++from pydantic_settings import BaseSettings
+++from typing import List, Optional
+++from functools import lru_cache
+++
+++
+++class Settings(BaseSettings):
+++    """Application settings from environment variables"""
+++    
+++    # Application
+++    APP_NAME: str = "WarpInsight"
+++    APP_VERSION: str = "0.1.0"
+++    ENVIRONMENT: str = "development"
+++    DEBUG: bool = True
+++    
+++    # API
+++    API_V1_PREFIX: str = "/api/v1"
+++    
+++    # Database
+++    MONGODB_URI: str = "mongodb+srv://python:cwNFqHAjsMx6mCas@cluster0.abl026o.mongodb.net/?retryWrites=true&w=majority&appName=Cluster0"
+++    DATABASE_NAME: str = "warpinsight_a"
+++
+++    # JWT Authentication
+++    JWT_SECRET: str = "f8b7e0c1d2a3b4c5d6e7f8a9b0c1d2e3f4a5b6c7d8e9f0a1"
+++    JWT_ALGORITHM: str = "HS256"
+++    ACCESS_TOKEN_EXPIRE_MINUTES: int = 15
+++    REFRESH_TOKEN_EXPIRE_DAYS: int = 30
+++    
+++    # CORS
+++    BACKEND_CORS_ORIGINS: List[str] = [
+++        "http://localhost:3000",
+++        "http://127.0.0.1:3000",
+++        "http://localhost:5173",
+++    ]
+++    
+++    # Email (SMTP)
+++    SMTP_HOST: Optional[str] = None
+++    SMTP_PORT: int = 587
+++    SMTP_USER: Optional[str] = None
+++    SMTP_PASSWORD: Optional[str] = None
+++    SMTP_FROM_EMAIL: Optional[str] = None
+++    SMTP_FROM_NAME: Optional[str] = "WarpInsight"
+++    
+++    # Redis (for caching and sessions)
+++    REDIS_URI: Optional[str] = "redis://localhost:6379"
+++    
+++    # PageSpeed Insights API
+++    PAGESPEED_API_KEY: Optional[str] = None
+++    
+++    # File Upload
+++    MAX_UPLOAD_SIZE: int = 10 * 1024 * 1024  # 10MB
+++    MAX_URLS_PER_CSV: int = 10000
+++    
+++    # Rate Limiting
+++    RATE_LIMIT_ENABLED: bool = True
+++    RATE_LIMIT_PER_MINUTE: int = 60
+++    
+++    class Config:
+++        env_file = ".env"
+++        case_sensitive = True
+++
+++
+++@lru_cache()
+++def get_settings() -> Settings:
+++    """
+++    Get cached settings instance.
+++    Use this function to get settings throughout the app.
+++    """
+++    return Settings()
+++
+++
+++# Convenience function for quick access
+++settings = get_settings()
++\ No newline at end of file
++diff --git a/backend/app/main.py b/backend/app/main.py
++new file mode 100644
++index 0000000..01e111a
++--- /dev/null
+++++ b/backend/app/main.py
++@@ -0,0 +1,174 @@
+++# main.py - WarpInsight FastAPI Application
+++# Path: backend/app/main.py
+++
+++from fastapi import FastAPI
+++from fastapi.middleware.cors import CORSMiddleware
+++from contextlib import asynccontextmanager
+++import logging
+++
+++# Import configuration
+++from .config import settings
+++
+++# Import database
+++from .db.mongodb import (
+++    connect_to_mongo,
+++    close_mongo_connection,
+++    create_indexes,
+++    get_database
+++)
+++
+++# Import models for initialization
+++from .models.role import ensure_default_roles
+++
+++# Import routes (uncomment as you create them)
+++# from .api.auth import router as auth_router
+++# from .api.users import router as users_router
+++
+++# Configure logging
+++logging.basicConfig(
+++    level=logging.DEBUG if settings.DEBUG else logging.INFO,
+++    format='%(asctime)s - %(name)s - %(levelname)s - %(message)s'
+++)
+++logger = logging.getLogger(__name__)
+++
+++
+++# Lifespan context manager for startup/shutdown events
+++@asynccontextmanager
+++async def lifespan(app: FastAPI):
+++    """
+++    Handle application startup and shutdown.
+++    Replaces Flask's before_first_request and teardown_appcontext.
+++    """
+++    # ========== STARTUP ==========
+++    logger.info("🚀 Starting WarpInsight API...")
+++    logger.info(f"Environment: {settings.ENVIRONMENT}")
+++    logger.info(f"Debug mode: {settings.DEBUG}")
+++    
+++    # 1. Connect to MongoDB
+++    await connect_to_mongo()
+++    
+++    # 2. Create database indexes
+++    await create_indexes()
+++    
+++    # 3. Initialize default roles
+++    db = await get_database()
+++    await ensure_default_roles(db)
+++    
+++    logger.info("✅ Application startup complete")
+++    
+++    yield
+++    
+++    # ========== SHUTDOWN ==========
+++    logger.info("🛑 Shutting down WarpInsight API...")
+++    await close_mongo_connection()
+++    logger.info("✅ Application shutdown complete")
+++
+++
+++# Create FastAPI app (replaces Flask's create_app)
+++app = FastAPI(
+++    title=settings.APP_NAME,
+++    description="PageSpeed Analysis Platform API",
+++    version=settings.APP_VERSION,
+++    lifespan=lifespan,
+++    docs_url=f"{settings.API_V1_PREFIX}/docs",
+++    redoc_url=f"{settings.API_V1_PREFIX}/redoc",
+++    openapi_url=f"{settings.API_V1_PREFIX}/openapi.json",
+++    debug=settings.DEBUG
+++)
+++
+++# Configure CORS (replaces Flask-CORS)
+++app.add_middleware(
+++    CORSMiddleware,
+++    allow_origins=settings.BACKEND_CORS_ORIGINS,
+++    allow_credentials=True,
+++    allow_methods=["*"],
+++    allow_headers=["*"],
+++)
+++
+++
+++# ========== ROOT ROUTES ==========
+++
+++@app.get("/")
+++async def root():
+++    """Root endpoint"""
+++    return {
+++        "message": f"{settings.APP_NAME} API",
+++        "version": settings.APP_VERSION,
+++        "status": "running",
+++        "environment": settings.ENVIRONMENT
+++    }
+++
+++
+++@app.get("/ping")
+++async def ping():
+++    """Health check endpoint (Flask equivalent)"""
+++    return {"ok": True}
+++
+++
+++@app.get("/api/health")
+++async def health_check():
+++    """Detailed health check"""
+++    return {
+++        "status": "healthy",
+++        "service": "warpinsight-api",
+++        "version": settings.APP_VERSION,
+++        "environment": settings.ENVIRONMENT
+++    }
+++
+++
+++# ========== REGISTER ROUTERS (equivalent to Flask blueprints) ==========
+++
+++# Uncomment as you create the route files
+++# app.include_router(
+++#     auth_router,
+++#     prefix=f"{settings.API_V1_PREFIX}/auth",
+++#     tags=["Authentication"]
+++# )
+++# 
+++# app.include_router(
+++#     users_router,
+++#     prefix=f"{settings.API_V1_PREFIX}/users",
+++#     tags=["Users"]
+++# )
+++
+++
+++# ========== ERROR HANDLERS ==========
+++
+++from fastapi import Request, status
+++from fastapi.responses import JSONResponse
+++from fastapi.exceptions import RequestValidationError
+++
+++
+++@app.exception_handler(RequestValidationError)
+++async def validation_exception_handler(request: Request, exc: RequestValidationError):
+++    """Handle validation errors"""
+++    return JSONResponse(
+++        status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+++        content={
+++            "detail": exc.errors(),
+++            "message": "Validation error"
+++        }
+++    )
+++
+++
+++@app.exception_handler(Exception)
+++async def general_exception_handler(request: Request, exc: Exception):
+++    """Handle general exceptions"""
+++    logger.error(f"Unhandled exception: {exc}", exc_info=True)
+++    return JSONResponse(
+++        status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+++        content={
+++            "message": "Internal server error",
+++            "detail": str(exc) if settings.DEBUG else "An error occurred"
+++        }
+++    )
+++
+++
+++if __name__ == "__main__":
+++    import uvicorn
+++    uvicorn.run(
+++        app,
+++        host="0.0.0.0",
+++        port=8000,
+++        reload=settings.DEBUG
+++    )
++\ No newline at end of file
++diff --git a/backend/backend.py b/backend/backend.py
++deleted file mode 100644
++index e7ec0e3..0000000
++--- a/backend/backend.py
+++++ /dev/null
++@@ -1,88 +0,0 @@
++-import os
++-from flask import Flask
++-from flask_cors import CORS
++-from pymongo import MongoClient
++-from pymongo.errors import ServerSelectionTimeoutError, ConfigurationError
++-from dotenv import load_dotenv
++-
++-# Load .env from backend/.env for local development
++-load_dotenv()
++-
++-
++-def create_app(test_config=None):
++-    """Application factory for WarpInsight backend."""
++-    app = Flask(__name__, instance_relative_config=True)
++-
++-    # Basic config from environment
++-    app.config.from_mapping(
++-        SECRET_KEY=os.getenv("SECRET_KEY", "dev"),
++-        MONGO_URI=os.getenv("MONGO_URI"),
++-        MONGO_DB_NAME=os.getenv("MONGO_DB_NAME"),
++-        FRONTEND_ORIGIN=os.getenv("FRONTEND_ORIGIN", "http://localhost:5173")
++-    )
++-
++-    if test_config:
++-        app.config.update(test_config)
++-
++-    # CORS - restrict in production by setting FRONTEND_ORIGIN
++-    CORS(app, origins=[app.config["FRONTEND_ORIGIN"]])
++-
++-    # Validate Mongo configuration
++-    if not app.config["MONGO_URI"]:
++-        raise RuntimeError("MONGO_URI environment variable is required")
++-
++-    # Create Mongo client
++-    client = MongoClient(
++-        app.config["MONGO_URI"],
++-        serverSelectionTimeoutMS=5000,
++-        maxPoolSize=int(os.getenv("MONGO_MAX_POOL", 50)),
++-        tls=True,
++-    )
++-
++-    # Test connection
++-    try:
++-        client.admin.command("ping")
++-        app.logger.info("Connected to MongoDB")
++-    except ServerSelectionTimeoutError as exc:
++-        app.logger.error("Could not connect to MongoDB: %s", exc)
++-        raise
++-
++-    # Choose database: prefer explicit MONGO_DB_NAME from env
++-    db_name = app.config.get("MONGO_DB_NAME")
++-    if db_name:
++-        db = client[db_name]
++-    else:
++-        try:
++-            db = client.get_database()
++-        except ConfigurationError:
++-            raise RuntimeError(
++-                "No database specified. Set MONGO_DB_NAME in env or include DB name in MONGO_URI."
++-            )
++-
++-    app.db = db
++-
++-    # Ensure indexes
++-    try:
++-        app.db.users.create_index("email", unique=True, background=True)
++-    except Exception:
++-        # Index creation failure should not crash the app startup in all cases; log and continue
++-        app.logger.exception("Failed to ensure indexes on users collection")
++-
++-    # Register blueprints
++-    from backend.api.auth import bp as auth_bp
++-    app.register_blueprint(auth_bp)
++-
++-    # Health check
++-    @app.route("/ping")
++-    def ping():
++-        return {"ok": True, "message": "Backend is running"}
++-
++-    return app
++-
++-
++-if __name__ == "__main__":
++-    # Run direct for development
++-    app = create_app()
++-    port = int(os.getenv("PORT", 5001))
++-    debug = os.getenv("FLASK_ENV") == "development"
++-    app.run(host="0.0.0.0", port=port, debug=debug)
++\ No newline at end of file
++diff --git a/backend/config.py b/backend/config.py
++deleted file mode 100644
++index d694628..0000000
++--- a/backend/config.py
+++++ /dev/null
++@@ -1,19 +0,0 @@
++-# background/config.py
++-
++-import os
++-from dotenv import load_dotenv
++-
++-load_dotenv()  # loads .env in development
++-
++-class Config:
++-    SECRET_KEY = os.getenv("SECRET_KEY", "dev")
++-    MONGO_URI = os.getenv("MONGO_URI")
++-    MONGO_DB_NAME = os.getenv("MONGO_DB_NAME")
++-    FRONTEND_ORIGIN = os.getenv("FRONTEND_ORIGIN", "http://localhost:5173")
++-    MONGO_MAX_POOL = int(os.getenv("MONGO_MAX_POOL", 50))
++-    FLASK_ENV = os.getenv("FLASK_ENV", "production")
++-
++-def load_config(app, test_config=None):
++-    app.config.from_object(Config)
++-    if test_config:
++-        app.config.update(test_config)
++\ No newline at end of file
++diff --git a/backend/extensions.py b/backend/extensions.py
++deleted file mode 100644
++index 5a8270d..0000000
++--- a/backend/extensions.py
+++++ /dev/null
++@@ -1,68 +0,0 @@
++-# backend/extensions.py
++-from pymongo import MongoClient
++-from pymongo.errors import ServerSelectionTimeoutError
++-from flask_cors import CORS
++-from flask_login import LoginManager
++-from flask_session import Session
++-from flask_wtf import CSRFProtect
++-from bson import ObjectId
++-
++-# extension instances (initialized in init_extensions)
++-login_manager = LoginManager()
++-sess = Session()
++-csrf = CSRFProtect()
++-
++-def init_extensions(app):
++-    # CORS
++-    CORS(app, origins=[app.config["FRONTEND_ORIGIN"]])
++-
++-    # MongoDB client
++-    uri = app.config["MONGO_URI"]
++-    if not uri:
++-        raise RuntimeError("MONGO_URI is required")
++-
++-    client = MongoClient(
++-        uri,
++-        serverSelectionTimeoutMS=5000,
++-        maxPoolSize=app.config.get("MONGO_MAX_POOL", 50),
++-        tls=True
++-    )
++-
++-    # quick ping
++-    try:
++-        client.admin.command("ping")
++-        app.logger.info("Connected to MongoDB")
++-    except ServerSelectionTimeoutError as exc:
++-        app.logger.error("MongoDB connection failed: %s", exc)
++-        raise
++-
++-    # select DB (prefer explicit env var)
++-    db_name = app.config.get("MONGO_DB_NAME")
++-    if db_name:
++-        db = client[db_name]
++-    else:
++-        db = client.get_database()  # OK only if URI includes DB
++-    app.db_client = client
++-    app.db = db
++-
++-    # Flask-Login, Flask-Session, CSRFProtect
++-    login_manager.init_app(app)
++-    sess.init_app(app)
++-    csrf.init_app(app)
++-
++-    # Optional: where to redirect if login required for non-API endpoints
++-    login_manager.login_view = "auth.login_page"  # adjust if you have a login page route
++-
++-    # User loader for flask-login (closure captures app)
++-    @login_manager.user_loader
++-    def load_user(user_id):
++-        try:
++-            oid = ObjectId(user_id)
++-        except Exception:
++-            return None
++-        user_doc = app.db.users.find_one({"_id": oid})
++-        if not user_doc:
++-            return None
++-        # Import here to avoid circular import at module import time
++-        from backend.models.user import User
++-        return User(user_doc)
++\ No newline at end of file
++diff --git a/backend/models/role.py b/backend/models/role.py
++index f130f05..dcf8947 100644
++--- a/backend/models/role.py
+++++ b/backend/models/role.py
++@@ -1,52 +1,183 @@
++-# backend/models/role.py
++-from utils import utc_now
+++# role.py - WarpInsight Role Model (FastAPI + Motor for async MongoDB)
+++# Path: backend/models/role.py
+++
+++from typing import Optional, Dict, Any, List
+++from datetime import datetime
+++
+++
+++def utc_now():
+++    """Get current UTC datetime"""
+++    return datetime.utcnow()
+++
++ 
++ class RoleModel:
+++    """Role database operations"""
++     collection_name = "roles"
++-
+++    
++     DEFAULT_ROLES = [
++         {"name": "admin", "description": "Administrator", "permissions": ["*"]},
++         {"name": "user", "description": "Regular user", "permissions": ["read", "write"]},
++         {"name": "guest", "description": "Read-only", "permissions": ["read"]},
++     ]
++-
+++    
++     @classmethod
++-    def create_or_update_role(cls, db, name, description="", permissions=None):
+++    async def create_or_update_role(
+++        cls,
+++        db,
+++        name: str,
+++        description: str = "",
+++        permissions: Optional[List[str]] = None
+++    ) -> Optional[Dict[str, Any]]:
+++        """
+++        Create or update a role by name.
+++        Returns the role document.
+++        """
++         permissions = permissions or []
++         now = utc_now()
+++        
++         doc = {
++             "name": name,
++             "description": description,
++             "permissions": permissions,
++             "modified_at": now,
++         }
++-        db[cls.collection_name].update_one(
+++        
+++        await db[cls.collection_name].update_one(
++             {"name": name},
++             {"$set": doc, "$setOnInsert": {"created_at": now}},
++             upsert=True,
++         )
++-        return db[cls.collection_name].find_one({"name": name})
++-
+++        
+++        return await db[cls.collection_name].find_one({"name": name})
+++    
++     @classmethod
++-    def get_role(cls, db, name):
++-        return db[cls.collection_name].find_one({"name": name})
++-
+++    async def get_role(cls, db, name: str) -> Optional[Dict[str, Any]]:
+++        """Get role by name"""
+++        return await db[cls.collection_name].find_one({"name": name})
+++    
++     @classmethod
++-    def delete_role(cls, db, name):
++-        return db[cls.collection_name].delete_one({"name": name})
++-
+++    async def delete_role(cls, db, name: str):
+++        """Delete role by name"""
+++        return await db[cls.collection_name].delete_one({"name": name})
+++    
++     @classmethod
++-    def list_roles(cls, db, filter=None):
++-        filter = filter or {}
++-        return list(db[cls.collection_name].find(filter))
++-
+++    async def list_roles(
+++        cls,
+++        db,
+++        filter_dict: Optional[Dict] = None
+++    ) -> List[Dict[str, Any]]:
+++        """List all roles with optional filter"""
+++        filter_dict = filter_dict or {}
+++        cursor = db[cls.collection_name].find(filter_dict)
+++        return await cursor.to_list(length=None)
+++    
++     @classmethod
++-    def ensure_default_roles(cls, db):
++-        for r in cls.DEFAULT_ROLES:
++-            cls.create_or_update_role(db, r["name"], r.get("description", ""), r.get("permissions", []))
++-
+++    async def ensure_default_roles(cls, db):
+++        """
+++        Ensure default roles exist in the database.
+++        Call this on application startup.
+++        """
+++        for role in cls.DEFAULT_ROLES:
+++            await cls.create_or_update_role(
+++                db,
+++                role["name"],
+++                role.get("description", ""),
+++                role.get("permissions", [])
+++            )
+++    
++     @classmethod
++-    def validate_role(cls, db, role_name):
+++    async def validate_role(cls, db, role_name: str) -> bool:
+++        """
+++        Check if a role exists.
+++        Returns True if role exists, False otherwise.
+++        """
++         if not role_name:
++             return False
++-        return db[cls.collection_name].find_one({"name": role_name}) is not None
++\ No newline at end of file
+++        role = await db[cls.collection_name].find_one({"name": role_name})
+++        return role is not None
+++    
+++    @classmethod
+++    async def has_permission(
+++        cls,
+++        db,
+++        role_name: str,
+++        permission: str
+++    ) -> bool:
+++        """
+++        Check if a role has a specific permission.
+++        Admin role (*) has all permissions.
+++        """
+++        role = await cls.get_role(db, role_name)
+++        if not role:
+++            return False
+++        
+++        permissions = role.get("permissions", [])
+++        
+++        # Check for wildcard (admin)
+++        if "*" in permissions:
+++            return True
+++        
+++        # Check for specific permission
+++        return permission in permissions
+++    
+++    @classmethod
+++    async def add_permission(
+++        cls,
+++        db,
+++        role_name: str,
+++        permission: str
+++    ) -> bool:
+++        """
+++        Add a permission to a role.
+++        Returns True if successful.
+++        """
+++        result = await db[cls.collection_name].update_one(
+++            {"name": role_name},
+++            {
+++                "$addToSet": {"permissions": permission},
+++                "$set": {"modified_at": utc_now()}
+++            }
+++        )
+++        return result.modified_count > 0
+++    
+++    @classmethod
+++    async def remove_permission(
+++        cls,
+++        db,
+++        role_name: str,
+++        permission: str
+++    ) -> bool:
+++        """
+++        Remove a permission from a role.
+++        Returns True if successful.
+++        """
+++        result = await db[cls.collection_name].update_one(
+++            {"name": role_name},
+++            {
+++                "$pull": {"permissions": permission},
+++                "$set": {"modified_at": utc_now()}
+++            }
+++        )
+++        return result.modified_count > 0
+++
+++
+++# Convenience functions for imports
+++
+++async def get_role(db, name: str) -> Optional[Dict[str, Any]]:
+++    """Get role by name - convenience function"""
+++    return await RoleModel.get_role(db, name)
+++
+++
+++async def validate_role(db, role_name: str) -> bool:
+++    """Validate role exists - convenience function"""
+++    return await RoleModel.validate_role(db, role_name)
+++
+++
+++async def has_permission(db, role_name: str, permission: str) -> bool:
+++    """Check if role has permission - convenience function"""
+++    return await RoleModel.has_permission(db, role_name, permission)
+++
+++
+++async def ensure_default_roles(db):
+++    """Ensure default roles - convenience function"""
+++    await RoleModel.ensure_default_roles(db)
++\ No newline at end of file
++diff --git a/backend/models/user.py b/backend/models/user.py
++index 4a767a7..9d648f2 100644
++--- a/backend/models/user.py
+++++ b/backend/models/user.py
++@@ -1,55 +1,79 @@
++-# backend/models/user.py
++-from utils import utc_now
+++# user.py - WarpInsight User Model (FastAPI + Motor for async MongoDB)
+++# Path: backend/models/user.py
+++
+++from typing import Optional, Dict, Any, List
++ from bson import ObjectId
++-from flask_login import UserMixin
++-from werkzeug.security import generate_password_hash, check_password_hash
+++from passlib.context import CryptContext
+++from utils.datetime_utils import utc_now
+++
+++# Password hashing context (replaces werkzeug)
+++pwd_context = CryptContext(schemes=["bcrypt"], deprecated="auto")
++ 
++-class User(UserMixin):
++-    def __init__(self, doc):
+++class User:
+++    """User wrapper class (replaces Flask-Login UserMixin)"""
+++    
+++    def __init__(self, doc: Dict[str, Any]):
++         self._doc = doc
++-        # Flask-Login expects .id as string
++         self.id = str(doc.get("_id"))
++-
+++    
++     @property
++-    def roles(self):
+++    def roles(self) -> List[str]:
++         return self._doc.get("roles", [])
++-
+++    
++     @property
++-    def email(self):
+++    def email(self) -> str:
++         return self._doc.get("email")
++-
+++    
++     @property
++-    def name(self):
+++    def name(self) -> str:
++         return self._doc.get("name")
++-
++-    def to_public(self):
+++    
+++    @property
+++    def is_active(self) -> bool:
+++        return self._doc.get("is_active", True)
+++    
+++    @property
+++    def is_verified(self) -> bool:
+++        return self._doc.get("is_verified", False)
+++    
+++    def to_public(self) -> Dict[str, Any]:
++         return UserModel.to_public(self._doc)
++ 
++ 
++ class UserModel:
+++    """User database operations"""
++     collection_name = "users"
++-
+++    
++     @classmethod
++-    def create_or_update_user(cls, db, email, name="", password=None, roles=None, is_active=True, is_verified=False):
+++    async def create_or_update_user(
+++        cls,
+++        db,
+++        email: str,
+++        name: str = "",
+++        password: Optional[str] = None,
+++        roles: Optional[List[str]] = None,
+++        is_active: bool = True,
+++        is_verified: bool = False
+++    ) -> Optional[Dict[str, Any]]:
++         """
++-        Upsert user by email. If password is provided it should be a plaintext password
++-        (will be hashed here). Sets modified_at always, created_at on insert.
++-        Returns the user document (with ObjectId _id).
+++        Upsert user by email. If password is provided it should be plaintext
+++        (will be hashed here). Returns the user document.
++         """
++         if not email:
++             return None
+++        
++         email_norm = email.lower()
++         now = utc_now()
++         roles = roles if roles is not None else ["user"]
++-
+++        
++         pwd_hash = None
++         if password is not None:
++-            # password may already be a hash if caller hashed it; detect common werkzeug prefix "$pbkdf2" or "$pbkdf2:sha256"
++-            if password.startswith("$") and "$pbkdf2" in password:
+++            # Check if already hashed (bcrypt starts with $2b$)
+++            if password.startswith("$2b$") or password.startswith("$2a$"):
++                 pwd_hash = password
++             else:
++-                pwd_hash = generate_password_hash(password)
++-
+++                pwd_hash = pwd_context.hash(password)
+++        
++         doc = {
++             "email": email_norm,
++             "name": name,
++@@ -60,7 +84,7 @@ def create_or_update_user(cls, db, email, name="", password=None, roles=None, is
++         }
++         if pwd_hash is not None:
++             doc["password"] = pwd_hash
++-
+++        
++         set_on_insert = {
++             "email": email_norm,
++             "created_at": now,
++@@ -71,57 +95,63 @@ def create_or_update_user(cls, db, email, name="", password=None, roles=None, is
++         }
++         if pwd_hash is not None:
++             set_on_insert["password"] = pwd_hash
++-
++-        db[cls.collection_name].update_one(
+++        
+++        await db[cls.collection_name].update_one(
++             {"email": email_norm},
++             {"$set": doc, "$setOnInsert": set_on_insert},
++             upsert=True,
++         )
++-
++-        return db[cls.collection_name].find_one({"email": email_norm})
++-
+++        
+++        return await db[cls.collection_name].find_one({"email": email_norm})
+++    
++     @classmethod
++-    def find_by_email(cls, db, email):
+++    async def find_by_email(cls, db, email: str) -> Optional[Dict[str, Any]]:
+++        """Find user by email"""
++         if not email:
++             return None
++-        return db[cls.collection_name].find_one({"email": email.lower()})
++-
+++        return await db[cls.collection_name].find_one({"email": email.lower()})
+++    
++     @classmethod
++-    def get_user_by_id(cls, db, user_id):
+++    async def get_user_by_id(cls, db, user_id: str) -> Optional[Dict[str, Any]]:
+++        """Get user by ID"""
++         try:
++             oid = ObjectId(user_id) if not isinstance(user_id, ObjectId) else user_id
++         except Exception:
++             return None
++-        return db[cls.collection_name].find_one({"_id": oid})
++-
+++        return await db[cls.collection_name].find_one({"_id": oid})
+++    
++     @classmethod
++-    def verify_password(cls, user_or_doc, plaintext_password):
+++    def verify_password(cls, user_or_doc: Dict[str, Any], plaintext_password: str) -> bool:
++         """
++-        Accepts either a user doc or a dict-like with 'password' key.
++-        Returns True if matches, False otherwise.
+++        Verify password against hash.
+++        Accepts either a user doc or dict with 'password' key.
++         """
++         if not user_or_doc:
++             return False
++         pwd_hash = user_or_doc.get("password")
++         if not pwd_hash:
++             return False
++-        return check_password_hash(pwd_hash, plaintext_password)
++-
+++        return pwd_context.verify(plaintext_password, pwd_hash)
+++    
++     @classmethod
++-    def delete_user(cls, db, user_id):
+++    async def delete_user(cls, db, user_id: str):
+++        """Delete user by ID"""
++         try:
++             oid = ObjectId(user_id) if not isinstance(user_id, ObjectId) else user_id
++         except Exception:
++             return None
++-        return db[cls.collection_name].delete_one({"_id": oid})
++-
+++        return await db[cls.collection_name].delete_one({"_id": oid})
+++    
++     @classmethod
++-    def list_users(cls, db, filter=None):
++-        filter = filter or {}
++-        return list(db[cls.collection_name].find(filter))
++-
+++    async def list_users(cls, db, filter_dict: Optional[Dict] = None) -> List[Dict[str, Any]]:
+++        """List all users with optional filter"""
+++        filter_dict = filter_dict or {}
+++        cursor = db[cls.collection_name].find(filter_dict)
+++        return await cursor.to_list(length=None)
+++    
++     @staticmethod
++-    def to_public(user):
+++    def to_public(user: Optional[Dict[str, Any]]) -> Optional[Dict[str, Any]]:
+++        """Convert user document to public format (no password)"""
++         if not user:
++             return None
++         return {
++@@ -133,4 +163,39 @@ def to_public(user):
++             "is_verified": bool(user.get("is_verified", False)),
++             "created_at": user.get("created_at"),
++             "modified_at": user.get("modified_at"),
++-        }
++\ No newline at end of file
+++        }
+++
+++
+++# Convenience functions for imports
+++async def find_by_email(db, email: str) -> Optional[Dict[str, Any]]:
+++    """Find user by email - convenience function"""
+++    return await UserModel.find_by_email(db, email)
+++
+++
+++def to_public(user: Optional[Dict[str, Any]]) -> Optional[Dict[str, Any]]:
+++    """Convert to public format - convenience function"""
+++    return UserModel.to_public(user)
+++
+++
+++async def create_user(
+++    db,
+++    email: str,
+++    password: str,
+++    name: str = "",
+++    roles: Optional[List[str]] = None
+++) -> Optional[Dict[str, Any]]:
+++    """Create new user - convenience function"""
+++    return await UserModel.create_or_update_user(
+++        db=db,
+++        email=email,
+++        name=name,
+++        password=password,
+++        roles=roles,
+++        is_active=True,
+++        is_verified=False
+++    )
+++
+++
+++def verify_password(user: Dict[str, Any], password: str) -> bool:
+++    """Verify password - convenience function"""
+++    return UserModel.verify_password(user, password)
++\ No newline at end of file
++diff --git a/backend/services/auth_service.py b/backend/services/auth_service.py
++index f334b7f..c66b593 100644
++--- a/backend/services/auth_service.py
+++++ b/backend/services/auth_service.py
++@@ -1,9 +1,8 @@
++ # backend/services/auth_service.py
++ from argon2 import PasswordHasher
++ from pymongo.errors import DuplicateKeyError
++-from ..utils import utc_now
++ from bson import ObjectId
++-
+++    
++ ph = PasswordHasher()
++ 
++ def register(db, name, email, password, roles=None, is_active=True, is_verified=False):
++diff --git a/backend/tasks.py b/backend/tasks.py
++deleted file mode 100644
++index 0f86774..0000000
++--- a/backend/tasks.py
+++++ /dev/null
++@@ -1,10 +0,0 @@
++-# backend/tasks.py
++-
++-from pymongo.errors import OperationFailure
++-
++-def create_indexes(app):
++-    try:
++-        app.db.users.create_index("email", unique=True, background=True)
++-        app.logger.info("Ensured unique index on users.email")
++-    except OperationFailure as e:
++-        app.logger.exception("Failed to create index: %s", e)
++\ No newline at end of file
++diff --git a/backend/utils/__init__.py b/backend/utils/__init__.py
++new file mode 100644
++index 0000000..994dc66
++--- /dev/null
+++++ b/backend/utils/__init__.py
++@@ -0,0 +1,32 @@
+++# __init__.py - WarpInsight Utils Module
+++# Path: backend/utils/__init__.py
+++
+++from .datetime_utils import (
+++    utc_now,
+++    utc_now_naive,
+++    to_utc,
+++    from_timestamp,
+++    to_timestamp,
+++    add_days,
+++    add_hours,
+++    add_minutes,
+++    format_datetime,
+++    parse_datetime,
+++    is_expired,
+++    time_until_expiry
+++)
+++
+++__all__ = [
+++    'utc_now',
+++    'utc_now_naive',
+++    'to_utc',
+++    'from_timestamp',
+++    'to_timestamp',
+++    'add_days',
+++    'add_hours',
+++    'add_minutes',
+++    'format_datetime',
+++    'parse_datetime',
+++    'is_expired',
+++    'time_until_expiry'
+++]
++\ No newline at end of file
++diff --git a/backend/utils/datetime_utils.py b/backend/utils/datetime_utils.py
++new file mode 100644
++index 0000000..ef3b512
++--- /dev/null
+++++ b/backend/utils/datetime_utils.py
++@@ -0,0 +1,104 @@
+++# datetime_utils.py - WarpInsight DateTime Utilities
+++# Path: backend/utils/datetime_utils.py
+++
+++from datetime import datetime, timedelta
+++from typing import Optional
+++import pytz
+++
+++
+++def utc_now() -> datetime:
+++    """
+++    Get current UTC datetime.
+++    Returns timezone-aware UTC datetime.
+++    """
+++    return datetime.now(pytz.UTC)
+++
+++
+++def utc_now_naive() -> datetime:
+++    """
+++    Get current UTC datetime without timezone info.
+++    Use this for MongoDB if storing as naive datetime.
+++    """
+++    return datetime.utcnow()
+++
+++
+++def to_utc(dt: datetime) -> datetime:
+++    """
+++    Convert datetime to UTC timezone.
+++    If naive, assumes it's already UTC.
+++    """
+++    if dt.tzinfo is None:
+++        return pytz.UTC.localize(dt)
+++    return dt.astimezone(pytz.UTC)
+++
+++
+++def from_timestamp(timestamp: float) -> datetime:
+++    """
+++    Convert Unix timestamp to UTC datetime.
+++    """
+++    return datetime.fromtimestamp(timestamp, tz=pytz.UTC)
+++
+++
+++def to_timestamp(dt: datetime) -> float:
+++    """
+++    Convert datetime to Unix timestamp.
+++    """
+++    return dt.timestamp()
+++
+++
+++def add_days(dt: datetime, days: int) -> datetime:
+++    """
+++    Add days to a datetime.
+++    """
+++    return dt + timedelta(days=days)
+++
+++
+++def add_hours(dt: datetime, hours: int) -> datetime:
+++    """
+++    Add hours to a datetime.
+++    """
+++    return dt + timedelta(hours=hours)
+++
+++
+++def add_minutes(dt: datetime, minutes: int) -> datetime:
+++    """
+++    Add minutes to a datetime.
+++    """
+++    return dt + timedelta(minutes=minutes)
+++
+++
+++def format_datetime(dt: datetime, format_str: str = "%Y-%m-%d %H:%M:%S") -> str:
+++    """
+++    Format datetime to string.
+++    """
+++    return dt.strftime(format_str)
+++
+++
+++def parse_datetime(date_str: str, format_str: str = "%Y-%m-%d %H:%M:%S") -> Optional[datetime]:
+++    """
+++    Parse string to datetime.
+++    Returns None if parsing fails.
+++    """
+++    try:
+++        return datetime.strptime(date_str, format_str)
+++    except ValueError:
+++        return None
+++
+++
+++def is_expired(dt: datetime, expiry_hours: int = 24) -> bool:
+++    """
+++    Check if a datetime has expired based on hours.
+++    """
+++    now = utc_now()
+++    expiry_time = dt + timedelta(hours=expiry_hours)
+++    return now > expiry_time
+++
+++
+++def time_until_expiry(dt: datetime, expiry_hours: int = 24) -> timedelta:
+++    """
+++    Get time remaining until expiry.
+++    Returns negative timedelta if already expired.
+++    """
+++    now = utc_now()
+++    expiry_time = dt + timedelta(hours=expiry_hours)
+++    return expiry_time - now
++\ No newline at end of file
++diff --git a/branch-summary.md b/branch-summary.md
++index 1d2279d..020103f 100644
++--- a/branch-summary.md
+++++ b/branch-summary.md
++@@ -12154,3 +12154,841 @@ ### Code Changes:
++ \ No newline at end of file
++ ```
++ 
+++
+++---
+++## Branch: dev-3
+++**Created:** 2025-10-05 21:37:03  
+++**Commit Message:** Created the Create Account and Dashboard but not tested.
+++
+++### Files Changed:
+++```
+++ branch-summary.md                        |   8 +
+++ frontend/components/layout.jsx           |  50 +++++
+++ frontend/index.html                      |   4 +-
+++ frontend/src/App.jsx                     |   7 +-
+++ frontend/src/pages/CreateAccountPage.jsx |  95 +++++++++
+++ frontend/src/pages/WelcomePage.jsx       |  18 +-
+++ frontend/styles/layout.css               | 158 +++++++++++++++
+++ frontend/styles/welcome.css              | 327 ++++++++++++++++---------------
+++ 8 files changed, 492 insertions(+), 175 deletions(-)
+++```
+++
+++### Code Changes:
+++```diff
+++diff --git a/branch-summary.md b/branch-summary.md
+++new file mode 100644
+++index 0000000..5cb69c4
+++--- /dev/null
++++++ b/branch-summary.md
+++@@ -0,0 +1,8 @@
++++# Branch Development Summary
++++
++++This file tracks branch creation and changes for LLM context restoration.
++++
++++**Repository:** https://github.com/aragrow/WarpInsight.git  
++++**Generated by:** GitHub Incremental Branch Creator  
++++**Last updated:** 2025-10-05 17:58:18
++++
+++diff --git a/frontend/components/layout.jsx b/frontend/components/layout.jsx
+++new file mode 100644
+++index 0000000..f98f3e5
+++--- /dev/null
++++++ b/frontend/components/layout.jsx
+++@@ -0,0 +1,50 @@
++++import React, { useState } from 'react';
++++import { Link } from 'react-router-dom';
++++import '../styles/layout.css'; // We'll create this CSS next
++++
++++export default function Layout({ title, children }) {
++++  const [menuOpen, setMenuOpen] = useState(false);
++++
++++  const toggleMenu = () => setMenuOpen(!menuOpen);
++++
++++  return (
++++    <div className="layout-root">
++++      <header className="layout-header">
++++        <div className="title-row">
++++        <img
++++          src="/logo.png"
++++          alt="WarpInsight logo"
++++          width={250}
++++          height={194}
++++          className="site-logo"
++++          loading="eager"
++++        />
++++        <h1 className="layout-title">{title}</h1>
++++      </div>
++++
++++        <nav className="layout-nav" aria-label="Primary navigation">
++++          <button
++++            className="hamburger"
++++            aria-label={menuOpen ? 'Close menu' : 'Open menu'}
++++            aria-expanded={menuOpen}
++++            onClick={toggleMenu}
++++          >
++++            <span className="hamburger-bar" />
++++            <span className="hamburger-bar" />
++++            <span className="hamburger-bar" />
++++          </button>
++++
++++          <ul className={`nav-links ${menuOpen ? 'open' : ''}`}>
++++            <li><Link to="/subscriptions" onClick={() => setMenuOpen(false)}>Subscriptions</Link></li>
++++            <li><Link to="/login" onClick={() => setMenuOpen(false)}>Login</Link></li>
++++            <li><Link to="/create-account" onClick={() => setMenuOpen(false)}>Create account</Link></li>
++++          </ul>
++++        </nav>
++++      </header>
++++
++++      <main className="layout-main" tabIndex={-1}>
++++        {children}
++++      </main>
++++    </div>
++++  );
++++}
+++\ No newline at end of file
+++diff --git a/frontend/index.html b/frontend/index.html
+++index 28f1610..8906b21 100644
+++--- a/frontend/index.html
++++++ b/frontend/index.html
+++@@ -3,9 +3,9 @@
+++ <head>
+++   <meta charset="UTF-8">
+++   <meta name="viewport" content="width=device-width, initial-scale=1.0">
+++-  <meta name="description" content="WarpInsight - Your data: the final frontier. Analyze, understand, and optimize your site content with AI-powered insights.">
++++  <meta name="description" content="WarpInsight - Discover the final frontier — your data. Embark on a mission to Analyze, understand, and optimize your site content with AI-powered insights.">
+++   <meta name="theme-color" content="#071122">
+++-  
++++  Discover the final frontier — your data.
+++   <!-- Accessibility -->
+++   <meta name="color-scheme" content="dark">
+++   
+++diff --git a/frontend/src/App.jsx b/frontend/src/App.jsx
+++index 01d0c40..950a893 100644
+++--- a/frontend/src/App.jsx
++++++ b/frontend/src/App.jsx
+++@@ -10,6 +10,7 @@ import SubscriptionsPage from './pages/SubscriptionsPage';
+++ import LoginPage from './pages/LoginPage';
+++ import CreateAccountPage from './pages/CreateAccountPage';
+++ import NotFoundPage from './pages/NotFoundPage';
++++import Layout from '../components/Layout';
+++ 
+++ // Import Styles
+++ import '../styles/variables.css';
+++@@ -20,8 +21,9 @@ import '../styles/welcome.css';
+++ 
+++ function App() {
+++   return (
++++    
+++     <Router>
+++-      <div className="app">
++++      <Layout title="WarpInsight — Discover the final frontier — your data.">
+++         <Routes>
+++           {/* Public Routes */}
+++           <Route path="/" element={<WelcomePage />} />
+++@@ -40,8 +42,9 @@ function App() {
+++           {/* 404 Not Found */}
+++           <Route path="*" element={<NotFoundPage />} />
+++         </Routes>
+++-      </div>
++++      </Layout>
+++     </Router>
++++
+++   );
+++ }
+++ 
+++diff --git a/frontend/src/pages/CreateAccountPage.jsx b/frontend/src/pages/CreateAccountPage.jsx
+++index e69de29..c8edcb4 100644
+++--- a/frontend/src/pages/CreateAccountPage.jsx
++++++ b/frontend/src/pages/CreateAccountPage.jsx
+++@@ -0,0 +1,95 @@
++++// frontend/src/pages/CreateAccountPage.jsx
++++import React, { useState } from 'react';
++++
++++export default function CreateAccountPage() {
++++  const [name, setName] = useState('');
++++  const [email, setEmail] = useState('');
++++  const [password, setPassword] = useState('');
++++  const [confirm, setConfirm] = useState('');
++++  const [loading, setLoading] = useState(false);
++++  const [error, setError] = useState(null);
++++  const [successMsg, setSuccessMsg] = useState(null);
++++
++++  const validate = () => {
++++    if (!name.trim()) return 'Please enter your name.';
++++    if (!email.trim()) return 'Please enter an email.';
++++    if (!/\S+@\S+\.\S+/.test(email)) return 'Please enter a valid email address.';
++++    if (password.length < 8) return 'Password must be at least 8 characters.';
++++    if (password !== confirm) return 'Passwords do not match.';
++++    return null;
++++  };
++++
++++  const handleSubmit = async (e) => {
++++    e.preventDefault();
++++    setError(null);
++++    setSuccessMsg(null);
++++
++++    const v = validate();
++++    if (v) return setError(v);
++++
++++    setLoading(true);
++++    try {
++++      // Replace endpoint with your real registration API
++++      const res = await fetch('/api/auth/register', {
++++        method: 'POST',
++++        headers: { 'Content-Type': 'application/json' },
++++        body: JSON.stringify({ name, email, password }),
++++      });
++++
++++      if (!res.ok) {
++++        const body = await res.json().catch(() => ({}));
++++        throw new Error(body.message || `Registration failed (${res.status})`);
++++      }
++++
++++      setSuccessMsg('Account created successfully. Redirecting to login...');
++++      // Optionally redirect after a short delay
++++      setTimeout(() => (window.location.href = '/login'), 1400);
++++    } catch (err) {
++++      setError(err.message || 'An unexpected error occurred.');
++++    } finally {
++++      setLoading(false);
++++    }
++++  };
++++
++++  return (
++++    <main style={{ padding: '2rem', fontFamily: 'system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial' }}>
++++      <div style={{ maxWidth: 520, margin: '0 auto', background: '#fff', padding: '2rem', borderRadius: 8, boxShadow: '0 6px 18px rgba(7,17,34,0.06)' }}>
++++        <h1 style={{ marginTop: 0 }}>Create an account</h1>
++++        <p style={{ color: '#555' }}>Start using WarpInsight — create your account below.</p>
++++
++++        <form onSubmit={handleSubmit} noValidate aria-label="Create account form">
++++          {error && (
++++            <div role="alert" style={{ background: '#ffe6e6', color: '#900', padding: '0.75rem', borderRadius: 6, marginBottom: '1rem' }}>
++++              {error}
++++            </div>
++++          )}
++++          {successMsg && (
++++            <div role="status" style={{ background: '#e6ffed', color: '#084', padding: '0.75rem', borderRadius: 6, marginBottom: '1rem' }}>
++++              {successMsg}
++++            </div>
++++          )}
++++
++++          <label htmlFor="name" style={{ display: 'block', fontWeight: 600, marginBottom: 6 }}>Full name</label>
++++          <input id="name" value={name} onChange={(e) => setName(e.target.value)} required style={{ width: '100%', padding: '0.75rem', borderRadius: 6, border: '1px solid #ddd', marginBottom: '1rem' }} />
++++
++++          <label htmlFor="email" style={{ display: 'block', fontWeight: 600, marginBottom: 6 }}>Email</label>
++++          <input id="email" type="email" value={email} onChange={(e) => setEmail(e.target.value)} required style={{ width: '100%', padding: '0.75rem', borderRadius: 6, border: '1px solid #ddd', marginBottom: '1rem' }} />
++++
++++          <label htmlFor="password" style={{ display: 'block', fontWeight: 600, marginBottom: 6 }}>Password</label>
++++          <input id="password" type="password" value={password} onChange={(e) => setPassword(e.target.value)} required style={{ width: '100%', padding: '0.75rem', borderRadius: 6, border: '1px solid #ddd', marginBottom: '1rem' }} />
++++
++++          <label htmlFor="confirm" style={{ display: 'block', fontWeight: 600, marginBottom: 6 }}>Confirm password</label>
++++          <input id="confirm" type="password" value={confirm} onChange={(e) => setConfirm(e.target.value)} required style={{ width: '100%', padding: '0.75rem', borderRadius: 6, border: '1px solid #ddd', marginBottom: '1rem' }} />
++++
++++          <button type="submit" disabled={loading} style={{ width: '100%', padding: '0.9rem', backgroundColor: loading ? '#7aa7ff' : '#007bff', color: '#fff', border: 'none', borderRadius: 6, cursor: loading ? 'default' : 'pointer', fontWeight: 700 }}>
++++            {loading ? 'Creating account…' : 'Create account'}
++++          </button>
++++        </form>
++++
++++        <p style={{ marginTop: '1rem', color: '#666' }}>
++++          Already have an account? <a href="/login" style={{ color: '#007bff' }}>Sign in</a>
++++        </p>
++++      </div>
++++    </main>
++++  );
++++}   
+++\ No newline at end of file
+++diff --git a/frontend/src/pages/WelcomePage.jsx b/frontend/src/pages/WelcomePage.jsx
+++index 71403ee..48d106b 100644
+++--- a/frontend/src/pages/WelcomePage.jsx
++++++ b/frontend/src/pages/WelcomePage.jsx
+++@@ -7,25 +7,11 @@ import '../../styles/welcome.css';
+++ export default function WelcomePage() {
+++   return (
+++     <div className="welcome-root">
+++-      <a className="skip-link" href="#main-content">Skip to main content</a>
+++-
+++-      <header className="hero" role="banner" aria-labelledby="hero-title">
+++-        <nav className="top-nav" aria-label="Primary navigation">
+++-          <div className="brand">WarpInsight</div>
+++-          <div className="nav-links">
+++-            <Link to="/subscriptions" aria-label="View subscription plans">Subscriptions</Link>
+++-            <Link to="/login" aria-label="Log in to your WarpInsight account">Login</Link>
+++-            <Link to="/signup" aria-label="Create a new WarpInsight account">Create account</Link>
+++-          </div>
+++-        </nav>
+++-
+++-        <div className="hero-inner" id="main-content">
+++-          <h1 id="hero-title">WarpInsight — Your data: the final frontier.</h1>
++++        <div className="hero-inner" id="main-content">  
+++           <p className="subheadline">
+++             Embark on a mission to discover, understand, and optimize your site content.
+++             Fast, secure, and accessible — with an AI co‑pilot built for your data.
+++           </p>
+++-
+++           <div className="cta-row" role="region" aria-label="Primary actions">
+++             <Link className="btn primary" to="/request-demo" aria-label="Open scheduler: request a demo">
+++               Request a demo
+++@@ -43,8 +29,6 @@ export default function WelcomePage() {
+++             </ul>
+++           </div>
+++         </div>
+++-      </header>
+++-
+++       <main>
+++         {/* For a small welcome we keep the rest minimal; dashboard is behind login */}
+++       </main>
+++diff --git a/frontend/styles/layout.css b/frontend/styles/layout.css
+++new file mode 100644
+++index 0000000..61e9278
+++--- /dev/null
++++++ b/frontend/styles/layout.css
+++@@ -0,0 +1,158 @@
++++/* Layout.css */
++++
++++:root {
++++    --color-bg: #0a1a2a;
++++    --color-text: #f0f4f8;
++++    --color-accent: #4fc3f7;
++++    --color-accent-hover: #3aa0d9;
++++    --font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif;
++++    --border-radius: 6px;
++++    --transition: 0.3s ease;
++++}
++++
++++.layout-root {
++++    background-color: var(--color-bg);
++++    background: var(--color-bg);
++++    background-image: url('/background.png');
++++    color: var(--color-text);
++++    font-family: var(--font-family);
++++    min-height: 100vh;
++++    display: flex;
++++    flex-direction: column;
++++    padding: 1rem 2rem;
++++}
++++
++++.layout-header {
++++    display: flex;
++++    flex-direction: column;
++++    align-items: center;
++++    margin-bottom: 2rem;
++++    position: relative;
++++}
++++
++++.layout-title {
++++    font-size: clamp(2rem, 5vw, 3rem);
++++    font-weight: 900;
++++    margin: 0 0 1rem 0;
++++    text-align: center;
++++}
++++
++++/* Navigation */
++++
++++.layout-nav {
++++    width: 100%;
++++    max-width: 600px;
++++    position: relative;
++++}
++++
++++.nav-links {
++++    list-style: none;
++++    padding: 0;
++++    margin: 0;
++++    display: flex;           /* inline layout */
++++    justify-content: center;
++++    text-align: left;
++++    gap: 2rem;
++++    flex-direction: row;
++++}
++++
++++.nav-links li {
++++    margin: 0;               /* no vertical margin */
++++}
++++.nav-links li a {
++++    color: var(--color-accent);
++++    text-decoration: none;
++++    font-weight: 600;
++++    font-size: 1rem;
++++    transition: color var(--transition);
++++}
++++
++++.nav-links li a:hover,
++++.nav-links li a:focus {
++++    color: var(--color-accent-hover);
++++    outline: none;
++++    text-decoration: underline;
++++}
++++
++++.title-row {
++++    display: flex;
++++    align-items: center;
++++    gap: 1rem;
++++    justify-content: center; /* keeps the whole row centered */
++++    flex-wrap: wrap;          /* wraps on very small screens if needed */
++++}
++++
++++.site-logo {
++++    display: block;
++++    width: 64px;
++++    height: 64px;
++++    object-fit: contain;
++++    flex-shrink: 0;          /* prevents logo from shrinking */
++++}
++++
++++.layout-title {
++++    margin: 0;
++++    font-size: clamp(1.5rem, 3vw, 2.25rem);
++++    line-height: 1.1;
++++    text-align: left;        /* aligns text to left of its container */
++++}
++++
++++/* Hamburger button - hidden on desktop */
++++
++++.hamburger {
++++    display: none;
++++    flex-direction: column;
++++    justify-content: space-around;
++++    width: 28px;
++++    height: 24px;
++++    background: transparent;
++++    border: none;
++++    cursor: pointer;
++++    padding: 0;
++++    margin: 0 auto;
++++    z-index: 1001;
++++}
++++
++++.hamburger:focus {
++++  outline: 2px solid var(--color-accent);
++++  outline-offset: 2px;
++++}
++++
++++.hamburger-bar {
++++  width: 100%;
++++  height: 3px;
++++  background-color: var(--color-accent);
++++  border-radius: 2px;
++++  transition: all 0.3s ease;
++++}
++++
++++/* Responsive styles */
++++
++++@media (max-width: 700px) {
++++    .nav-links {
++++        position: absolute;
++++        top: 100%;
++++        left: 0;
++++        right: 0;
++++        background: var(--color-bg);
++++        flex-direction: column;  /* stack vertically */
++++        align-items: center;
++++        max-height: 0;
++++        overflow: hidden;
++++        transition: max-height 0.3s ease;
++++        border-radius: 0 0 var(--border-radius) var(--border-radius);
++++        box-shadow: 0 4px 8px rgba(0,0,0,0.3);
++++    }
++++
++++    .nav-links.open {
++++        max-height: 300px; /* enough to show all links */
++++    }
++++
++++    .nav-links li {
++++        margin: 1rem 0;
++++    }
++++
++++    .hamburger {
++++        display: flex;
++++    }
++++}
+++\ No newline at end of file
+++diff --git a/frontend/styles/welcome.css b/frontend/styles/welcome.css
+++index 9920c52..484cb31 100644
+++--- a/frontend/styles/welcome.css
++++++ b/frontend/styles/welcome.css
+++@@ -1,209 +1,228 @@
+++-/* ./frontend/styles/welcome.css - WarpInsight Welcome Page Specific Styles */
++++/* welcome.css */
+++ 
+++-/* ==================== FEATURES SECTION ==================== */
+++-
+++-.features-section {
+++-  padding: var(--spacing-4xl) 0;
+++-  background: linear-gradient(180deg, transparent 0%, var(--color-bg-secondary) 100%);
+++-}
+++-
+++-.features-section h2 {
+++-  margin-bottom: var(--spacing-3xl);
+++-  font-size: var(--font-size-4xl);
+++-  background: linear-gradient(135deg, var(--color-text-primary) 0%, var(--color-accent-primary) 100%);
+++-  -webkit-background-clip: text;
+++-  -webkit-text-fill-color: transparent;
+++-  background-clip: text;
++++:root {
++++  --color-bg: #0a1a2a;
++++  --color-text-primary: #f0f4f8;
++++  --color-text-secondary: #a0b8d9;
++++  --color-accent: #4fc3f7;
++++  --color-accent-hover: #3aa0d9;
++++  --font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif;
++++  --max-content-width: 900px;
++++  --border-radius: 6px;
++++  --transition: 0.3s ease;
+++ }
+++ 
+++-.features-grid {
+++-  display: grid;
+++-  grid-template-columns: repeat(auto-fit, minmax(300px, 1fr));
+++-  gap: var(--spacing-xl);
+++-  margin-top: var(--spacing-3xl);
++++body, html, #root {
++++  margin: 0;
++++  padding: 0;
++++  height: 100%;
++++  background: var(--color-bg);
++++  color: var(--color-text-primary);
++++  font-family: var(--font-family);
++++  -webkit-font-smoothing: antialiased;
++++  -moz-osx-font-smoothing: grayscale;
+++ }
+++ 
+++-.feature-card {
+++-  text-align: center;
+++-  transition: transform var(--transition-base), box-shadow var(--transition-base);
+++-  border: 1px solid rgba(255, 255, 255, 0.05);
++++.welcome-root {
++++  min-height: 100vh;
++++  display: flex;
++++  background: var(--color-bg);
++++  color: var(--color-text-primary);
++++  font-family: var(--font-family);
++++  padding: 2rem 3rem;
++++  gap: 4rem;
++++  align-items: baseline;
++++  justify-content: center;
+++ }
+++ 
+++-.feature-card:hover {
+++-  transform: translateY(-4px);
+++-  box-shadow: var(--shadow-glow);
+++-  border-color: rgba(0, 229, 255, 0.2);
++++/* Left nav column */
++++.top-nav {
++++  display: flex;
++++  flex-direction: column;
++++  align-items: flex-start;
++++  gap: 1.5rem;
++++  min-width: 180px;
++++  font-weight: 600;
++++  font-size: 1rem;
++++  color: var(--color-accent);
++++  user-select: none;
+++ }
+++ 
+++-.feature-icon {
+++-  font-size: 3rem;
+++-  margin-bottom: var(--spacing-lg);
+++-  display: block;
++++.brand {
++++  font-weight: 900;
++++  font-size: 1.5rem;
++++  margin-bottom: 2rem;
++++  color: var(--color-accent);
+++ }
+++ 
+++-.feature-title {
+++-  font-size: var(--font-size-xl);
+++-  margin-bottom: var(--spacing-md);
+++-  color: var(--color-text-primary);
++++.nav-links {
++++  display: flex;
++++  flex-direction: column;
++++  gap: 1rem;
+++ }
+++ 
+++-.feature-description {
+++-  color: var(--color-text-secondary);
+++-  line-height: var(--line-height-relaxed);
+++-  margin-bottom: 0;
++++.nav-links a {
++++  color: var(--color-accent);
++++  text-decoration: none;
++++  transition: color var(--transition);
+++ }
+++ 
+++-/* ==================== SOCIAL PROOF SECTION ==================== */
+++-
+++-.social-proof-section {
+++-  padding: var(--spacing-4xl) 0;
+++-  background-color: var(--color-bg-secondary);
++++.nav-links a:hover,
++++.nav-links a:focus {
++++  color: var(--color-accent-hover);
++++  outline: none;
++++  text-decoration: underline;
+++ }
+++ 
+++-.social-proof-section h2 {
+++-  margin-bottom: var(--spacing-3xl);
+++-  font-size: var(--font-size-4xl);
++++/* Right main content column */
++++.hero {
++++  max-width: 600px;
++++  flex: 1;
++++  text-align: left;
+++ }
+++ 
+++-.testimonials-grid {
+++-  display: grid;
+++-  grid-template-columns: repeat(auto-fit, minmax(300px, 1fr));
+++-  gap: var(--spacing-xl);
+++-  margin-top: var(--spacing-3xl);
++++.hero-inner {
++++  padding: 0;
+++ }
+++ 
+++-.testimonial-card {
+++-  display: flex;
+++-  flex-direction: column;
+++-  gap: var(--spacing-lg);
+++-  border-left: 3px solid var(--color-accent-primary);
++++#hero-title {
++++  font-size: clamp(2.5rem, 5vw, 3.5rem);
++++  font-weight: 900;
++++  margin-bottom: 1rem;
++++  line-height: 1.1;
++++  color: var(--color-text-primary);
+++ }
+++ 
+++-.testimonial-quote {
+++-  font-size: var(--font-size-lg);
+++-  font-style: italic;
++++.subheadline {
++++  font-size: 1.125rem;
++++  font-weight: 400;
+++   color: var(--color-text-secondary);
+++-  line-height: var(--line-height-relaxed);
+++-  margin: 0;
+++-}
+++-
+++-.testimonial-quote p {
+++-  margin: 0;
++++  margin-bottom: 2rem;
++++  line-height: 1.5;
+++ }
+++ 
+++-.testimonial-author {
++++.cta-row {
+++   display: flex;
+++   flex-direction: column;
+++-  gap: var(--spacing-xs);
++++  gap: 1rem;
++++  margin-bottom: 2.5rem;
++++  align-items: flex-start;
++++}
++++
++++.btn {
++++  padding: 0.75rem 1.75rem;
++++  font-weight: 700;
++++  font-size: 1rem;
++++  border-radius: var(--border-radius);
++++  cursor: pointer;
++++  user-select: none;
++++  transition: background-color var(--transition), color var(--transition);
++++  border: 2px solid transparent;
++++  display: inline-flex;
++++  align-items: center;
++++  justify-content: center;
++++  min-width: 140px;
++++  text-align: center;
++++  text-decoration: none;
+++ }
+++ 
+++-.testimonial-author cite {
+++-  font-style: normal;
++++.btn.primary {
++++  background-color: var(--color-accent);
++++  color: var(--color-bg);
++++  border-color: var(--color-accent);
+++ }
+++ 
+++-.testimonial-author strong {
+++-  color: var(--color-text-primary);
+++-  font-weight: var(--font-weight-semibold);
+++-  display: block;
++++.btn.primary:hover,
++++.btn.primary:focus {
++++  background-color: var(--color-accent-hover);
++++  border-color: var(--color-accent-hover);
++++  outline: none;
+++ }
+++ 
+++-.testimonial-role {
+++-  color: var(--color-text-muted);
+++-  font-size: var(--font-size-sm);
+++-  display: block;
++++.btn.secondary {
++++  background: none;
++++  border: none;
++++  color: var(--color-accent);
++++  font-weight: 600;
++++  cursor: pointer;
++++  padding: 0;
++++  text-decoration: underline;
++++  font-size: 1rem;
+++ }
+++ 
+++-/* ==================== CTA SECTION ==================== */
++++.btn.secondary:hover,
++++.btn.secondary:focus {
++++  color: var(--color-accent-hover);
++++  outline: none;
++++}
+++ 
+++-.cta-section {
+++-  padding: var(--spacing-4xl) 0;
+++-  background: radial-gradient(circle at center, rgba(0, 229, 255, 0.05) 0%, transparent 70%);
++++.feature-spotlight {
++++  color: var(--color-text-secondary);
++++  font-weight: 500;
++++  font-size: 1rem;
++++  line-height: 1.6;
++++  padding-left: 1rem;
+++ }
+++ 
+++-.cta-section h2 {
+++-  font-size: var(--font-size-4xl);
+++-  margin-bottom: var(--spacing-lg);
++++.feature-spotlight ul {
++++  margin: 0;
++++  padding-left: 1.25rem;
++++  list-style-type: disc;
+++ }
+++ 
+++-.cta-description {
+++-  font-size: var(--font-size-xl);
+++-  color: var(--color-text-secondary);
+++-  margin-bottom: var(--spacing-2xl);
+++-  max-width: 600px;
+++-  margin-left: auto;
+++-  margin-right: auto;
++++.feature-spotlight ul li {
++++  margin-bottom: 0.5rem;
+++ }
+++ 
+++-.cta-buttons {
+++-  display: flex;
+++-  gap: var(--spacing-lg);
+++-  justify-content: center;
+++-  flex-wrap: wrap;
++++/* Skip link */
++++.skip-link {
++++  position: absolute;
++++  top: 1rem;
++++  left: 1rem;
++++  background: var(--color-accent);
++++  color: var(--color-bg);
++++  padding: 0.5rem 1rem;
++++  border-radius: var(--border-radius);
++++  font-weight: 600;
++++  text-decoration: none;
++++  opacity: 0.9;
++++  transition: opacity var(--transition);
++++  z-index: 1000;
+++ }
+++ 
+++-/* ==================== RESPONSIVE ADJUSTMENTS ==================== */
++++.skip-link:focus,
++++.skip-link:hover {
++++  opacity: 1;
++++  outline: none;
++++  box-shadow: 0 0 0 3px var(--color-accent-hover);
++++}
+++ 
+++-@media (max-width: 768px) {
+++-  .features-section,
+++-  .social-proof-section,
+++-  .cta-section {
+++-    padding: var(--spacing-3xl) 0;
+++-  }
+++-  
+++-  .features-section h2,
+++-  .social-proof-section h2,
+++-  .cta-section h2 {
+++-    font-size: var(--font-size-3xl);
+++-  }
+++-  
+++-  .features-grid,
+++-  .testimonials-grid {
+++-    grid-template-columns: 1fr;
+++-    gap: var(--spacing-lg);
+++-  }
+++-  
+++-  .cta-description {
+++-    font-size: var(--font-size-lg);
+++-  }
+++-  
+++-  .cta-buttons {
++++/* Responsive for smaller screens */
++++@media (max-width: 900px) {
++++  .welcome-root {
+++     flex-direction: column;
+++-    width: 100%;
++++    padding: 2rem 1rem;
++++    gap: 2rem;
+++   }
+++-  
+++-  .cta-buttons .btn {
+++-    width: 100%;
+++-  }
+++-}
+++-
+++-/* ==================== ANIMATIONS ==================== */
+++ 
+++-@keyframes fadeInUp {
+++-  from {
+++-    opacity: 0;
+++-    transform: translateY(30px);
++++  .top-nav {
++++    flex-direction: row;
++++    justify-content: center;
++++    min-width: auto;
++++    gap: 2rem;
+++   }
+++-  to {
+++-    opacity: 1;
+++-    transform: translateY(0);
+++-  }
+++-}
+++ 
+++-/* Add fade-in animation to sections when they come into view */
+++-.features-section,
+++-.social-proof-section,
+++-.cta-section {
+++-  animation: fadeInUp 0.6s ease-out;
+++-}
++++  .nav-links {
++++    flex-direction: row;
++++    gap: 1.5rem;
++++  }
+++ 
+++-@media (prefers-reduced-motion: reduce) {
+++-  .features-section,
+++-  .social-proof-section,
+++-  .cta-section {
+++-    animation: none;
++++  .hero {
++++    max-width: 100%;
++++    text-align: center;
+++   }
+++-  
+++-  .feature-card:hover {
+++-    transform: none;
++++
++++  .cta-row {
++++    align-items: center;
+++   }
+++ }
+++\ No newline at end of file
+++```
+++
++diff --git a/frontend/components/layout/NavBar.jsx b/frontend/components/layout/NavBar.jsx
++index fd9448a..df35830 100644
++--- a/frontend/components/layout/NavBar.jsx
+++++ b/frontend/components/layout/NavBar.jsx
++@@ -78,6 +78,19 @@ const NavBar = () => {
++           className={`navbar-nav ${isMenuOpen ? 'active' : ''}`}
++           role="menubar"
++         >
+++
+++          <li role="none">
+++            <Link 
+++              to={ROUTES.HOME}
+++              className="navbar-link"
+++              onClick={closeMenu}
+++              aria-label="Go Home"
+++              role="menuitem"
+++            >
+++              HOME
+++            </Link>
+++          </li>
+++
++           <li role="none">
++             <Link 
++               to={ROUTES.SUBSCRIPTIONS}
++diff --git a/frontend/utils/__init__.py b/frontend/utils/__init__.py
++new file mode 100644
++index 0000000..e69de29
++diff --git a/frontend/utils/utils.py b/frontend/utils/utils.py
++new file mode 100644
++index 0000000..7d30613
++--- /dev/null
+++++ b/frontend/utils/utils.py
++@@ -0,0 +1,6 @@
+++# backend/utils.py
+++from datetime import datetime, timezone
+++
+++def utc_now():
+++    """Timezone-aware UTC now"""
+++    return datetime.now(timezone.utc)
++\ No newline at end of file
++```
++
+diff --git a/consolidated_code.txt b/consolidated_code.txt
+index d6170cb..7a91591 100644
+Binary files a/consolidated_code.txt and b/consolidated_code.txt differ
+diff --git a/docs/backend.app.db.md b/docs/backend.app.db.md
+new file mode 100644
+index 0000000..f32672d
+--- /dev/null
++++ b/docs/backend.app.db.md
+@@ -0,0 +1,152 @@
++# Explanation of MongoDB Backend Utility (mongo.py)
++The backend/app/db/mongo.py file provides the essential asynchronous utilities for connecting to and managing the MongoDB instance used by the application. It ensures a robust, indexed, and reliable data layer.
++
++## Core Connection Management
++This file is designed to manage the global lifecycle of the MongoDB client, using the motor library for asynchronous access, which is necessary for modern Python web frameworks.
++
++Function
++
++Purpose
++
++Details
++
++connect_to_mongo()
++
++Startup hook
++
++Initializes the global AsyncIOMotorClient and connects to the database name specified in settings. It tests the connection using _client.server_info() and immediately calls create_indexes().
++
++close_mongo_connection()
++
++Shutdown hook
++
++Gracefully closes the MongoDB client connection.
++
++get_database()
++
++Runtime Access
++
++A runtime utility that returns the AsyncIOMotorDatabase instance, ensuring that the database is connected before any collection operation is attempted.
++
++check_database_health()
++
++Health Check
++
++Used by endpoints to verify the database is reachable by calling _client.server_info().
++
++## .Database Indexing (create_indexes)
++The create_indexes function is vital for application performance and ensuring data integrity and automated cleanup. It applies various types of indexes, including unique indexes for integrity and TTL (Time-To-Live) indexes for automated data expiration.
++
++Collection
++
++Index Field(s)
++
++Type / Purpose
++
++Relevance to Frontend Services
++
++users
++
++email
++
++Unique Index: Enforces that no two users can share the same email.
++
++Directly supports authService.register and authService.login.
++
++
++
++failedLoginAttempts
++
++Standard Index: Supports queries related to brute-force protection/account locking.
++
++Supports authService.handleAuthError logic (e.g., 429 errors).
++
++otp_codes
++
++expiresAt
++
++TTL Index: Automatically deletes codes after they expire, preventing stale data.
++
++Supports authService.request2FAChallenge and authService.verify2FA.
++
++
++
++userId, method
++
++Compound Index: Fast lookup of a specific user's OTP for a given method (email/sms).
++
++
++
++two_factor_sessions
++
++expiresAt
++
++TTL Index: Automatically deletes temporary 2FA session tokens.
++
++Supports authService.verify2FA flow.
++
++
++
++sessionToken
++
++Unique Index: Ensures session tokens are unique.
++
++
++
++password_reset_tokens
++
++expiresAt
++
++TTL Index: Automatically deletes reset tokens after they expire.
++
++Supports authService.requestPasswordReset.
++
++
++
++token
++
++Unique Index: Ensures reset tokens are unique.
++
++
++
++analysis_results
++
++userId, timestamp
++
++Compound Sort Index: Efficiently retrieves a user's results, sorted by the latest timestamp.
++
++Supports paginated queries in analysisService.getResults.
++
++analysis_jobs
++
++jobId
++
++Unique Index: Ensures unique job IDs.
++
++Supports analysisService.getJob and analysisService.getJobStatus.
++
++
++
++userId, status
++
++Compound Index: Fast retrieval of jobs for a specific user based on their current status (e.g., running, completed).
++
++Supports analysisService.getJobs filtered by status.
++
++subscriptions
++
++userId
++
++Unique Index: Enforces one subscription record per user.
++
++Supports backend billing and feature access control.
++
++auth_events
++
++userId, timestamp
++
++Compound Sort Index: Used for security monitoring to quickly see a user's recent login/logout/failure events.
++
++Supports backend security and audit logs.
++
++Note: The use of TTL indexes is a crucial backend optimization, offloading cleanup tasks from the application code to MongoDB itself.
+\ No newline at end of file
+diff --git a/docs/frontend.src.hook.md b/docs/frontend.src.hook.md
+new file mode 100644
+index 0000000..488c4ba
+--- /dev/null
++++ b/docs/frontend.src.hook.md
+@@ -0,0 +1,137 @@
++# Authentication Hooks: useAuth and useRequireAuth
++These custom React hooks provide a clean and reusable interface for accessing the application's authentication state (useAuthStore) and handling navigation based on the user's login status.
++
++## 1. useAuth Hook
++The primary hook, useAuth, consolidates authentication logic for any component that needs user information or login status.
++
++Parameter
++
++Type
++
++Default
++
++Description
++
++requireAuth
++
++boolean
++
++false
++
++If set to true, this hook enforces that the user must be authenticated, redirecting them to /login if not.
++
++### Functionality:
++State Access: Retrieves the current isAuthenticated, user, and isLoading states directly from the global useAuthStore.
++
++Protected Route Logic: Uses the useEffect hook to run a side effect whenever the authentication status changes:
++
++If requireAuth is true, and the user is not authenticated (!isAuthenticated) and the loading state has finished (!isLoading), the user is redirected to the /login path using useNavigate.
++
++Return Value: Returns the essential authentication properties (isAuthenticated, user, isLoading) for the consuming component to render conditional UI.
++
++## 2. useRequireAuth Hook
++The useRequireAuth hook is a convenience wrapper around useAuth.
++
++### Functionality:
++It simply calls useAuth(true), explicitly setting the requireAuth parameter to true.
++
++This makes it ideal for use in protected routes where the only desired behavior is to ensure the user is logged in or be redirected.
++
++## Usage Example
++
++```
++// Example component using the hook for a protected page
++import { useRequireAuth } from './hooks/useAuth';
++
++const ProfilePage = () => {
++  // Enforces redirection to /login if the user is not authenticated
++  const { user, isLoading } = useRequireAuth(); 
++
++  if (isLoading) {
++    return <div>Loading user data...</div>;
++  }
++
++  return (
++    <div>
++      <h1>Welcome, {user.name}</h1>
++      <p>This page is only visible to logged-in users.</p>
++    </div>
++  );
++};
++```
++
++---------------------------------------------------------------
++
++# UI Utility Hook: useToast
++The useToast hook is a small, reusable utility that abstracts the low-level state management for toast notifications, making it extremely easy for components to display feedback messages in a clear, semantic way.
++
++This hook depends on the global useUIStore to access the underlying showToast action.
++
++## Functionality:
++The hook returns an object containing four helper methods, each corresponding to a standard notification type (success, error, info, warning). These methods simplify the call signature by automatically setting the correct type parameter for the showToast function.
++
++Method
++
++Type
++
++Purpose
++
++## Example Use Case
++
++success(message, duration)
++
++'success'
++
++Indicates a successful operation or completed task.
++
++User saved profile settings.
++
++error(message, duration)
++
++'error'
++
++Reports a critical failure or a blocking problem.
++
++Login failed due to invalid credentials.
++
++info(message, duration)
++
++'info'
++
++Provides general, neutral information or guidance.
++
++A new feature is available.
++
++warning(message, duration)
++
++'warning'
++
++Alerts the user to a non-critical issue that needs attention.
++
++Usage limit is approaching.
++
++## Usage Example
++Instead of having to import the entire useUIStore and remember the string literal for the toast type, a component can simply use the hook:
++```
++// Component where an action occurs
++import { useToast } from './hooks/useToast';
++import { useAuthStore } from '../store';
++
++const LoginForm = () => {
++  const { login } = useAuthStore();
++  const toast = useToast(); // Initialize the hook
++
++  const handleSubmit = async (data) => {
++    const result = await login(data.email, data.password);
++    
++    if (result.success) {
++      toast.success('You have successfully logged in!');
++    } else if (result.error) {
++      // The hook automatically sets the type to 'error'
++      toast.error(`Login failed: ${result.error}`); 
++    }
++  };
++
++  // ... rest of the form logic
++};
++```
+diff --git a/docs/frontend.src.pages.md b/docs/frontend.src.pages.md
+new file mode 100644
+index 0000000..f72221a
+--- /dev/null
++++ b/docs/frontend.src.pages.md
+@@ -0,0 +1,94 @@
++# Explanation of LoginPage.jsx
++The LoginPage.jsx component is responsible for rendering the primary user authentication interface. It manages the two distinct phases of a secured login: credential submission and the two-factor authentication (2FA) challenge.
++
++## 1. Core Dependencies and State Management
++The component relies heavily on external tools and a custom state management system:
++
++Dependency
++
++Role
++
++useNavigate, Link
++
++From react-router-dom, used for programmatic navigation (redirecting to /dashboard) and declarative navigation (links to other pages).
++
++useAuthStore
++
++The central hub for authentication state. It provides all necessary state variables (isAuthenticated, requires2FA, error, isLoading, etc.) and actions (login, verify2FA, clearError). This suggests the application uses a state management library like Zustand.
++
++LoginForm, TwoFactorChallenge
++
++Child components handling the UI and input for each stage of the login process.
++
++StatusBanner
++
++A reusable UI component for displaying error messages (error state).
++
++## 2. Component State Variables from useAuthStore
++The component extracts several key pieces of state and actions from the global authentication store:
++
++isAuthenticated: Boolean indicating if the user is fully logged in.
++
++requires2FA: Boolean indicating if the initial login was successful but a 2FA code is now required.
++
++sessionToken: A temporary token provided by the server after the initial login, used to authorize the 2FA verification step.
++
++twoFactorMethod: The currently selected 2FA delivery method (e.g., 'authenticator', 'email', 'sms').
++
++Actions: login(), verify2FA(), set2FAMethod(), resend2FACode(), and clearError().
++
++## 3. Lifecycle and Redirection
++A crucial part of the component is the useEffect hook:
++```
++useEffect(() => {
++  if (isAuthenticated) {
++    navigate('/dashboard');
++  }
++}, [isAuthenticated, navigate]);
++```
++Purpose: This hook runs whenever the isAuthenticated state changes. If the user successfully authenticates (either via initial login or 2FA verification), the isAuthenticated flag flips to true, triggering a redirect to the /dashboard.
++
++## 4. Authentication Logic Handlers
++handleLogin(email, password, remember)
++Calls the global store action login(email, password, remember).
++
++If the result of the login is success: true, it means the user is fully authenticated (or 2FA was not required), and it triggers navigation to /dashboard.
++
++If 2FA is required, the store updates requires2FA to true, which immediately updates the UI (see Section 5).
++
++If an error occurs, the store updates the error state, which is displayed by the StatusBanner.
++
++handle2FAVerification(code)
++This function is called when the user submits their 2FA code.
++
++It calls the global store action verify2FA(code).
++
++Upon success, isAuthenticated becomes true, and the component redirects to /dashboard via the useEffect hook.
++
++handleMethodChange(method)
++Allows the user to switch between available 2FA methods (e.g., from an Authenticator App to SMS).
++
++It updates the twoFactorMethod in the store.
++
++If the new method is 'email' or 'sms', it calls resend2FACode() to request a fresh code be sent to the user.
++
++## 5. Dynamic Rendering: The stage Variable
++The component uses a simple logic variable, stage, to manage which view the user sees:
++
++const stage = requires2FA ? '2fa' : 'login';
++
++This ensures a smooth transition between the two main states:
++
++stage === 'login' (Initial State):
++
++Displays the main <LoginForm />.
++
++Shows footer links for "Forgot password" and "Create account".
++
++stage === '2fa' (Challenge State):
++
++Displays the <TwoFactorChallenge /> component.
++
++This component receives all necessary 2FA-specific data (method, availableMethods, contactInfo, sessionToken) and callback functions (onVerify, onMethodChange).
++
++Regardless of the stage, any current errors are displayed at the top using the <StatusBanner />.
+\ No newline at end of file
+diff --git a/docs/frontend.src.services.md b/docs/frontend.src.services.md
+new file mode 100644
+index 0000000..94c71e9
+--- /dev/null
++++ b/docs/frontend.src.services.md
+@@ -0,0 +1,596 @@
++# Explanation of subscriptionService.js
++The subscriptionService.js file defines a comprehensive service object responsible for handling all client-side interactions with the backend API regarding user subscriptions, plans, billing, and usage.
++
++This service acts as a single point of truth for subscription logic in the frontend, abstracting away the low-level HTTP requests and managing error handling.
++
++## Core Dependency
++The service relies on a single external dependency:
++
++apiClient: This is an assumed pre-configured Axios instance (or similar HTTP client) that already handles base URL, request headers (like Content-Type), and authentication (e.g., attaching the user's auth token). All requests are made through this client.
++
++## Service Functions Breakdown
++The subscriptionService object exposes the following methods, categorized by their purpose:
++
++## Plan and Status Retrieval
++Function
++
++Endpoint
++
++Method
++
++Purpose
++
++getPlans()
++
++/subscriptions/plans
++
++GET
++
++Fetches a list of all available subscription tiers/plans (e.g., Basic, Pro, Enterprise) for display to the user.
++
++getCurrentSubscription()
++
++/subscriptions/current
++
++GET
++
++Retrieves the detailed information about the currently logged-in user's active subscription status, plan ID, renewal date, etc.
++
++getUsage()
++
++/subscriptions/usage
++
++GET
++
++Fetches usage statistics related to the subscription (e.g., API calls made, data stored) for the current billing period.
++
++## Lifecycle Management (Subscription Changes)
++Function
++
++Endpoint
++
++Method
++
++Purpose
++
++subscribe(planId, paymentMethodId)
++
++/subscriptions/subscribe
++
++POST
++
++Initiates a new subscription. Requires the desired plan ID and a secure Stripe payment method token/ID.
++
++changePlan(newPlanId)
++
++/subscriptions/change-plan
++
++PUT
++
++Upgrades or downgrades the user's existing subscription to a new plan ID.
++
++cancelSubscription()
++
++/subscriptions/cancel
++
++POST
++
++Sets the current subscription to cancel at the end of the billing period.
++
++reactivateSubscription()
++
++/subscriptions/reactivate
++
++POST
++
++Reverses a cancellation, restoring the subscription to active status.
++
++updatePaymentMethod(paymentMethodId)
++
++/subscriptions/payment-method
++
++PUT
++
++Updates the payment source associated with the subscription using a new Stripe payment method ID.
++
++## Billing and History
++Function
++
++Endpoint
++
++Method
++
++Purpose
++
++getBillingHistory()
++
++/subscriptions/invoices
++
++GET
++
++Fetches a list of all historical invoices (billing statements) for the user.
++
++downloadInvoice(invoiceId)
++
++/subscriptions/invoices/${invoiceId}/pdf
++
++GET
++
++Downloads a specific invoice as a PDF file. The responseType: 'blob' configuration is crucial here, as it instructs the client to treat the response data as binary data (a file) instead of a JSON object.
++
++## Error Handling
++All methods are wrapped in a try...catch block. If an API request fails, the service logs the error to the console and then re-throws the error (throw error;). This pattern delegates the responsibility of displaying user-facing messages (like toast notifications or banners) to the calling components (e.g., React components, Redux/Zustand actions), allowing the UI to handle the outcome of the API call.
++
++----------------------------------------------------
++
++# Explanation of analysisService.js
++The analysisService.js file defines a service object specifically for managing API interactions related to PageSpeed and URL analysis. It handles initiating analysis jobs, monitoring their progress, retrieving results, and managing job lifecycle (pause, resume, cancel).
++
++Like the subscriptionService, this service acts as the client-side abstraction layer for the backend's analysis features.
++
++## Core Dependency
++apiClient: The pre-configured HTTP client (e.g., Axios instance) used to handle all authenticated API requests.
++
++## Service Functions Breakdown
++The analysisService object organizes its methods around the primary stages of an analysis workflow: Initiation, Job Management, and Results Handling.
++
++### 1. Analysis Initiation
++These functions start new analysis tasks, often asynchronously, which return a job ID for tracking.
++
++Function
++
++Endpoint
++
++Method
++
++Purpose
++
++analyzeSingleURL(url)
++
++/api/v1/analysis/url
++
++POST
++
++Initiates a single analysis job for a specified URL.
++
++uploadCSV(file)
++
++/api/v1/analysis/csv
++
++POST
++
++Initiates a batch analysis job by uploading a CSV file containing multiple URLs. Crucially uses multipart/form-data.
++
++analyzeSitemap(sitemapUrl)
++
++/api/v1/analysis/sitemap
++
++POST
++
++Starts a job to crawl and analyze all URLs found within a provided sitemap.xml URL.
++
++### 2. Job Management and Polling
++These functions are used to monitor, control, and list the background analysis jobs.
++
++Function
++
++Endpoint
++
++Method
++
++Purpose
++
++getJobs(params)
++
++/api/v1/analysis/jobs
++
++GET
++
++Retrieves a paginated list of all analysis jobs initiated by the current user, optionally filtered by status.
++
++getJob(jobId)
++
++/api/v1/analysis/jobs/{jobId}
++
++GET
++
++Fetches the full details and progress status of a specific job ID.
++
++getJobStatus(jobId)
++
++/api/v1/analysis/jobs/{jobId}/status
++
++GET
++
++A lightweight endpoint specifically designed for rapid, frequent polling to update the job's current status and progress in the UI.
++
++pauseJob(jobId)
++
++/api/v1/analysis/jobs/{jobId}/pause
++
++POST
++
++Sends a command to the backend to temporarily halt a running analysis job.
++
++resumeJob(jobId)
++
++/api/v1/analysis/jobs/{jobId}/resume
++
++POST
++
++Restarts a job that was previously paused.
++
++cancelJob(jobId)
++
++/api/v1/analysis/jobs/{jobId}/cancel
++
++POST
++
++Permanently stops an active or pending job.
++
++### 3. Results and Data Management
++These functions handle the final output of the analysis process.
++
++Function
++
++Endpoint
++
++Method
++
++Purpose
++
++getResults(page, pageSize)
++
++/api/v1/analysis/results
++
++GET
++
++Fetches a paginated list of final analysis results.
++
++getResult(resultId)
++
++/api/v1/analysis/results/{resultId}
++
++GET
++
++Retrieves the complete, detailed analysis report (including all metrics and findings) for a single URL result.
++
++deleteResult(resultId)
++
++/api/v1/analysis/results/{resultId}
++
++DELETE
++
++Removes a specific analysis result from the user's history.
++
++exportResults(resultIds)
++
++/api/v1/analysis/export
++
++POST
++
++Requests a CSV export of selected (or all) results. Uses responseType: 'blob' to handle the file download.
++
++getStatistics()
++
++/api/v1/analysis/statistics
++
++GET
++
++Retrieves aggregate metrics (e.g., total analyses run, average score, key trends) for the user.
++
++### 4. Miscellaneous (Authentication)
++Function
++
++Endpoint
++
++Method
++
++Purpose
++
++resend2FACode(sessionToken, method)
++
++/api/v1/auth/2fa/resend
++
++POST
++
++Allows the user to request a new 2FA code via email or SMS. Note: As mentioned in the source file's comments, this function logically belongs in an authService, but is included here for deployment convenience.
++
++## Error Handling
++Every function uses a try...catch block to:
++
++Log the error details to the console for debugging.
++
++Re-throw the error, forcing the calling component (like a component or state manager) to handle the failure and provide user feedback.
++
++----------------------------------------------------
++
++# Explanation of apiClient.js
++The apiClient.js file is the foundational utility for all API communication in the frontend application. It configures and exports a single Axios instance (apiClient) responsible for making authenticated HTTP requests, including the critical mechanism for automatic token renewal.
++
++This setup ensures that all service files (like authService, analysisService, etc.) can reliably make calls without manually checking or refreshing access tokens.
++
++## 1. Client Configuration
++The client is initialized with standard configurations:
++
++API_BASE_URL: Determined using the VITE_API_URL environment variable, falling back to http://localhost:8000 if undefined.
++
++timeout: Set to 30,000 milliseconds (30 seconds) to prevent infinite waiting.
++
++Content-Type: Defaults to application/json for request bodies.
++
++## 2. Token Management Utilities
++To avoid a circular dependency between apiClient.js and authService.js, the functions for reading, writing, and clearing tokens are defined and executed directly within this file, using browser localStorage:
++
++getAccessToken() / getRefreshToken(): Retrieve tokens from storage.
++
++setTokens(accessToken, refreshToken): Stores both tokens.
++
++clearTokens(): Removes both tokens (used on logout or failed refresh).
++
++These core functions are then exported (renamed with the Auth prefix, e.g., setAuthTokens) so AuthService can control the session without needing to import the entire apiClient instance itself.
++
++## 3. Request Interceptor
++This interceptor runs before any request is sent to the server:
++
++Authorization Header: It checks for an existing access token via getAccessToken(). If found, it attaches the header: Authorization: Bearer <token>.
++
++Correlation ID: It generates and attaches an X-Correlation-ID using generateCorrelationId() (a unique timestamp and random string). This is vital for backend logging and tracing requests across services.
++
++Debugging Metadata: It adds a metadata.startTime to the request configuration, used later by the response interceptor to calculate latency.
++
++## 4. Response Interceptor (Token Refresh Logic)
++This is the most critical part of the file, handling responses and errors:
++
++## A. Network Error Handling
++If the response object is missing (!error.response), it indicates a network failure (e.g., no internet connection). The interceptor rejects the promise with a standardized NETWORK_ERROR object, ensuring the calling component can display a connection error message.
++
++## B. Automatic Token Refresh (Handling HTTP 401)
++When a request returns an HTTP 401 (Unauthorized) status, the interceptor attempts to silently renew the access token using the refresh token:
++
++Queueing Check: It checks the isRefreshing flag.
++
++If isRefreshing is true, it means another request is already refreshing the token. The current failed request is pushed into the failedQueue and waits. This prevents sending duplicate refresh requests.
++
++If isRefreshing is false, it initiates the refresh process.
++
++Refresh Attempt:
++
++It sets isRefreshing = true and marks the originalRequest with _retry = true to prevent infinite loops.
++
++It uses a raw axios.post call (not apiClient) to hit the dedicated /api/v1/auth/refresh endpoint with the refresh token. This avoids accidentally using the expired token or triggering the interceptor again during the refresh call itself.
++
++Success: If the refresh is successful, it:
++
++Stores the newAccessToken and newRefreshToken via setTokens().
++
++Runs processQueue() to retry all requests in the failedQueue with the new token.
++
++Retries the original 401 request with the new access token.
++
++Failure: If the refresh fails (e.g., the refresh token is expired or invalid), it:
++
++Clears all tokens locally via clearTokens().
++
++Redirects the user to the /login page with a session_expired=true query parameter, forcing re-authentication.
++
++## C. Development Logging
++In development mode (import.meta.env.DEV), the interceptor calculates and logs the duration of API calls (latency) and prints details for all non-401 errors for easier debugging.
++
++----------------------------------------------------
++
++# Explanation of AuthService.js (Updated)
++The AuthService.js file defines a robust class responsible for all user authentication, session control, and password management via API calls. It is designed to be the single source of truth for the client's authentication state.
++
++The service is exported as a singleton instance (const authService = new AuthService();).
++
++## Core Dependencies and Token Management
++The service relies on exported helper functions from the central apiClient.js to avoid circular dependencies and centralize token persistence (using localStorage).
++
++Imported Helper
++
++Source
++
++Purpose
++
++setAuthTokens
++
++apiClient
++
++Stores the Access and Refresh tokens upon successful authentication.
++
++clearAuthTokens
++
++apiClient
++
++Clears both tokens (used on logout or session expiry).
++
++getCurrentToken
++
++apiClient
++
++Retrieves the current Access Token.
++
++getCurrentRefreshToken
++
++apiClient
++
++Retrieves the current Refresh Token.
++
++checkAuth (renamed from isAuthenticated)
++
++apiClient
++
++Checks if a valid Access Token exists.
++
++## Service Functions Breakdown
++### 1. Primary Authentication and Registration
++Function
++
++Endpoint
++
++Method
++
++Purpose
++
++login(...)
++
++/api/v1/auth/login
++
++POST
++
++Authenticates the user. Stores tokens immediately unless 2FA is required.
++
++register(...)
++
++/api/v1/auth/register
++
++POST
++
++Creates a new account and automatically logs the user in.
++
++getCurrentUser()
++
++/api/v1/auth/me
++
++GET
++
++Retrieves the current authenticated user's profile data.
++
++logout()
++
++/api/v1/auth/logout
++
++POST
++
++Invalidates the session on the server and locally clears all tokens.
++
++### 2. Two-Factor Authentication (2FA)
++Function
++
++Endpoint
++
++Method
++
++Purpose
++
++request2FAChallenge(...)
++
++/api/v1/auth/2fa/challenge
++
++POST
++
++Requests a 2FA code (OTP) be sent to the user after initial login success.
++
++verify2FA(...)
++
++/api/v1/auth/2fa/verify
++
++POST
++
++Submits the 2FA code to finalize login and stores session tokens.
++
++resend2FACode(...)
++
++/api/v1/auth/2fa/resend
++
++POST
++
++Requests re-delivery of the 2FA code.
++
++### 3. Password Management
++Function
++
++Endpoint
++
++Method
++
++Purpose
++
++requestPasswordReset(email)
++
++/api/v1/auth/forgot-password
++
++POST
++
++Initiates the forgotten password flow.
++
++resetPassword(token, newPassword)
++
++/api/v1/auth/reset-password
++
++POST
++
++Completes the password reset using a valid token.
++
++changePassword(currentPassword, newPassword)
++
++/api/v1/auth/change-password
++
++POST
++
++New: Allows an authenticated user to update their password.
++
++### 4. Session Status and Utilities
++Function
++
++Implementation
++
++Purpose
++
++isAuthenticated()
++
++Calls checkAuth().
++
++Checks authentication status.
++
++getAccessToken()
++
++Calls getCurrentToken().
++
++Retrieves the current access token.
++
++getRefreshToken()
++
++Calls getCurrentRefreshToken().
++
++Retrieves the current refresh token.
++
++setSession(...)
++
++Calls setAuthTokens().
++
++Local token storage wrapper.
++
++clearSession()
++
++Calls clearAuthTokens().
++
++Local token clearance wrapper.
++
++refreshToken()
++
++Contains legacy logic.
++
++Deprecated: Token refresh is now handled automatically and silently by the apiClient interceptor.
++
++### 5. Robust Error Handling (handleAuthError)
++The handleAuthError(error) method is used throughout the service to catch, format, and re-throw API errors into user-friendly messages.
++
++It performs a check for network errors first, and then handles various HTTP status codes:
++
++Network Error: Throws a specialized error if the response is missing.
++
++Status Codes Added in this Update:
++
++404 (Not Found)
++
++409 (Conflict, e.g., email already registered)
++
++422 (Unprocessable Entity/Validation error)
++
++503 (Service Unavailable)
++
++General Improvement: It attempts to extract the error message from multiple possible backend response fields (data?.detail, data?.message, or data?.error) for maximum compatibility before falling back to a generic message.
++
++----------------------------------------------------
+\ No newline at end of file
+diff --git a/docs/frontend.src.store.md b/docs/frontend.src.store.md
+new file mode 100644
+index 0000000..51fc8cb
+--- /dev/null
++++ b/docs/frontend.src.store.md
+@@ -0,0 +1,308 @@
++# useAuthStore Overview
++
++This code creates a comprehensive Zustand store named useAuthStore to manage all aspects of user authentication, including login, logout, two-factor authentication (2FA) flow, and state persistence. Essentially, it centralizes the entire authentication state and logic for a frontend application, typically a React app.
++
++## Authentication State Management with Zustand
++The useAuthStore is a single source of truth for the user's login status and related data. It combines the simplicity of Zustand with two powerful middlewares: devtools for debugging and persist to save the state in the browser.
++
++## 1. Store Setup and Middlewares
++import { create } from 'zustand': Imports the core function from the Zustand library to create the store.
++
++import { devtools, persist } from 'zustand/middleware': Imports the two key pieces of functionality that wrap the store's logic:
++
++devtools: Integrates the store with the Redux DevTools Extension in the browser, allowing developers to inspect, track, and "time-travel" through every state change (action) for debugging. It's named 'AuthStore' in the DevTools.
++
++persist: Ensures that a subset of the store's data is saved to the browser's Local Storage (localStorage) under the key 'auth-storage'. This allows the user to remain logged in even after they close and reopen the browser.
++
++## 2. State Variables (The Data)
++The store maintains several pieces of state to track the user's status and any ongoing authentication process:
++
++State Variable
++
++Description
++
++user
++
++The authenticated user's data object (or null if logged out).
++
++isAuthenticated
++
++A boolean flag indicating if a user is currently logged in.
++
++isLoading
++
++A boolean flag to manage loading states during API calls (e.g., showing a spinner).
++
++error
++
++Stores any error message returned from the backend (e.g., "Invalid credentials").
++
++requires2FA
++
++A boolean indicating the user successfully provided credentials but needs to complete 2FA.
++
++sessionToken
++
++A temporary token used only for the 2FA verification step.
++
++deviceToken
++
++A token related to the "Remember Device" feature.
++
++## 3. Actions (The Logic)
++The store defines actions (functions) that components call to change the state and interact with the backend via authService:
++
++setUser, setLoading, setError, clearError: Basic utility functions to update specific parts of the state.
++
++login(email, password, rememberDevice):
++
++Calls the external authService.login API.
++
++If the backend response indicates requires_2fa is true, it transitions the state to the 2FA flow (sets requires2FA: true, saves the sessionToken and availableMethods).
++
++If login is successful immediately, it sets the user and isAuthenticated state.
++
++Handles and sets any API errors.
++
++verify2FA(code):
++
++Retrieves the stored sessionToken and twoFactorMethod using get().
++
++Calls the external authService.verify2FA API with the provided code.
++
++On success, it completes the login process: sets the user, isAuthenticated: true, and clears all 2FA-related state.
++
++logout():
++
++Calls the external authService.logout API.
++
++Resets all authentication-related state variables to their initial logged-out values.
++
++refreshUser():
++
++Periodically checks or attempts to fetch the current user data from the backend. This is typically used on app startup to re-validate the session. If the API returns a 401 Unauthorized, it automatically calls logout().
++
++## 4. Persistence Configuration
++The persist middleware is configured with a partialize function to only save crucial, non-sensitive data to localStorage.
++
++Persisted Fields: user, isAuthenticated, and deviceToken.
++
++NOT Persisted: Sensitive or temporary fields like sessionToken, error, isLoading, and 2FA-related flags are not saved to local storage, ensuring they are reset when the user closes the browser and the store re-initializes.
++
++---------------------------------------------------------------
++
++# useAnalysisStore Overview
++The useAnalysisStore is a dedicated Zustand store that centralizes the state and logic for managing data analysis tasks. This store is essential for applications that handle asynchronous, long-running processes (like scraping or batch processing), providing real-time tracking of job status, results, and pagination.
++
++## Store Setup and Middleware
++Zustand Core: Uses create to initialize the store.
++
++devtools: The store is wrapped in the devtools middleware, named 'AnalysisStore', enabling full inspection and time-travel debugging via the Redux DevTools Extension in the browser.
++
++No persist: Unlike an authentication store, this store intentionally does not use the persist middleware, ensuring job queues and loading states are fresh upon application reload.
++
++## State Variables (The Data)
++The store maintains several pieces of state related to the analysis process:
++
++State Variable
++
++Description
++
++jobs
++
++An array of active or recently completed job objects, used for tracking progress.
++
++results
++
++An array containing the processed data or final output from completed analysis jobs.
++
++currentJob
++
++The job object currently being viewed or tracked by the user.
++
++isLoading
++
++A boolean flag indicating whether a major API operation (e.g., initiating a job or fetching results) is in progress.
++
++error
++
++Stores any error message resulting from a failed API call or job attempt.
++
++currentPage
++
++The current page number for paginated results (default: 1).
++
++totalPages
++
++The total number of pages available for the results list.
++
++pageSize
++
++The maximum number of results to display per page (default: 20).
++
++## Actions (The Logic)
++The store defines actions (functions) for interacting with the analysisService backend:
++
++## Job Initiation
++These actions start new analysis processes and immediately add the returned job ID to the jobs list for tracking.
++
++analyzeSingleURL(url): Sends a single URL to the backend for immediate analysis.
++
++uploadCSV(file): Uploads a CSV file (likely containing multiple URLs) for batch analysis.
++
++analyzeSitemap(sitemapUrl): Initiates analysis by crawling URLs discovered in the provided sitemap.
++
++## Job Management
++These actions control the lifecycle and tracking of ongoing jobs:
++
++fetchJobs(): Retrieves the list of all active and historical jobs from the backend.
++
++updateJobStatus(jobId, updates): A crucial utility used to update a job's progress in real-time (e.g., changing status from 'processing' to 'completed'). This is typically triggered by Server-Sent Events (SSE) or continuous polling.
++
++pauseJob(jobId): Sends a request to the backend to temporarily halt processing of a specific job.
++
++resumeJob(jobId): Sends a request to the backend to restart a paused job.
++
++cancelJob(jobId): Sends a request to permanently stop and remove a job from the active list.
++
++clearCompletedJobs(): Removes jobs with the status 'completed' from the local jobs state array.
++
++## Results and Utility
++fetchResults(page): Retrieves paginated analysis results from the backend and updates results, currentPage, and totalPages state.
++
++setLoading, setError, clearError: Standard utility functions for managing UI feedback and error messages.
++
++---------------------------------------------------------------
++
++# useSubscriptionStore Overview
++The useSubscriptionStore is a dedicated Zustand store that centralizes the state and logic for handling user subscriptions, billing information, available plans, and usage limits. This store is crucial for applications with metered usage or tiered access, ensuring the frontend accurately reflects the user's current payment status and analysis capacity.
++
++## Store Setup and Middleware
++Zustand Core: Uses create to initialize the store.
++
++devtools: The store is wrapped in the devtools middleware, named 'SubscriptionStore', enabling full inspection and time-travel debugging via the Redux DevTools Extension.
++
++No persist: The subscription and usage data is fetched from the backend on load, so it does not utilize the persist middleware.
++
++State Variables (The Data)
++The store maintains state variables related to billing and service usage:
++
++## State Variable
++
++Description
++
++subscription
++
++The user's current subscription object (plan, status, renewal date, etc.).
++
++plans
++
++An array of all available pricing plans to display to the user.
++
++usage
++
++An object tracking the user's current consumption:
++
++   current
++
++The number of analyses/actions consumed in the current billing cycle.
++
++   limit
++
++The maximum number of analyses allowed by the current plan.
++
++   resetDate
++
++The date when the usage counter resets (start of the next billing cycle).
++
++isLoading
++
++A boolean flag for managing loading states during API calls.
++
++error
++
++Stores any error message resulting from failed subscription or payment API calls.
++
++## Actions (The Logic)
++The store defines actions (functions) for interacting with the subscriptionService backend:
++
++## Retrieval Actions
++These actions fetch necessary data from the backend to populate the store's state.
++
++fetchPlans(): Retrieves and stores the list of all available subscription plans.
++
++fetchSubscription(): Fetches the user's current subscription details, including the associated usage limits.
++
++Subscription Management
++These actions directly modify the user's relationship with the service.
++
++subscribe(planId, paymentMethodId): Initiates a new subscription for a given plan ID and payment method.
++
++changePlan(newPlanId): Handles upgrading or downgrading the user's current plan.
++
++cancelSubscription(): Sends a request to cancel the subscription, updating the local state to reflect the cancelAtPeriodEnd status.
++
++## Usage Management and Checks
++These actions are critical for ensuring the user respects their plan's limits.
++
++updateUsage(analysisCount): Local utility function used after an analysis job is successfully initiated or completed to increment the usage.current counter.
++
++canAnalyze(): A getter function that checks if the usage.current count is less than the usage.limit, determining if the user is authorized to start a new analysis job.
++
++## Utility Actions
++setLoading, setError, clearError: Standard utility functions for managing UI feedback and error messages.
++
++---------------------------------------------------------------
++
++# useUIStore Overview
++The useUIStore is a dedicated Zustand store designed to manage all non-domain-specific, transient user interface states. This store centralizes control over elements like modals, global loading indicators, and notifications, decoupling these UI components from the core application logic.
++
++## Store Setup and Middleware
++Zustand Core: Uses create to initialize the store.
++
++devtools: The store is wrapped in the devtools middleware, named 'UIStore', enabling full inspection and time-travel debugging via the Redux DevTools Extension.
++
++No persist: UI state is ephemeral and should not be persisted across sessions.
++
++## State Variables (The Data)
++The store maintains state variables crucial for UI presentation:
++
++State Variable
++
++Description
++
++toast
++
++An object containing the current notification data (message, type, duration) or null if no toast is active.
++
++modals
++
++An object containing boolean flags to manage the visibility of various application modals: login, createAccount, subscription, and confirmCancel.
++
++globalLoading
++
++A boolean that controls a high-level, application-wide loading overlay or indicator.
++
++theme
++
++A string ('light' or 'dark') used to apply the current application color scheme.
++
++## Actions (The Logic)
++The store defines actions (functions) that components call to trigger UI changes:
++
++## Toast Notifications
++showToast(message, type, duration): Sets the toast state to display a message, automatically dismissing it after the specified duration.
++
++hideToast(): Immediately clears the current toast notification.
++
++## Modal Management
++openModal(modalName): Sets the specific modal's flag within the modals object to true.
++
++closeModal(modalName): Sets the specific modal's flag to false.
++
++closeAllModals(): Resets all modal flags to false, useful for cleanup after a successful action or navigation.
++
++## Global UI State
++setGlobalLoading(loading): Sets the state of the application's overall loading indicator.
++
++toggleTheme(): Switches the theme state between 'light' and 'dark', enabling dark mode functionality.
+diff --git a/docs/zustand_quick_ref.md b/docs/zustand_quick_ref.md
+new file mode 100644
+index 0000000..a1df898
+--- /dev/null
++++ b/docs/zustand_quick_ref.md
+@@ -0,0 +1,983 @@
++# Zustand Quick Reference - Daily Cheat Sheet
++
++Quick reference for using Zustand stores in your WarpInsight components.
++
++---
++
++## 📦 Import Patterns
++
++```javascript
++// Import single store
++import { useAuthStore } from '../store';
++
++// Import multiple stores
++import { useAuthStore, useUIStore, useAnalysisStore } from '../store';
++
++// Import with destructuring (recommended)
++const { user, login, logout } = useAuthStore();
++
++// Import with selector (best performance)
++const user = useAuthStore((state) => state.user);
++const isLoading = useAuthStore((state) => state.isLoading);
++```
++
++---
++
++## 🔐 Auth Store Patterns
++
++### Check Authentication Status
++```javascript
++const { isAuthenticated, user } = useAuthStore();
++
++if (isAuthenticated) {
++  console.log('Logged in as:', user.email);
++}
++```
++
++### Login
++```javascript
++const { login, isLoading, error } = useAuthStore();
++
++const handleLogin = async () => {
++  const result = await login(email, password, rememberMe);
++  
++  if (result.success) {
++    navigate('/dashboard');
++  } else if (result.requires2FA) {
++    // Show 2FA form
++  }
++};
++```
++
++### Logout
++```javascript
++const { logout } = useAuthStore();
++
++const handleLogout = async () => {
++  await logout();
++  navigate('/');
++};
++```
++
++### Register New User
++```javascript
++const { register } = useAuthStore();
++
++const result = await register({
++  name: 'John Doe',
++  email: 'john@example.com',
++  password: 'securepass123'
++});
++```
++
++### Handle Errors
++```javascript
++const { error, clearError } = useAuthStore();
++
++{error && (
++  <div className="error-message">
++    {error}
++    <button onClick={clearError}>×</button>
++  </div>
++)}
++```
++
++---
++
++## 🎨 UI Store Patterns
++
++### Show Toast Notification
++```javascript
++const { showToast } = useUIStore();
++
++// Success toast
++showToast('Login successful!', 'success', 5000);
++
++// Error toast
++showToast('Something went wrong', 'error', 5000);
++
++// Info toast
++showToast('Check your email', 'info', 5000);
++
++// Warning toast
++showToast('Session expires soon', 'warning', 5000);
++```
++
++### Modal Control
++```javascript
++const { openModal, closeModal, modals } = useUIStore();
++
++// Open a modal
++const handleOpenLogin = () => openModal('login');
++
++// Close a modal
++const handleClose = () => closeModal('login');
++
++// Check if modal is open
++{modals.login && <LoginModal />}
++```
++
++### Global Loading
++```javascript
++const { globalLoading, setGlobalLoading } = useUIStore();
++
++// Show loading
++setGlobalLoading(true);
++
++// Hide loading
++setGlobalLoading(false);
++
++// Use in UI
++{globalLoading && <Spinner />}
++```
++
++---
++
++## 📊 Analysis Store Patterns
++
++### Submit Single URL
++```javascript
++const { analyzeSingleURL } = useAnalysisStore();
++
++const result = await analyzeSingleURL('https://example.com');
++if (result.success) {
++  console.log('Job ID:', result.jobId);
++}
++```
++
++### Upload CSV
++```javascript
++const { uploadCSV } = useAnalysisStore();
++
++const handleFileUpload = async (file) => {
++  const result = await uploadCSV(file);
++  if (result.success) {
++    console.log('Processing job:', result.jobId);
++  }
++};
++```
++
++### Fetch Jobs
++```javascript
++const { jobs, fetchJobs, isLoading } = useAnalysisStore();
++
++useEffect(() => {
++  fetchJobs();
++}, []);
++
++return (
++  <div>
++    {jobs.map(job => (
++      <div key={job.jobId}>{job.status}</div>
++    ))}
++  </div>
++);
++```
++
++### Update Job Status (Real-time)
++```javascript
++const { updateJobStatus } = useAnalysisStore();
++
++// Call this when you receive updates from SSE or WebSocket
++updateJobStatus('job-123', {
++  status: 'processing',
++  progress: { completed: 5, total: 10 }
++});
++```
++
++### Pause/Resume Job
++```javascript
++const { pauseJob, resumeJob } = useAnalysisStore();
++
++const handlePause = async (jobId) => {
++  const result = await pauseJob(jobId);
++  if (result.success) {
++    console.log('Job paused');
++  }
++};
++
++const handleResume = async (jobId) => {
++  await resumeJob(jobId);
++};
++```
++
++---
++
++## 💳 Subscription Store Patterns
++
++### Check Usage
++```javascript
++const { usage, canAnalyze } = useSubscriptionStore();
++
++const handleAnalyze = () => {
++  if (!canAnalyze()) {
++    alert('Usage limit reached');
++    return;
++  }
++  // Proceed with analysis
++};
++
++// Display usage
++<p>Usage: {usage.current} / {usage.limit}</p>
++```
++
++### Subscribe to Plan
++```javascript
++const { subscribe } = useSubscriptionStore();
++
++const result = await subscribe('professional', paymentMethodId);
++if (result.success) {
++  console.log('Subscription active');
++}
++```
++
++### Change Plan
++```javascript
++const { changePlan } = useSubscriptionStore();
++
++await changePlan('enterprise');
++```
++
++### Cancel Subscription
++```javascript
++const { cancelSubscription } = useSubscriptionStore();
++
++const result = await cancelSubscription();
++if (result.success) {
++  console.log('Cancelled at period end');
++}
++```
++
++---
++
++## 🛡️ Protected Route Pattern
++
++```javascript
++import { Navigate } from 'react-router-dom';
++import { useAuthStore } from '../store';
++
++const ProtectedRoute = ({ children }) => {
++  const { isAuthenticated, isLoading } = useAuthStore();
++
++  if (isLoading) return <LoadingSpinner />;
++  if (!isAuthenticated) return <Navigate to="/login" />;
++  
++  return children;
++};
++
++// Usage in App.jsx
++<Route 
++  path="/dashboard" 
++  element={
++    <ProtectedRoute>
++      <DashboardPage />
++    </ProtectedRoute>
++  } 
++/>
++```
++
++---
++
++## 🔄 Common Patterns
++
++### Loading State
++```javascript
++const { isLoading } = useAuthStore();
++
++<button disabled={isLoading}>
++  {isLoading ? 'Loading...' : 'Submit'}
++</button>
++```
++
++### Error Handling
++```javascript
++const { error, clearError } = useAuthStore();
++
++useEffect(() => {
++  if (error) {
++    // Auto-clear after 5 seconds
++    const timer = setTimeout(clearError, 5000);
++    return () => clearTimeout(timer);
++  }
++}, [error, clearError]);
++```
++
++### Redirect After Auth
++```javascript
++const { isAuthenticated } = useAuthStore();
++const navigate = useNavigate();
++
++useEffect(() => {
++  if (isAuthenticated) {
++    navigate('/dashboard');
++  }
++}, [isAuthenticated, navigate]);
++```
++
++### Conditional Rendering
++```javascript
++const { user, isAuthenticated } = useAuthStore();
++
++return (
++  <nav>
++    {isAuthenticated ? (
++      <>
++        <span>Welcome, {user.name}</span>
++        <LogoutButton />
++      </>
++    ) : (
++      <LoginButton />
++    )}
++  </nav>
++);
++```
++
++---
++
++## 🎯 Performance Optimization
++
++### Use Selectors
++```javascript
++// ❌ Bad - re-renders on ANY store change
++const store = useAuthStore();
++
++// ✅ Good - only re-renders when user changes
++const user = useAuthStore((state) => state.user);
++const isLoading = useAuthStore((state) => state.isLoading);
++```
++
++### Use Shallow Equality
++```javascript
++import { shallow } from 'zustand/shallow';
++
++const { user, isAuthenticated } = useAuthStore(
++  (state) => ({ 
++    user: state.user, 
++    isAuthenticated: state.isAuthenticated 
++  }),
++  shallow
++);
++```
++
++### Selective Updates
++```javascript
++// Only subscribe to what you need
++const login = useAuthStore((state) => state.login);
++const logout = useAuthStore((state) => state.logout);
++```
++
++---
++
++## 🐛 Debugging
++
++### View State in DevTools
++```javascript
++// Stores are named in DevTools:
++// - AuthStore
++// - AnalysisStore
++// - SubscriptionStore
++// - UIStore
++
++// Install Redux DevTools extension to see state changes
++```
++
++### Log State Changes
++```javascript
++const state = useAuthStore();
++console.log('Current auth state:', state);
++```
++
++### Check Persisted State
++```javascript
++// Open DevTools → Application → Local Storage
++// Look for 'auth-storage' key
++```
++
++---
++
++## 📝 Common Use Cases
++
++### Login Form
++```javascript
++const LoginForm = () => {
++  const { login, isLoading, error } = useAuthStore();
++  const { showToast } = useUIStore();
++  
++  const handleSubmit = async (e) => {
++    e.preventDefault();
++    const result = await login(email, password);
++    
++    if (result.success) {
++      showToast('Welcome back!', 'success');
++      navigate('/dashboard');
++    }
++  };
++  
++  return <form onSubmit={handleSubmit}>...</form>;
++};
++```
++
++### Dashboard with Usage
++```javascript
++const Dashboard = () => {
++  const { user } = useAuthStore();
++  const { usage } = useSubscriptionStore();
++  const { jobs, fetchJobs } = useAnalysisStore();
++  
++  useEffect(() => {
++    fetchJobs();
++  }, [fetchJobs]);
++  
++  return (
++    <div>
++      <h1>Welcome, {user.name}</h1>
++      <p>Usage: {usage.current} / {usage.limit}</p>
++      <div>
++        {jobs.map(job => (
++          <JobCard key={job.jobId} job={job} />
++        ))}
++      </div>
++    </div>
++  );
++};
++```
++
++### Navbar with Auth
++```javascript
++const NavBar = () => {
++  const { isAuthenticated, user, logout } = useAuthStore();
++  
++  return (
++    <nav>
++      <Link to="/">WarpInsight</Link>
++      {isAuthenticated ? (
++        <>
++          <span>{user.email}</span>
++          <button onClick={logout}>Logout</button>
++        </>
++      ) : (
++        <>
++          <Link to="/login">Login</Link>
++          <Link to="/create-account">Sign Up</Link>
++        </>
++      )}
++    </nav>
++  );
++};
++```
++
++### Analysis Results Page
++```javascript
++const ResultsPage = () => {
++  const { results, fetchResults, currentPage, totalPages } = useAnalysisStore();
++  
++  useEffect(() => {
++    fetchResults(currentPage);
++  }, [currentPage, fetchResults]);
++  
++  return (
++    <div>
++      {results.map(result => (
++        <ResultCard key={result._id} result={result} />
++      ))}
++      <Pagination 
++        current={currentPage} 
++        total={totalPages} 
++        onChange={(page) => fetchResults(page)}
++      />
++    </div>
++  );
++};
++```
++
++### Settings Page with 2FA
++```javascript
++const SettingsPage = () => {
++  const { user, refreshUser } = useAuthStore();
++  const { showToast } = useUIStore();
++  
++  const handleEnable2FA = async () => {
++    // API call to enable 2FA
++    await refreshUser();
++    showToast('2FA enabled successfully', 'success');
++  };
++  
++  return (
++    <div>
++      <h1>Settings</h1>
++      <section>
++        <h2>Two-Factor Authentication</h2>
++        <p>Status: {user.twoFactorEnabled ? 'Enabled' : 'Disabled'}</p>
++        <button onClick={handleEnable2FA}>Enable 2FA</button>
++      </section>
++    </div>
++  );
++};
++```
++
++---
++
++## 🎨 Real-World Component Examples
++
++### Complete Login Page
++```javascript
++import { useEffect } from 'react';
++import { useNavigate } from 'react-router-dom';
++import { useAuthStore, useUIStore } from '../store';
++
++const LoginPage = () => {
++  const navigate = useNavigate();
++  const { login, isLoading, error, isAuthenticated } = useAuthStore();
++  const { showToast } = useUIStore();
++  
++  useEffect(() => {
++    if (isAuthenticated) navigate('/dashboard');
++  }, [isAuthenticated, navigate]);
++  
++  const handleSubmit = async (e) => {
++    e.preventDefault();
++    const formData = new FormData(e.target);
++    
++    const result = await login(
++      formData.get('email'),
++      formData.get('password'),
++      formData.get('remember') === 'on'
++    );
++    
++    if (result.success) {
++      showToast('Login successful!', 'success');
++      navigate('/dashboard');
++    } else if (result.requires2FA) {
++      // 2FA component will show automatically
++    }
++  };
++  
++  return (
++    <div className="login-page">
++      <form onSubmit={handleSubmit}>
++        <h1>Login</h1>
++        
++        {error && <div className="error">{error}</div>}
++        
++        <input name="email" type="email" placeholder="Email" required />
++        <input name="password" type="password" placeholder="Password" required />
++        
++        <label>
++          <input name="remember" type="checkbox" />
++          Remember this device
++        </label>
++        
++        <button type="submit" disabled={isLoading}>
++          {isLoading ? 'Logging in...' : 'Login'}
++        </button>
++      </form>
++    </div>
++  );
++};
++```
++
++### Complete Dashboard
++```javascript
++import { useEffect, useState } from 'react';
++import { useAuthStore, useAnalysisStore, useSubscriptionStore, useUIStore } from '../store';
++
++const Dashboard = () => {
++  const { user } = useAuthStore();
++  const { 
++    jobs, 
++    fetchJobs, 
++    analyzeSingleURL, 
++    isLoading 
++  } = useAnalysisStore();
++  const { usage, canAnalyze } = useSubscriptionStore();
++  const { showToast } = useUIStore();
++  
++  const [url, setUrl] = useState('');
++  
++  useEffect(() => {
++    fetchJobs();
++  }, [fetchJobs]);
++  
++  const handleAnalyze = async (e) => {
++    e.preventDefault();
++    
++    if (!canAnalyze()) {
++      showToast('Usage limit reached. Please upgrade.', 'warning');
++      return;
++    }
++    
++    const result = await analyzeSingleURL(url);
++    
++    if (result.success) {
++      showToast('Analysis started!', 'success');
++      setUrl('');
++    } else {
++      showToast(result.error, 'error');
++    }
++  };
++  
++  return (
++    <div className="dashboard">
++      <header>
++        <h1>Welcome back, {user.name}!</h1>
++        <p>Usage: {usage.current} / {usage.limit} analyses this month</p>
++      </header>
++      
++      <section className="analyze-section">
++        <h2>Analyze a URL</h2>
++        <form onSubmit={handleAnalyze}>
++          <input
++            type="url"
++            value={url}
++            onChange={(e) => setUrl(e.target.value)}
++            placeholder="https://example.com"
++            required
++          />
++          <button type="submit" disabled={isLoading}>
++            {isLoading ? 'Analyzing...' : 'Analyze'}
++          </button>
++        </form>
++      </section>
++      
++      <section className="jobs-section">
++        <h2>Recent Jobs</h2>
++        {jobs.length === 0 ? (
++          <p>No jobs yet. Start by analyzing a URL above!</p>
++        ) : (
++          <ul>
++            {jobs.map(job => (
++              <li key={job.jobId}>
++                <strong>{job.type}</strong> - {job.status}
++                {job.status === 'processing' && (
++                  <span> ({job.progress.completed}/{job.progress.total})</span>
++                )}
++              </li>
++            ))}
++          </ul>
++        )}
++      </section>
++    </div>
++  );
++};
++```
++
++### Complete Subscription Page
++```javascript
++import { useEffect } from 'react';
++import { useSubscriptionStore, useUIStore } from '../store';
++
++const SubscriptionPage = () => {
++  const { 
++    plans, 
++    subscription, 
++    fetchPlans, 
++    subscribe, 
++    cancelSubscription,
++    isLoading 
++  } = useSubscriptionStore();
++  const { showToast } = useUIStore();
++  
++  useEffect(() => {
++    fetchPlans();
++  }, [fetchPlans]);
++  
++  const handleSubscribe = async (planId, paymentMethodId) => {
++    const result = await subscribe(planId, paymentMethodId);
++    
++    if (result.success) {
++      showToast('Subscription activated!', 'success');
++    } else {
++      showToast(result.error, 'error');
++    }
++  };
++  
++  const handleCancel = async () => {
++    if (confirm('Are you sure you want to cancel?')) {
++      const result = await cancelSubscription();
++      
++      if (result.success) {
++        showToast('Subscription will cancel at period end', 'info');
++      }
++    }
++  };
++  
++  return (
++    <div className="subscriptions">
++      <h1>Choose Your Plan</h1>
++      
++      {subscription && (
++        <div className="current-plan">
++          <h2>Current Plan: {subscription.planId}</h2>
++          <p>Status: {subscription.status}</p>
++          {subscription.cancelAtPeriodEnd && (
++            <p className="warning">Cancels on {subscription.currentPeriodEnd}</p>
++          )}
++          <button onClick={handleCancel}>Cancel Subscription</button>
++        </div>
++      )}
++      
++      <div className="plans">
++        {plans.map(plan => (
++          <div key={plan.id} className="plan-card">
++            <h3>{plan.name}</h3>
++            <p className="price">${plan.price}/month</p>
++            <ul>
++              <li>{plan.analyses} analyses/month</li>
++              {plan.features.map(feature => (
++                <li key={feature}>{feature}</li>
++              ))}
++            </ul>
++            <button 
++              onClick={() => handleSubscribe(plan.id, 'pm_test_123')}
++              disabled={isLoading}
++            >
++              {subscription?.planId === plan.id ? 'Current Plan' : 'Subscribe'}
++            </button>
++          </div>
++        ))}
++      </div>
++    </div>
++  );
++};
++```
++
++---
++
++## 🔥 Advanced Patterns
++
++### Optimistic Updates
++```javascript
++const { updateJobStatus, jobs } = useAnalysisStore();
++
++const handlePause = (jobId) => {
++  // Update UI immediately
++  updateJobStatus(jobId, { status: 'paused' });
++  
++  // Send to API
++  api.pauseJob(jobId).catch(() => {
++    // Revert on error
++    updateJobStatus(jobId, { status: 'processing' });
++  });
++};
++```
++
++### Polling for Updates
++```javascript
++useEffect(() => {
++  const interval = setInterval(() => {
++    fetchJobs(); // Refresh job status every 5 seconds
++  }, 5000);
++  
++  return () => clearInterval(interval);
++}, [fetchJobs]);
++```
++
++### Combining Multiple Stores
++```javascript
++const ComplexComponent = () => {
++  const user = useAuthStore((state) => state.user);
++  const usage = useSubscriptionStore((state) => state.usage);
++  const jobs = useAnalysisStore((state) => state.jobs);
++  const showToast = useUIStore((state) => state.showToast);
++  
++  // Use all stores together
++  const canStartJob = usage.current < usage.limit;
++  const activeJobs = jobs.filter(j => j.status === 'processing');
++  
++  return (
++    <div>
++      <p>{user.name} - {usage.current}/{usage.limit} used</p>
++      <p>{activeJobs.length} active jobs</p>
++    </div>
++  );
++};
++```
++
++### Custom Hook Wrapper
++```javascript
++// hooks/useAuth.js
++import { useEffect } from 'react';
++import { useNavigate } from 'react-router-dom';
++import { useAuthStore } from '../store';
++
++export const useRequireAuth = () => {
++  const navigate = useNavigate();
++  const { isAuthenticated, isLoading } = useAuthStore();
++  
++  useEffect(() => {
++    if (!isLoading && !isAuthenticated) {
++      navigate('/login');
++    }
++  }, [isAuthenticated, isLoading, navigate]);
++  
++  return { isAuthenticated, isLoading };
++};
++
++// Usage in component
++const ProtectedPage = () => {
++  const { isLoading } = useRequireAuth();
++  
++  if (isLoading) return <Loading />;
++  
++  return <div>Protected content</div>;
++};
++```
++
++---
++
++## 📚 Store Actions Summary
++
++### Auth Store
++| Action | Purpose | Returns |
++|--------|---------|---------|
++| `login(email, password, remember)` | Login user | `{success: bool, requires2FA: bool}` |
++| `verify2FA(code)` | Verify 2FA code | `{success: bool, error?: string}` |
++| `logout()` | Logout user | `Promise<void>` |
++| `register(userData)` | Register new user | `{success: bool, error?: string}` |
++| `refreshUser()` | Refresh user data | `Promise<void>` |
++| `clearError()` | Clear error message | `void` |
++
++### Analysis Store
++| Action | Purpose | Returns |
++|--------|---------|---------|
++| `analyzeSingleURL(url)` | Analyze one URL | `{success: bool, jobId?: string}` |
++| `uploadCSV(file)` | Upload CSV | `{success: bool, jobId?: string}` |
++| `fetchJobs()` | Get all jobs | `Promise<void>` |
++| `updateJobStatus(jobId, updates)` | Update job | `void` |
++| `pauseJob(jobId)` | Pause job | `{success: bool}` |
++| `resumeJob(jobId)` | Resume job | `{success: bool}` |
++
++### Subscription Store
++| Action | Purpose | Returns |
++|--------|---------|---------|
++| `fetchPlans()` | Get available plans | `Promise<void>` |
++| `subscribe(planId, paymentId)` | Subscribe to plan | `{success: bool}` |
++| `changePlan(planId)` | Change plan | `{success: bool}` |
++| `cancelSubscription()` | Cancel subscription | `{success: bool}` |
++| `canAnalyze()` | Check if can analyze | `boolean` |
++
++### UI Store
++| Action | Purpose | Returns |
++|--------|---------|---------|
++| `showToast(msg, type, duration)` | Show toast | `void` |
++| `hideToast()` | Hide toast | `void` |
++| `openModal(name)` | Open modal | `void` |
++| `closeModal(name)` | Close modal | `void` |
++
++---
++
++## 💾 State Shape Reference
++
++### Auth Store State
++```typescript
++{
++  user: {
++    _id: string,
++    name: string,
++    email: string,
++    role: string
++  } | null,
++  isAuthenticated: boolean,
++  isLoading: boolean,
++  error: string | null,
++  requires2FA: boolean,
++  sessionToken: string | null,
++  twoFactorMethod: 'totp' | 'email' | 'sms' | null,
++  availableMethods: string[],
++  contactInfo: string,
++  rememberDevice: boolean,
++  deviceToken: string | null
++}
++```
++
++### Analysis Store State
++```typescript
++{
++  jobs: Array<{
++    jobId: string,
++    type: 'single_url' | 'csv' | 'sitemap',
++    status: 'queued' | 'processing' | 'completed' | 'failed',
++    progress: { completed: number, total: number }
++  }>,
++  results: Array<Object>,
++  currentJob: Object | null,
++  isLoading: boolean,
++  error: string | null,
++  currentPage: number,
++  totalPages: number
++}
++```
++
++### Subscription Store State
++```typescript
++{
++  subscription: {
++    planId: string,
++    status: string,
++    usage: {
++      current: number,
++      limit: number,
++      resetDate: Date
++    }
++  } | null,
++  plans: Array<{
++    id: string,
++    name: string,
++    price: number,
++    analyses: number
++  }>,
++  isLoading: boolean,
++  error: string | null
++}
++```
++
++### UI Store State
++```typescript
++{
++  toast: {
++    message: string,
++    type: 'success' | 'error' | 'info' | 'warning',
++    duration: number,
++    id: number
++  } | null,
++  modals: {
++    login: boolean,
++    createAccount: boolean,
++    subscription: boolean
++  },
++  globalLoading: boolean,
++  theme: 'light' | 'dark'
++}
++```
++
++---
++
++## ⚡ Quick Commands
++
++```bash
++# Install Zustand
++npm install zustand
++
++# Start dev server
++npm run dev
++
++# View in browser
++http://localhost:3000
++
++# Open DevTools
++Right-click → Inspect → Redux tab
++```
++
++---
++
++## 🎯 Remember
++
++1. **Always use stores for shared state**
++2. **Use local useState for component-only state**
++3. **Prefer selectors for performance**
++4. **Keep actions in stores, not components**
++5. **Use DevTools to debug state changes**
++
++---
++
++**That's it! You're now a Zustand pro! 🚀**
+\ No newline at end of file
+diff --git a/frontend/index.jsx b/frontend/index-x.jsx
+similarity index 100%
+rename from frontend/index.jsx
+rename to frontend/index-x.jsx
+diff --git a/frontend/package-lock.json b/frontend/package-lock.json
+index db931ec..980f2ab 100644
+--- a/frontend/package-lock.json
++++ b/frontend/package-lock.json
+@@ -11,9 +11,11 @@
+         "axios": "^1.12.2",
+         "react": "^18.2.0",
+         "react-dom": "^18.2.0",
+-        "react-router-dom": "^6.30.1"
++        "react-router-dom": "^6.30.1",
++        "zustand": "^5.0.8"
+       },
+       "devDependencies": {
++        "@redux-devtools/extension": "^3.3.0",
+         "@vitejs/plugin-react": "^4.2.1",
+         "eslint": "^8.55.0",
+         "eslint-plugin-jsx-a11y": "^6.8.0",
+@@ -223,6 +225,16 @@
+         "@babel/core": "^7.0.0-0"
+       }
+     },
++    "node_modules/@babel/runtime": {
++      "version": "7.28.4",
++      "resolved": "https://registry.npmjs.org/@babel/runtime/-/runtime-7.28.4.tgz",
++      "integrity": "sha512-Q/N6JNWvIvPnLDvjlE1OUBLPQHH6l3CltCEsHIujp45zQUSSh8K+gHnaEX45yAT1nyngnINhvWtzN+Nb9D8RAQ==",
++      "dev": true,
++      "license": "MIT",
++      "engines": {
++        "node": ">=6.9.0"
++      }
++    },
+     "node_modules/@babel/template": {
+       "version": "7.27.2",
+       "dev": true,
+@@ -437,6 +449,20 @@
+         "node": ">= 8"
+       }
+     },
++    "node_modules/@redux-devtools/extension": {
++      "version": "3.3.0",
++      "resolved": "https://registry.npmjs.org/@redux-devtools/extension/-/extension-3.3.0.tgz",
++      "integrity": "sha512-X34S/rC8S/M1BIrkYD1mJ5f8vlH0BDqxXrs96cvxSBo4FhMdbhU+GUGsmNYov1xjSyLMHgo8NYrUG8bNX7525g==",
++      "dev": true,
++      "license": "MIT",
++      "dependencies": {
++        "@babel/runtime": "^7.23.2",
++        "immutable": "^4.3.4"
++      },
++      "peerDependencies": {
++        "redux": "^3.1.0 || ^4.0.0 || ^5.0.0"
++      }
++    },
+     "node_modules/@remix-run/router": {
+       "version": "1.23.0",
+       "license": "MIT",
+@@ -1905,6 +1931,13 @@
+         "node": ">= 4"
+       }
+     },
++    "node_modules/immutable": {
++      "version": "4.3.7",
++      "resolved": "https://registry.npmjs.org/immutable/-/immutable-4.3.7.tgz",
++      "integrity": "sha512-1hqclzwYwjRDFLjcFxOM5AYkkG0rpFPpr1RLPMEuGczoS7YA8gLhy8SWXYRAA/XwfEHpfo3cw5JGioS32fnMRw==",
++      "dev": true,
++      "license": "MIT"
++    },
+     "node_modules/import-fresh": {
+       "version": "3.3.1",
+       "dev": true,
+@@ -2884,6 +2917,14 @@
+         "react-dom": ">=16.8"
+       }
+     },
++    "node_modules/redux": {
++      "version": "5.0.1",
++      "resolved": "https://registry.npmjs.org/redux/-/redux-5.0.1.tgz",
++      "integrity": "sha512-M9/ELqF6fy8FwmkpnF0S3YKOqMyoWJ4+CS5Efg2ct3oY9daQvd/Pc71FpGZsVsbl3Cpb+IIcjBDUnnyBdQbq4w==",
++      "dev": true,
++      "license": "MIT",
++      "peer": true
++    },
+     "node_modules/reflect.getprototypeof": {
+       "version": "1.0.10",
+       "dev": true,
+@@ -3724,6 +3765,35 @@
+       "funding": {
+         "url": "https://github.com/sponsors/sindresorhus"
+       }
++    },
++    "node_modules/zustand": {
++      "version": "5.0.8",
++      "resolved": "https://registry.npmjs.org/zustand/-/zustand-5.0.8.tgz",
++      "integrity": "sha512-gyPKpIaxY9XcO2vSMrLbiER7QMAMGOQZVRdJ6Zi782jkbzZygq5GI9nG8g+sMgitRtndwaBSl7uiqC49o1SSiw==",
++      "license": "MIT",
++      "engines": {
++        "node": ">=12.20.0"
++      },
++      "peerDependencies": {
++        "@types/react": ">=18.0.0",
++        "immer": ">=9.0.6",
++        "react": ">=18.0.0",
++        "use-sync-external-store": ">=1.2.0"
++      },
++      "peerDependenciesMeta": {
++        "@types/react": {
++          "optional": true
++        },
++        "immer": {
++          "optional": true
++        },
++        "react": {
++          "optional": true
++        },
++        "use-sync-external-store": {
++          "optional": true
++        }
++      }
+     }
+   }
+ }
+diff --git a/frontend/package.json b/frontend/package.json
+index 4765cd6..df90115 100644
+--- a/frontend/package.json
++++ b/frontend/package.json
+@@ -8,9 +8,11 @@
+     "axios": "^1.12.2",
+     "react": "^18.2.0",
+     "react-dom": "^18.2.0",
+-    "react-router-dom": "^6.30.1"
++    "react-router-dom": "^6.30.1",
++    "zustand": "^5.0.8"
+   },
+   "devDependencies": {
++    "@redux-devtools/extension": "^3.3.0",
+     "@vitejs/plugin-react": "^4.2.1",
+     "eslint": "^8.55.0",
+     "eslint-plugin-jsx-a11y": "^6.8.0",
+diff --git a/frontend/src/App.jsx b/frontend/src/App.jsx
+index a0a859b..384e423 100644
+--- a/frontend/src/App.jsx
++++ b/frontend/src/App.jsx
+@@ -1,17 +1,21 @@
+-// frontend/src/App.jsx - WarpInsight Main Application Component
++// frontend/src/App.jsx
+ import React from 'react';
+ import { BrowserRouter as Router, Routes, Route } from 'react-router-dom';
++import ProtectedRoute from './components/ProtectedRoute';
+ 
+-// Import Pages
++// Public Pages
+ import WelcomePage from './pages/WelcomePage';
+ import LoginPage from './pages/LoginPage';
+-import SubscriptionsPage from './pages/SubscriptionsPage';
+ import CreateAccountPage from './pages/CreateAccountPage';
++import RequestInfoPage from './pages/RequestInfoPage';
+ import RequestDemoPage from './pages/RequestDemoPage';
+-import RequestInfoPage from './pages/RequestInfoPage';   
+- 
+-// Import Styles (if they exist at frontend/styles/)
+-// Comment out any that don't exist yet
++import SubscriptionsPage from './pages/SubscriptionsPage';
++import ToastContainer from './components/ui/Toast/ToastContainer';
++// Protected Pages (will create these later)
++// import DashboardPage from './pages/DashboardPage';
++// import SettingsPage from './pages/SettingsPage';
++
++// Styles
+ import '../styles/variables.css';
+ import '../styles/base.css';
+ import '../styles/accessibility.css';
+@@ -19,88 +23,55 @@ import '../styles/accessibility.css';
+ function App() {
+   return (
+     <Router>
+-      <Routes>
+-        {/* Public Routes */}
+-        <Route path="/" element={<WelcomePage />} />
+-        <Route path="/login" element={<LoginPage />} />
+-        
+-        {/* Placeholder routes */}
+-        <Route path="/request-info" element={<RequestInfoPage title="Request Information" />} />
+-        <Route path="/request-demo" element={<RequestDemoPage title="Request Demo" />} />
+-        <Route path="/subscriptions" element={<SubscriptionsPage title="Subscriptions" />} />
+-        <Route path="/create-account" element={<CreateAccountPage title="Create Account" />} />
+-        
+-        {/* 404 Not Found */}
+-        <Route path="*" element={<NotFoundPage />} />
+-      </Routes>
++      <ToastContainer />
++        <Routes>
++          {/* Public Routes */}
++          <Route path="/" element={<WelcomePage />} />
++          <Route path="/login" element={<LoginPage />} />
++          <Route path="/create-account" element={<CreateAccountPage />} />
++          <Route path="/request-info" element={<RequestInfoPage />} />
++          <Route path="/request-demo" element={<RequestDemoPage />} />
++          <Route path="/subscriptions" element={<SubscriptionsPage />} />
++
++          {/* Protected Routes */}
++          <Route 
++            path="/dashboard" 
++            element={
++              <ProtectedRoute>
++                <div>Dashboard (Protected)</div>
++              </ProtectedRoute>
++            } 
++          />
++          
++          <Route 
++            path="/settings" 
++            element={
++              <ProtectedRoute>
++                <div>Settings (Protected)</div>
++              </ProtectedRoute>
++            } 
++          />
++
++          {/* 404 Not Found */}
++          <Route path="*" element={<NotFoundPage />} />
++        </Routes>
+     </Router>
+   );
+ }
+ 
+-// Temporary placeholder component for routes not yet implemented
+-const PlaceholderPage = ({ title }) => {
+-  return (
+-    <div style={{ 
+-      minHeight: '100vh', 
+-      display: 'flex', 
+-      flexDirection: 'column',
+-      alignItems: 'center', 
+-      justifyContent: 'center',
+-      background: 'linear-gradient(135deg, #071122 0%, #0a1628 100%)',
+-      color: '#E6F0FF',
+-      padding: '2rem'
+-    }}>
+-      <h1 style={{ color: '#00E5FF', marginBottom: '1rem' }}>{title}</h1>
+-      <p style={{ marginBottom: '2rem' }}>This page is under construction. Please check back later.</p>
+-      <a 
+-        href="/" 
+-        style={{
+-          background: 'linear-gradient(135deg, #00E5FF 0%, #00B4D8 100%)',
+-          color: '#071122',
+-          padding: '0.875rem 2rem',
+-          textDecoration: 'none',
+-          borderRadius: '8px',
+-          fontWeight: '600'
+-        }}
+-      >
+-        Return to Home
+-      </a>
++const NotFoundPage = () => (
++  <div style={{ 
++    minHeight: '100vh', 
++    display: 'flex', 
++    alignItems: 'center', 
++    justifyContent: 'center' 
++  }}>
++    <div style={{ textAlign: 'center' }}>
++      <h1>404</h1>
++      <p>Page not found</p>
++      <a href="/">Go Home</a>
+     </div>
+-  );
+-};
+-
+-// Simple 404 page
+-const NotFoundPage = () => {
+-  return (
+-    <div style={{ 
+-      minHeight: '100vh', 
+-      display: 'flex', 
+-      flexDirection: 'column',
+-      alignItems: 'center', 
+-      justifyContent: 'center',
+-      background: 'linear-gradient(135deg, #071122 0%, #0a1628 100%)',
+-      color: '#E6F0FF',
+-      padding: '2rem',
+-      textAlign: 'center'
+-    }}>
+-      <h1 style={{ color: '#FF6B6B', fontSize: '4rem', marginBottom: '1rem' }}>404</h1>
+-      <h2 style={{ color: '#00E5FF', marginBottom: '1rem' }}>Page Not Found</h2>
+-      <p style={{ marginBottom: '2rem' }}>The page you're looking for doesn't exist.</p>
+-      <a 
+-        href="/" 
+-        style={{
+-          background: 'linear-gradient(135deg, #00E5FF 0%, #00B4D8 100%)',
+-          color: '#071122',
+-          padding: '0.875rem 2rem',
+-          textDecoration: 'none',
+-          borderRadius: '8px',
+-          fontWeight: '600'
+-        }}
+-      >
+-        Go Home
+-      </a>
+-    </div>
+-  );
+-};
++  </div>
++);
+ 
+ export default App;
+\ No newline at end of file
+diff --git a/frontend/src/components/ProtectedRoute.jsx b/frontend/src/components/ProtectedRoute.jsx
+new file mode 100644
+index 0000000..4f2906e
+--- /dev/null
++++ b/frontend/src/components/ProtectedRoute.jsx
+@@ -0,0 +1,35 @@
++// frontend/src/components/ProtectedRoute.jsx
++import { useEffect } from 'react';
++import { Navigate, useLocation } from 'react-router-dom';
++import { useAuthStore } from '../store';
++
++/**
++ * Protected Route Component
++ * Redirects to login if user is not authenticated
++ */
++const ProtectedRoute = ({ children }) => {
++  const location = useLocation();
++  const { isAuthenticated, isLoading } = useAuthStore();
++
++  if (isLoading) {
++    return (
++      <div style={{ 
++        minHeight: '100vh', 
++        display: 'flex', 
++        alignItems: 'center', 
++        justifyContent: 'center' 
++      }}>
++        <p>Loading...</p>
++      </div>
++    );
++  }
++
++  if (!isAuthenticated) {
++    // Redirect to login but save the attempted location
++    return <Navigate to="/login" state={{ from: location }} replace />;
++  }
++
++  return children;
++};
++
++export default ProtectedRoute;
+\ No newline at end of file
+diff --git a/frontend/src/components/layout/NavBar.jsx b/frontend/src/components/layout/NavBar.jsx
+new file mode 100644
+index 0000000..1cccf78
+--- /dev/null
++++ b/frontend/src/components/layout/NavBar.jsx
+@@ -0,0 +1,70 @@
++// frontend/src/components/layout/NavBar.jsx
++import { Link } from 'react-router-dom';
++import { useAuthStore } from '../../store';
++
++const NavBar = () => {
++  const { isAuthenticated, user, logout } = useAuthStore();
++
++  const handleLogout = async () => {
++    await logout();
++    // Optionally redirect
++    window.location.href = '/';
++  };
++
++  return (
++    <nav style={{
++      display: 'flex',
++      justifyContent: 'space-between',
++      alignItems: 'center',
++      padding: '1rem 2rem',
++      background: '#071122',
++      color: '#fff'
++    }}>
++      <Link to="/" style={{ color: '#00E5FF', textDecoration: 'none', fontSize: '1.5rem', fontWeight: 'bold' }}>
++        WarpInsight
++      </Link>
++
++      <div style={{ display: 'flex', gap: '1rem', alignItems: 'center' }}>
++        {isAuthenticated ? (
++          <>
++            <span>Welcome, {user?.name || user?.email}</span>
++            <Link to="/dashboard" style={{ color: '#fff' }}>Dashboard</Link>
++            <Link to="/settings" style={{ color: '#fff' }}>Settings</Link>
++            <button 
++              onClick={handleLogout}
++              style={{
++                padding: '0.5rem 1rem',
++                background: '#ff4444',
++                color: '#fff',
++                border: 'none',
++                borderRadius: 4,
++                cursor: 'pointer'
++              }}
++            >
++              Logout
++            </button>
++          </>
++        ) : (
++          <>
++            <Link to="/login" style={{ color: '#fff' }}>Login</Link>
++            <Link 
++              to="/create-account"
++              style={{
++                padding: '0.5rem 1rem',
++                background: '#00E5FF',
++                color: '#071122',
++                borderRadius: 4,
++                textDecoration: 'none',
++                fontWeight: 'bold'
++              }}
++            >
++              Sign Up
++            </Link>
++          </>
++        )}
++      </div>
++    </nav>
++  );
++};
++
++export default NavBar;
+\ No newline at end of file
+diff --git a/frontend/src/components/ui/Toast/ToastContainer.jsx b/frontend/src/components/ui/Toast/ToastContainer.jsx
+new file mode 100644
+index 0000000..92f81c9
+--- /dev/null
++++ b/frontend/src/components/ui/Toast/ToastContainer.jsx
+@@ -0,0 +1,62 @@
++// frontend/src/components/ui/Toast/ToastContainer.jsx
++import { useEffect } from 'react';
++import { useUIStore } from '../../../store';
++
++const ToastContainer = () => {
++  const { toast, hideToast } = useUIStore();
++
++  useEffect(() => {
++    if (toast && toast.duration > 0) {
++      const timer = setTimeout(hideToast, toast.duration);
++      return () => clearTimeout(timer);
++    }
++  }, [toast, hideToast]);
++
++  if (!toast) return null;
++
++  const bgColor = {
++    success: '#4caf50',
++    error: '#f44336',
++    info: '#2196f3',
++    warning: '#ff9800'
++  }[toast.type] || '#333';
++
++  return (
++    <div
++      style={{
++        position: 'fixed',
++        top: '20px',
++        right: '20px',
++        background: bgColor,
++        color: '#fff',
++        padding: '1rem 1.5rem',
++        borderRadius: '8px',
++        boxShadow: '0 4px 6px rgba(0,0,0,0.1)',
++        zIndex: 9999,
++        maxWidth: '400px'
++      }}
++      role="alert"
++      aria-live="polite"
++    >
++      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
++        <span>{toast.message}</span>
++        <button
++          onClick={hideToast}
++          style={{
++            background: 'transparent',
++            border: 'none',
++            color: '#fff',
++            fontSize: '1.5rem',
++            cursor: 'pointer',
++            marginLeft: '1rem'
++          }}
++          aria-label="Close notification"
++        >
++          ×
++        </button>
++      </div>
++    </div>
++  );
++};
++
++export default ToastContainer;
+\ No newline at end of file
+diff --git a/frontend/src/hooks/useAuth.js b/frontend/src/hooks/useAuth.js
+new file mode 100644
+index 0000000..854ebb0
+--- /dev/null
++++ b/frontend/src/hooks/useAuth.js
+@@ -0,0 +1,22 @@
++// frontend/src/hooks/useAuth.js
++
++import { useEffect } from 'react';
++import { useNavigate } from 'react-router-dom';
++import { useAuthStore } from '../store';
++
++export const useAuth = (requireAuth = false) => {
++  const navigate = useNavigate();
++  const { isAuthenticated, user, isLoading } = useAuthStore();
++
++  useEffect(() => {
++    if (requireAuth && !isLoading && !isAuthenticated) {
++      navigate('/login');
++    }
++  }, [requireAuth, isAuthenticated, isLoading, navigate]);
++
++  return { isAuthenticated, user, isLoading };
++};
++
++export const useRequireAuth = () => {
++  return useAuth(true);
++};
+\ No newline at end of file
+diff --git a/frontend/src/hooks/useToast.js b/frontend/src/hooks/useToast.js
+new file mode 100644
+index 0000000..1ea6e69
+--- /dev/null
++++ b/frontend/src/hooks/useToast.js
+@@ -0,0 +1,14 @@
++// frontend/src/hook/useToast.js
++
++import { useUIStore } from '../store';
++
++export const useToast = () => {
++  const { showToast } = useUIStore();
++
++  return {
++    success: (message, duration) => showToast(message, 'success', duration),
++    error: (message, duration) => showToast(message, 'error', duration),
++    info: (message, duration) => showToast(message, 'info', duration),
++    warning: (message, duration) => showToast(message, 'warning', duration),
++  };
++};
+\ No newline at end of file
+diff --git a/frontend/src/pages/CreateAccountPage.jsx b/frontend/src/pages/CreateAccountPage.jsx
+index c8edcb4..e9f5ef9 100644
+--- a/frontend/src/pages/CreateAccountPage.jsx
++++ b/frontend/src/pages/CreateAccountPage.jsx
+@@ -1,7 +1,12 @@
+ // frontend/src/pages/CreateAccountPage.jsx
++// FIXED VERSION - Uses authService properly
+ import React, { useState } from 'react';
++import { useNavigate, Link } from 'react-router-dom';
++import authService from '../services/authService';
+ 
+ export default function CreateAccountPage() {
++  const navigate = useNavigate();
++  
+   const [name, setName] = useState('');
+   const [email, setEmail] = useState('');
+   const [password, setPassword] = useState('');
+@@ -24,27 +29,37 @@ export default function CreateAccountPage() {
+     setError(null);
+     setSuccessMsg(null);
+ 
+-    const v = validate();
+-    if (v) return setError(v);
++    console.log('Form submitted'); // Debug log
++
++    const validationError = validate();
++    if (validationError) {
++      console.log('Validation error:', validationError); // Debug log
++      setError(validationError);
++      return;
++    }
+ 
+     setLoading(true);
++    console.log('Calling authService.register...'); // Debug log
++
+     try {
+-      // Replace endpoint with your real registration API
+-      const res = await fetch('/api/auth/register', {
+-        method: 'POST',
+-        headers: { 'Content-Type': 'application/json' },
+-        body: JSON.stringify({ name, email, password }),
++      // Use authService instead of fetch
++      const result = await authService.register({
++        name: name.trim(),
++        email: email.trim(),
++        password: password
+       });
+ 
+-      if (!res.ok) {
+-        const body = await res.json().catch(() => ({}));
+-        throw new Error(body.message || `Registration failed (${res.status})`);
+-      }
++      console.log('Registration successful:', result); // Debug log
++
++      setSuccessMsg('Account created successfully! Redirecting...');
++      
++      // Redirect to dashboard after successful registration
++      setTimeout(() => {
++        navigate('/dashboard');
++      }, 1500);
+ 
+-      setSuccessMsg('Account created successfully. Redirecting to login...');
+-      // Optionally redirect after a short delay
+-      setTimeout(() => (window.location.href = '/login'), 1400);
+     } catch (err) {
++      console.error('Registration error:', err); // Debug log
+       setError(err.message || 'An unexpected error occurred.');
+     } finally {
+       setLoading(false);
+@@ -52,44 +67,245 @@ export default function CreateAccountPage() {
+   };
+ 
+   return (
+-    <main style={{ padding: '2rem', fontFamily: 'system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial' }}>
+-      <div style={{ maxWidth: 520, margin: '0 auto', background: '#fff', padding: '2rem', borderRadius: 8, boxShadow: '0 6px 18px rgba(7,17,34,0.06)' }}>
+-        <h1 style={{ marginTop: 0 }}>Create an account</h1>
+-        <p style={{ color: '#555' }}>Start using WarpInsight — create your account below.</p>
++    <main style={{ 
++      minHeight: '100vh',
++      display: 'flex',
++      alignItems: 'center',
++      justifyContent: 'center',
++      padding: '2rem', 
++      fontFamily: 'system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial',
++      background: 'linear-gradient(135deg, #f7fbff 0%, #eef6ff 100%)'
++    }}>
++      <div style={{ 
++        maxWidth: 520, 
++        width: '100%',
++        background: '#fff', 
++        padding: '2rem', 
++        borderRadius: 8, 
++        boxShadow: '0 6px 18px rgba(7,17,34,0.06)' 
++      }}>
++        <h1 style={{ marginTop: 0, color: '#071122' }}>Create an account</h1>
++        <p style={{ color: '#555', marginBottom: '1.5rem' }}>
++          Start using WarpInsight — create your account below.
++        </p>
+ 
+         <form onSubmit={handleSubmit} noValidate aria-label="Create account form">
++          {/* Error Message */}
+           {error && (
+-            <div role="alert" style={{ background: '#ffe6e6', color: '#900', padding: '0.75rem', borderRadius: 6, marginBottom: '1rem' }}>
++            <div 
++              role="alert" 
++              style={{ 
++                background: '#ffe6e6', 
++                color: '#900', 
++                padding: '0.75rem', 
++                borderRadius: 6, 
++                marginBottom: '1rem',
++                border: '1px solid #ffcccc'
++              }}
++            >
+               {error}
+             </div>
+           )}
++
++          {/* Success Message */}
+           {successMsg && (
+-            <div role="status" style={{ background: '#e6ffed', color: '#084', padding: '0.75rem', borderRadius: 6, marginBottom: '1rem' }}>
++            <div 
++              role="status" 
++              style={{ 
++                background: '#e6ffed', 
++                color: '#084', 
++                padding: '0.75rem', 
++                borderRadius: 6, 
++                marginBottom: '1rem',
++                border: '1px solid #b3e6c0'
++              }}
++            >
+               {successMsg}
+             </div>
+           )}
+ 
+-          <label htmlFor="name" style={{ display: 'block', fontWeight: 600, marginBottom: 6 }}>Full name</label>
+-          <input id="name" value={name} onChange={(e) => setName(e.target.value)} required style={{ width: '100%', padding: '0.75rem', borderRadius: 6, border: '1px solid #ddd', marginBottom: '1rem' }} />
++          {/* Full Name */}
++          <div style={{ marginBottom: '1rem' }}>
++            <label 
++              htmlFor="name" 
++              style={{ 
++                display: 'block', 
++                fontWeight: 600, 
++                marginBottom: 6,
++                color: '#333'
++              }}
++            >
++              Full name
++            </label>
++            <input 
++              id="name" 
++              type="text"
++              value={name} 
++              onChange={(e) => setName(e.target.value)} 
++              disabled={loading}
++              required 
++              autoComplete="name"
++              style={{ 
++                width: '100%', 
++                padding: '0.75rem', 
++                borderRadius: 6, 
++                border: '1px solid #ddd',
++                fontSize: '1rem',
++                boxSizing: 'border-box'
++              }} 
++            />
++          </div>
+ 
+-          <label htmlFor="email" style={{ display: 'block', fontWeight: 600, marginBottom: 6 }}>Email</label>
+-          <input id="email" type="email" value={email} onChange={(e) => setEmail(e.target.value)} required style={{ width: '100%', padding: '0.75rem', borderRadius: 6, border: '1px solid #ddd', marginBottom: '1rem' }} />
++          {/* Email */}
++          <div style={{ marginBottom: '1rem' }}>
++            <label 
++              htmlFor="email" 
++              style={{ 
++                display: 'block', 
++                fontWeight: 600, 
++                marginBottom: 6,
++                color: '#333'
++              }}
++            >
++              Email
++            </label>
++            <input 
++              id="email" 
++              type="email" 
++              value={email} 
++              onChange={(e) => setEmail(e.target.value)} 
++              disabled={loading}
++              required 
++              autoComplete="email"
++              style={{ 
++                width: '100%', 
++                padding: '0.75rem', 
++                borderRadius: 6, 
++                border: '1px solid #ddd',
++                fontSize: '1rem',
++                boxSizing: 'border-box'
++              }} 
++            />
++          </div>
+ 
+-          <label htmlFor="password" style={{ display: 'block', fontWeight: 600, marginBottom: 6 }}>Password</label>
+-          <input id="password" type="password" value={password} onChange={(e) => setPassword(e.target.value)} required style={{ width: '100%', padding: '0.75rem', borderRadius: 6, border: '1px solid #ddd', marginBottom: '1rem' }} />
++          {/* Password */}
++          <div style={{ marginBottom: '1rem' }}>
++            <label 
++              htmlFor="password" 
++              style={{ 
++                display: 'block', 
++                fontWeight: 600, 
++                marginBottom: 6,
++                color: '#333'
++              }}
++            >
++              Password
++            </label>
++            <input 
++              id="password" 
++              type="password" 
++              value={password} 
++              onChange={(e) => setPassword(e.target.value)} 
++              disabled={loading}
++              required 
++              autoComplete="new-password"
++              minLength={8}
++              style={{ 
++                width: '100%', 
++                padding: '0.75rem', 
++                borderRadius: 6, 
++                border: '1px solid #ddd',
++                fontSize: '1rem',
++                boxSizing: 'border-box'
++              }} 
++            />
++            <small style={{ color: '#666', fontSize: '0.875rem' }}>
++              Must be at least 8 characters
++            </small>
++          </div>
+ 
+-          <label htmlFor="confirm" style={{ display: 'block', fontWeight: 600, marginBottom: 6 }}>Confirm password</label>
+-          <input id="confirm" type="password" value={confirm} onChange={(e) => setConfirm(e.target.value)} required style={{ width: '100%', padding: '0.75rem', borderRadius: 6, border: '1px solid #ddd', marginBottom: '1rem' }} />
++          {/* Confirm Password */}
++          <div style={{ marginBottom: '1.5rem' }}>
++            <label 
++              htmlFor="confirm" 
++              style={{ 
++                display: 'block', 
++                fontWeight: 600, 
++                marginBottom: 6,
++                color: '#333'
++              }}
++            >
++              Confirm password
++            </label>
++            <input 
++              id="confirm" 
++              type="password" 
++              value={confirm} 
++              onChange={(e) => setConfirm(e.target.value)} 
++              disabled={loading}
++              required 
++              autoComplete="new-password"
++              style={{ 
++                width: '100%', 
++                padding: '0.75rem', 
++                borderRadius: 6, 
++                border: '1px solid #ddd',
++                fontSize: '1rem',
++                boxSizing: 'border-box'
++              }} 
++            />
++          </div>
+ 
+-          <button type="submit" disabled={loading} style={{ width: '100%', padding: '0.9rem', backgroundColor: loading ? '#7aa7ff' : '#007bff', color: '#fff', border: 'none', borderRadius: 6, cursor: loading ? 'default' : 'pointer', fontWeight: 700 }}>
++          {/* Submit Button */}
++          <button 
++            type="submit" 
++            disabled={loading} 
++            style={{ 
++              width: '100%', 
++              padding: '0.9rem', 
++              backgroundColor: loading ? '#7aa7ff' : '#007bff', 
++              color: '#fff', 
++              border: 'none', 
++              borderRadius: 6, 
++              cursor: loading ? 'not-allowed' : 'pointer', 
++              fontWeight: 700,
++              fontSize: '1rem',
++              transition: 'background-color 0.2s'
++            }}
++          >
+             {loading ? 'Creating account…' : 'Create account'}
+           </button>
+         </form>
+ 
+-        <p style={{ marginTop: '1rem', color: '#666' }}>
+-          Already have an account? <a href="/login" style={{ color: '#007bff' }}>Sign in</a>
++        {/* Login Link */}
++        <p style={{ marginTop: '1.5rem', textAlign: 'center', color: '#666' }}>
++          Already have an account?{' '}
++          <Link 
++            to="/login" 
++            style={{ 
++              color: '#007bff', 
++              textDecoration: 'none',
++              fontWeight: 600
++            }}
++          >
++            Sign in
++          </Link>
++        </p>
++
++        {/* Back to Home */}
++        <p style={{ marginTop: '0.5rem', textAlign: 'center' }}>
++          <Link 
++            to="/" 
++            style={{ 
++              color: '#666', 
++              textDecoration: 'none',
++              fontSize: '0.875rem'
++            }}
++          >
++            ← Back to home
++          </Link>
+         </p>
+       </div>
+     </main>
+   );
+-}   
+\ No newline at end of file
++}
+\ No newline at end of file
+diff --git a/frontend/src/pages/LoginPage.jsx b/frontend/src/pages/LoginPage.jsx
+index 8f9a9a3..9c55ad2 100644
+--- a/frontend/src/pages/LoginPage.jsx
++++ b/frontend/src/pages/LoginPage.jsx
+@@ -1,7 +1,8 @@
+ // frontend/src/pages/LoginPage.jsx
+-import { useState } from 'react';
++// frontend/src/pages/LoginPage.jsx - NEW VERSION WITH ZUSTAND
++import { useEffect } from 'react';
+ import { useNavigate, Link } from 'react-router-dom';
+-import authService from '../services/authService';
++import { useAuthStore } from '../store';  // ✅ Single import for all auth state
+ import LoginForm from '../components/forms/LoginForm';
+ import TwoFactorChallenge from '../components/forms/TwoFactorChallenge';
+ import StatusBanner from '../components/ui/Toast/StatusBanner';
+@@ -10,100 +11,87 @@ import '../../styles/loginpage.css';
+ const LoginPage = () => {
+   const navigate = useNavigate();
+   
+-  // State management
+-  const [stage, setStage] = useState('login'); // 'login' | '2fa'
+-  const [sessionToken, setSessionToken] = useState(null);
+-  const [twoFactorMethod, setTwoFactorMethod] = useState(null);
+-  const [availableMethods, setAvailableMethods] = useState([]);
+-  const [contactInfo, setContactInfo] = useState('');
+-  const [rememberDevice, setRememberDevice] = useState(false);
+-  const [error, setError] = useState(null);
+-  const [loading, setLoading] = useState(false);
++  // ✅ SOLUTION: All state from one hook with selector for performance
++  const {
++    // State
++    isAuthenticated,
++    requires2FA,
++    sessionToken,
++    twoFactorMethod,
++    availableMethods,
++    contactInfo,
++    rememberDevice,
++    error,
++    isLoading,
++    
++    // Actions
++    login,
++    verify2FA,
++    set2FAMethod,
++    toggleRememberDevice,
++    clearError,
++    resend2FACode
++  } = useAuthStore();
++
++  // Redirect if already authenticated
++  useEffect(() => {
++    if (isAuthenticated) {
++      navigate('/dashboard');
++    }
++  }, [isAuthenticated, navigate]);
+ 
+   /**
+    * Handle login form submission
++   * ✅ Much simpler - store handles all the complexity
+    */
+   const handleLogin = async (email, password, remember) => {
+-    setLoading(true);
+-    setError(null);
+-    setRememberDevice(remember);
+-
+-    try {
+-      const response = await authService.login(email, password, remember);
+-
+-      if (response.requires2FA) {
+-        // 2FA is required
+-        setSessionToken(response.sessionToken);
+-        setAvailableMethods(response.methods);
+-        setTwoFactorMethod(response.methods[0]); // Default to first method
+-        setContactInfo(response.contactInfo);
+-        setStage('2fa');
+-      } else {
+-        // Direct login success
+-        authService.setSession(response.token, response.refreshToken);
+-        navigate('/dashboard');
+-      }
+-    } catch (err) {
+-      setError(err.message);
+-    } finally {
+-      setLoading(false);
++    const result = await login(email, password, remember);
++    
++    // Store handles all state updates, we just check result
++    if (result.success) {
++      navigate('/dashboard');
+     }
++    // Error is already set in store, will display automatically
+   };
+ 
+   /**
+    * Handle 2FA verification
++   * ✅ No manual state management needed
+    */
+   const handle2FAVerification = async (code) => {
+-    setLoading(true);
+-    setError(null);
+-
+-    try {
+-      const response = await authService.verify2FA(
+-        sessionToken,
+-        code,
+-        twoFactorMethod,
+-        rememberDevice
+-      );
+-
+-      // Login successful
++    const result = await verify2FA(code);
++    
++    if (result.success) {
+       navigate('/dashboard');
+-    } catch (err) {
+-      setError(err.message);
+-      setLoading(false);
+     }
++    // Error handling automatic
+   };
+ 
+   /**
+    * Handle 2FA method change
++   * ✅ Store handles the API call
+    */
+   const handleMethodChange = async (method) => {
+-    setLoading(true);
+-    setError(null);
+-    setTwoFactorMethod(method);
+-
+-    try {
+-      // Request new challenge for email/sms
+-      if (method === 'email' || method === 'sms') {
+-        const response = await authService.request2FAChallenge(sessionToken, method);
+-        setContactInfo(response.contactInfo);
+-      }
+-    } catch (err) {
+-      setError(err.message);
+-    } finally {
+-      setLoading(false);
++    set2FAMethod(method);
++    
++    // Request new code if switching to email/sms
++    if (method === 'email' || method === 'sms') {
++      await resend2FACode();
+     }
+   };
+ 
+   /**
+    * Handle return to login
++   * ✅ Store provides centralized reset
+    */
+   const handleBackToLogin = () => {
+-    setStage('login');
+-    setSessionToken(null);
+-    setTwoFactorMethod(null);
+-    setError(null);
++    clearError();
++    // Could add a reset2FA action if needed
+   };
+ 
++  // ✅ Determine which stage to show based on store state
++  const stage = requires2FA ? '2fa' : 'login';
++
+   return (
+     <div className="login-page">
+       <div className="login-container">
+@@ -113,12 +101,12 @@ const LoginPage = () => {
+           <p className="login-tagline">Secure Access Portal</p>
+         </div>
+ 
+-        {/* Error Banner */}
++        {/* Error Banner - automatically shows when error exists in store */}
+         {error && (
+           <StatusBanner
+             type="error"
+             message={error}
+-            onDismiss={() => setError(null)}
++            onDismiss={clearError}  // ✅ Direct action from store
+           />
+         )}
+ 
+@@ -127,7 +115,7 @@ const LoginPage = () => {
+           <>
+             <LoginForm
+               onSubmit={handleLogin}
+-              loading={loading}
++              loading={isLoading}  // ✅ From store
+             />
+ 
+             {/* Additional Links */}
+@@ -154,14 +142,14 @@ const LoginPage = () => {
+         {/* 2FA Challenge Stage */}
+         {stage === '2fa' && (
+           <TwoFactorChallenge
+-            method={twoFactorMethod}
+-            availableMethods={availableMethods}
+-            contactInfo={contactInfo}
+-            sessionToken={sessionToken}
++            method={twoFactorMethod}  // ✅ From store
++            availableMethods={availableMethods}  // ✅ From store
++            contactInfo={contactInfo}  // ✅ From store
++            sessionToken={sessionToken}  // ✅ From store
+             onVerify={handle2FAVerification}
+             onMethodChange={handleMethodChange}
+             onCancel={handleBackToLogin}
+-            loading={loading}
++            loading={isLoading}  // ✅ From store
+           />
+         )}
+ 
+diff --git a/frontend/src/services/analysisService.js b/frontend/src/services/analysisService.js
+new file mode 100644
+index 0000000..636589f
+--- /dev/null
++++ b/frontend/src/services/analysisService.js
+@@ -0,0 +1,253 @@
++// frontend/src/services/analysisService.js
++import apiClient from './apiClient';
++
++/**
++ * Analysis Service
++ * Handles all PageSpeed analysis-related API calls
++ */
++const analysisService = {
++  /**
++   * Analyze a single URL
++   * @param {string} url - URL to analyze
++   * @returns {Promise<Object>} Job details with jobId
++   */
++  async analyzeSingleURL(url) {
++    try {
++      const response = await apiClient.post('/api/v1/analysis/url', { url });
++      return response.data;
++    } catch (error) {
++      console.error('Analyze single URL error:', error);
++      throw error;
++    }
++  },
++
++  /**
++   * Upload CSV file for batch analysis
++   * @param {File} file - CSV file containing URLs
++   * @returns {Promise<Object>} Job details with jobId
++   */
++  async uploadCSV(file) {
++    try {
++      const formData = new FormData();
++      formData.append('file', file);
++
++      const response = await apiClient.post('/api/v1/analysis/csv', formData, {
++        headers: {
++          'Content-Type': 'multipart/form-data'
++        }
++      });
++      return response.data;
++    } catch (error) {
++      console.error('Upload CSV error:', error);
++      throw error;
++    }
++  },
++
++  /**
++   * Analyze URLs from a sitemap
++   * @param {string} sitemapUrl - URL of the sitemap.xml
++   * @returns {Promise<Object>} Job details with jobId
++   */
++  async analyzeSitemap(sitemapUrl) {
++    try {
++      const response = await apiClient.post('/api/v1/analysis/sitemap', {
++        sitemap_url: sitemapUrl
++      });
++      return response.data;
++    } catch (error) {
++      console.error('Analyze sitemap error:', error);
++      throw error;
++    }
++  },
++
++  /**
++   * Get all jobs for current user
++   * @param {Object} params - Query parameters (status, limit, offset)
++   * @returns {Promise<Array>} List of jobs
++   */
++  async getJobs(params = {}) {
++    try {
++      const response = await apiClient.get('/api/v1/analysis/jobs', { params });
++      return response.data;
++    } catch (error) {
++      console.error('Get jobs error:', error);
++      throw error;
++    }
++  },
++
++  /**
++   * Get specific job by ID
++   * @param {string} jobId - Job ID
++   * @returns {Promise<Object>} Job details with progress
++   */
++  async getJob(jobId) {
++    try {
++      const response = await apiClient.get(`/api/v1/analysis/jobs/${jobId}`);
++      return response.data;
++    } catch (error) {
++      console.error('Get job error:', error);
++      throw error;
++    }
++  },
++
++  /**
++   * Get job status (lightweight for polling)
++   * @param {string} jobId - Job ID
++   * @returns {Promise<Object>} Job status and progress
++   */
++  async getJobStatus(jobId) {
++    try {
++      const response = await apiClient.get(`/api/v1/analysis/jobs/${jobId}/status`);
++      return response.data;
++    } catch (error) {
++      console.error('Get job status error:', error);
++      throw error;
++    }
++  },
++
++  /**
++   * Pause a running job
++   * @param {string} jobId - Job ID
++   * @returns {Promise<Object>} Updated job
++   */
++  async pauseJob(jobId) {
++    try {
++      const response = await apiClient.post(`/api/v1/analysis/jobs/${jobId}/pause`);
++      return response.data;
++    } catch (error) {
++      console.error('Pause job error:', error);
++      throw error;
++    }
++  },
++
++  /**
++   * Resume a paused job
++   * @param {string} jobId - Job ID
++   * @returns {Promise<Object>} Updated job
++   */
++  async resumeJob(jobId) {
++    try {
++      const response = await apiClient.post(`/api/v1/analysis/jobs/${jobId}/resume`);
++      return response.data;
++    } catch (error) {
++      console.error('Resume job error:', error);
++      throw error;
++    }
++  },
++
++  /**
++   * Cancel a job
++   * @param {string} jobId - Job ID
++   * @returns {Promise<Object>} Updated job
++   */
++  async cancelJob(jobId) {
++    try {
++      const response = await apiClient.post(`/api/v1/analysis/jobs/${jobId}/cancel`);
++      return response.data;
++    } catch (error) {
++      console.error('Cancel job error:', error);
++      throw error;
++    }
++  },
++
++  /**
++   * Get analysis results with pagination
++   * @param {number} page - Page number (1-indexed)
++   * @param {number} pageSize - Results per page
++   * @returns {Promise<Object>} Paginated results
++   */
++  async getResults(page = 1, pageSize = 20) {
++    try {
++      const response = await apiClient.get('/api/v1/analysis/results', {
++        params: { page, page_size: pageSize }
++      });
++      return response.data;
++    } catch (error) {
++      console.error('Get results error:', error);
++      throw error;
++    }
++  },
++
++  /**
++   * Get single analysis result by ID
++   * @param {string} resultId - Result ID
++   * @returns {Promise<Object>} Full analysis result with metrics
++   */
++  async getResult(resultId) {
++    try {
++      const response = await apiClient.get(`/api/v1/analysis/results/${resultId}`);
++      return response.data;
++    } catch (error) {
++      console.error('Get result error:', error);
++      throw error;
++    }
++  },
++
++  /**
++   * Delete a result
++   * @param {string} resultId - Result ID
++   * @returns {Promise<void>}
++   */
++  async deleteResult(resultId) {
++    try {
++      await apiClient.delete(`/api/v1/analysis/results/${resultId}`);
++    } catch (error) {
++      console.error('Delete result error:', error);
++      throw error;
++    }
++  },
++
++  /**
++   * Export results to CSV
++   * @param {Array<string>} resultIds - Array of result IDs to export (empty = export all)
++   * @returns {Promise<Blob>} CSV file blob
++   */
++  async exportResults(resultIds = []) {
++    try {
++      const response = await apiClient.post('/api/v1/analysis/export', 
++        { result_ids: resultIds },
++        { responseType: 'blob' }
++      );
++      return response.data;
++    } catch (error) {
++      console.error('Export results error:', error);
++      throw error;
++    }
++  },
++
++  /**
++   * Get analysis statistics for current user
++   * @returns {Promise<Object>} Statistics including total analyses, avg scores, etc.
++   */
++  async getStatistics() {
++    try {
++      const response = await apiClient.get('/api/v1/analysis/statistics');
++      return response.data;
++    } catch (error) {
++      console.error('Get statistics error:', error);
++      throw error;
++    }
++  },
++
++  /**
++   * Resend 2FA code (if user didn't receive it)
++   * Note: This might belong in authService, but included here for completeness
++   * @param {string} sessionToken - Session token from login
++   * @param {string} method - 2FA method (email/sms)
++   * @returns {Promise<Object>} Response with contact info
++   */
++  async resend2FACode(sessionToken, method) {
++    try {
++      const response = await apiClient.post('/api/v1/auth/2fa/resend', {
++        session_token: sessionToken,
++        method
++      });
++      return response.data;
++    } catch (error) {
++      console.error('Resend 2FA code error:', error);
++      throw error;
++    }
++  }
++};
++
++export default analysisService;
+\ No newline at end of file
+diff --git a/frontend/src/services/apiClient.js b/frontend/src/services/apiClient.js
+index 5b2fdbe..e721097 100644
+--- a/frontend/src/services/apiClient.js
++++ b/frontend/src/services/apiClient.js
+@@ -1,6 +1,6 @@
+ // frontend/src/services/apiClient.js
++// FIXED VERSION - No duplicate exports
+ import axios from 'axios';
+-import authService from './authService';
+ 
+ /**
+  * API Client Configuration
+@@ -18,10 +18,50 @@ const apiClient = axios.create({
+   },
+ });
+ 
+-// Request Interceptor - Add auth token
++// ==================== TOKEN MANAGEMENT ====================
++// Moved here to avoid circular dependency with authService
++
++/**
++ * Get access token from localStorage
++ * @returns {string|null}
++ */
++const getAccessToken = () => {
++  return localStorage.getItem('access_token');
++};
++
++/**
++ * Get refresh token from localStorage
++ * @returns {string|null}
++ */
++const getRefreshToken = () => {
++  return localStorage.getItem('refresh_token');
++};
++
++/**
++ * Store session tokens
++ * @param {string} accessToken
++ * @param {string} refreshToken
++ */
++const setTokens = (accessToken, refreshToken) => {
++  localStorage.setItem('access_token', accessToken);
++  if (refreshToken) {
++    localStorage.setItem('refresh_token', refreshToken);
++  }
++};
++
++/**
++ * Clear session tokens
++ */
++const clearTokens = () => {
++  localStorage.removeItem('access_token');
++  localStorage.removeItem('refresh_token');
++};
++
++// ==================== REQUEST INTERCEPTOR ====================
++
+ apiClient.interceptors.request.use(
+   (config) => {
+-    const token = authService.getAccessToken();
++    const token = getAccessToken();
+     
+     if (token) {
+       config.headers.Authorization = `Bearer ${token}`;
+@@ -30,6 +70,9 @@ apiClient.interceptors.request.use(
+     // Add correlation ID for tracing
+     config.headers['X-Correlation-ID'] = generateCorrelationId();
+     
++    // Add timestamp for debugging
++    config.metadata = { startTime: new Date() };
++    
+     return config;
+   },
+   (error) => {
+@@ -37,10 +80,14 @@ apiClient.interceptors.request.use(
+   }
+ );
+ 
+-// Response Interceptor - Handle token refresh
++// ==================== RESPONSE INTERCEPTOR ====================
++
+ let isRefreshing = false;
+ let failedQueue = [];
+ 
++/**
++ * Process queued requests after token refresh
++ */
+ const processQueue = (error, token = null) => {
+   failedQueue.forEach((prom) => {
+     if (error) {
+@@ -55,13 +102,31 @@ const processQueue = (error, token = null) => {
+ 
+ apiClient.interceptors.response.use(
+   (response) => {
++    // Log response time in development
++    if (import.meta.env.DEV && response.config.metadata) {
++      const duration = new Date() - response.config.metadata.startTime;
++      console.log(`[API] ${response.config.method.toUpperCase()} ${response.config.url} - ${duration}ms`);
++    }
++    
+     return response;
+   },
+   async (error) => {
+     const originalRequest = error.config;
+ 
+-    // If error is 401 and we haven't tried to refresh yet
+-    if (error.response?.status === 401 && !originalRequest._retry) {
++    // ==================== NETWORK ERRORS ====================
++    if (!error.response) {
++      // Network error (no internet, timeout, etc.)
++      console.error('[API] Network error:', error.message);
++      
++      return Promise.reject({
++        message: 'Network error. Please check your internet connection.',
++        code: 'NETWORK_ERROR',
++        originalError: error
++      });
++    }
++
++    // ==================== 401 UNAUTHORIZED (Token Refresh) ====================
++    if (error.response.status === 401 && !originalRequest._retry) {
+       if (isRefreshing) {
+         // Queue the request while refresh is in progress
+         return new Promise((resolve, reject) => {
+@@ -80,17 +145,44 @@ apiClient.interceptors.response.use(
+       isRefreshing = true;
+ 
+       try {
+-        const newToken = await authService.refreshToken();
+-        processQueue(null, newToken);
++        const refreshToken = getRefreshToken();
+         
+-        originalRequest.headers.Authorization = `Bearer ${newToken}`;
++        if (!refreshToken) {
++          throw new Error('No refresh token available');
++        }
++
++        // Call refresh endpoint directly (avoid circular dependency)
++        const response = await axios.post(
++          `${API_BASE_URL}/api/v1/auth/refresh`,
++          { refreshToken },
++          {
++            headers: {
++              'Content-Type': 'application/json'
++            }
++          }
++        );
++
++        const { token: newAccessToken, refreshToken: newRefreshToken } = response.data;
++        
++        // Store new tokens
++        setTokens(newAccessToken, newRefreshToken);
++        
++        // Process queued requests
++        processQueue(null, newAccessToken);
++        
++        // Retry original request with new token
++        originalRequest.headers.Authorization = `Bearer ${newAccessToken}`;
+         return apiClient(originalRequest);
++        
+       } catch (refreshError) {
++        // Refresh failed - clear tokens and redirect to login
+         processQueue(refreshError, null);
++        clearTokens();
+         
+-        // Refresh failed - redirect to login
+-        authService.clearSession();
+-        window.location.href = '/login';
++        // Redirect to login (only if not already there)
++        if (!window.location.pathname.includes('/login')) {
++          window.location.href = '/login?session_expired=true';
++        }
+         
+         return Promise.reject(refreshError);
+       } finally {
+@@ -98,28 +190,83 @@ apiClient.interceptors.response.use(
+       }
+     }
+ 
++    // ==================== OTHER ERRORS ====================
++    
++    // Log errors in development
++    if (import.meta.env.DEV) {
++      console.error('[API] Error:', {
++        status: error.response?.status,
++        statusText: error.response?.statusText,
++        data: error.response?.data,
++        url: error.config?.url,
++        method: error.config?.method
++      });
++    }
++
+     return Promise.reject(error);
+   }
+ );
+ 
++// ==================== HELPER FUNCTIONS ====================
++
+ /**
+  * Generate correlation ID for request tracing
+  * @returns {string} Correlation ID
+  */
+ function generateCorrelationId() {
+-  return `${Date.now()}-${Math.random().toString(36).substr(2, 9)}`;
++  return `${Date.now()}-${Math.random().toString(36).substring(2, 11)}`;
+ }
+ 
+ /**
+- * Helper methods for common HTTP operations
++ * Check if user is authenticated
++ * @returns {boolean}
+  */
+-const api = {
+-  get: (url, config) => apiClient.get(url, config),
+-  post: (url, data, config) => apiClient.post(url, data, config),
+-  put: (url, data, config) => apiClient.put(url, data, config),
+-  patch: (url, data, config) => apiClient.patch(url, data, config),
+-  delete: (url, config) => apiClient.delete(url, config),
++const checkAuthenticated = () => {
++  return !!getAccessToken();
+ };
+ 
++/**
++ * Manually set tokens (used by authService after login)
++ * @param {string} accessToken
++ * @param {string} refreshToken
++ */
++const setAuthTokens = (accessToken, refreshToken) => {
++  setTokens(accessToken, refreshToken);
++};
++
++/**
++ * Manually clear tokens (used by authService after logout)
++ */
++const clearAuthTokens = () => {
++  clearTokens();
++};
++
++/**
++ * Get current access token (used by authService)
++ * @returns {string|null}
++ */
++const getCurrentToken = () => {
++  return getAccessToken();
++};
++
++/**
++ * Get current refresh token (used by authService)
++ * @returns {string|null}
++ */
++const getCurrentRefreshToken = () => {
++  return getRefreshToken();
++};
++
++// ==================== EXPORTS ====================
++
+ export default apiClient;
+-export { api };
+\ No newline at end of file
++
++// Export helper functions for use in other services
++// FIXED: Only export each function once
++export {
++  checkAuthenticated as isAuthenticated,
++  setAuthTokens,
++  clearAuthTokens,
++  getCurrentToken,
++  getCurrentRefreshToken
++};
+\ No newline at end of file
+diff --git a/frontend/src/services/authService.js b/frontend/src/services/authService.js
+index 25d044a..0f60de9 100644
+--- a/frontend/src/services/authService.js
++++ b/frontend/src/services/authService.js
+@@ -1,5 +1,12 @@
+ // frontend/src/services/authService.js
+-import apiClient from './apiClient';
++// UPDATED VERSION - Works with fixed apiClient.js (no circular dependency)
++import apiClient, { 
++  setAuthTokens, 
++  clearAuthTokens, 
++  getCurrentToken, 
++  getCurrentRefreshToken,
++  isAuthenticated as checkAuth 
++} from './apiClient';
+ 
+ /**
+  * Authentication Service
+@@ -21,6 +28,34 @@ class AuthService {
+         rememberDevice
+       });
+       
++      // If login successful (no 2FA), store tokens
++      if (response.data.token) {
++        this.setSession(response.data.token, response.data.refreshToken);
++      }
++      
++      return response.data;
++    } catch (error) {
++      throw this.handleAuthError(error);
++    }
++  }
++
++  /**
++   * Register new user
++   * @param {Object} userData - User registration data
++   * @param {string} userData.name - Full name
++   * @param {string} userData.email - Email address
++   * @param {string} userData.password - Password
++   * @returns {Promise<Object>} User data and tokens
++   */
++  async register(userData) {
++    try {
++      const response = await apiClient.post('/api/v1/auth/register', userData);
++      
++      // Auto-login after registration
++      if (response.data.token) {
++        this.setSession(response.data.token, response.data.refreshToken);
++      }
++      
+       return response.data;
+     } catch (error) {
+       throw this.handleAuthError(error);
+@@ -63,7 +98,7 @@ class AuthService {
+         rememberDevice
+       });
+       
+-      // Store session token
++      // Store session token after successful 2FA
+       if (response.data.token) {
+         this.setSession(response.data.token, response.data.refreshToken);
+       }
+@@ -74,6 +109,37 @@ class AuthService {
+     }
+   }
+ 
++  /**
++   * Resend 2FA code
++   * @param {string} sessionToken - Session token
++   * @param {string} method - 2FA method ('email' | 'sms')
++   * @returns {Promise<Object>} Response with contact info
++   */
++  async resend2FACode(sessionToken, method) {
++    try {
++      const response = await apiClient.post('/api/v1/auth/2fa/resend', {
++        session_token: sessionToken,
++        method
++      });
++      return response.data;
++    } catch (error) {
++      throw this.handleAuthError(error);
++    }
++  }
++
++  /**
++   * Get current user profile
++   * @returns {Promise<Object>} User data
++   */
++  async getCurrentUser() {
++    try {
++      const response = await apiClient.get('/api/v1/auth/me');
++      return response.data;
++    } catch (error) {
++      throw this.handleAuthError(error);
++    }
++  }
++
+   /**
+    * Request password reset
+    * @param {string} email - User email
+@@ -110,15 +176,36 @@ class AuthService {
+     }
+   }
+ 
++  /**
++   * Change password (for authenticated users)
++   * @param {string} currentPassword - Current password
++   * @param {string} newPassword - New password
++   * @returns {Promise<Object>} Success message
++   */
++  async changePassword(currentPassword, newPassword) {
++    try {
++      const response = await apiClient.post('/api/v1/auth/change-password', {
++        currentPassword,
++        newPassword
++      });
++      
++      return response.data;
++    } catch (error) {
++      throw this.handleAuthError(error);
++    }
++  }
++
+   /**
+    * Logout user
+    * @returns {Promise<void>}
+    */
+   async logout() {
+     try {
++      // Call logout endpoint (best effort)
+       await apiClient.post('/api/v1/auth/logout');
+     } catch (error) {
+       console.error('Logout error:', error);
++      // Continue with local logout even if API call fails
+     } finally {
+       this.clearSession();
+     }
+@@ -126,9 +213,15 @@ class AuthService {
+ 
+   /**
+    * Refresh access token
++   * NOTE: This is now handled automatically by apiClient.js interceptor
++   * Kept here for backwards compatibility
+    * @returns {Promise<string>} New access token
+    */
+   async refreshToken() {
++    // Token refresh is now handled automatically in apiClient.js
++    // This method is kept for backwards compatibility but should not be called directly
++    console.warn('authService.refreshToken() is deprecated. Token refresh happens automatically.');
++    
+     try {
+       const refreshToken = this.getRefreshToken();
+       
+@@ -140,9 +233,12 @@ class AuthService {
+         refreshToken
+       });
+       
+-      this.setSession(response.data.token, response.data.refreshToken);
++      if (response.data.token) {
++        this.setSession(response.data.token, response.data.refreshToken);
++        return response.data.token;
++      }
+       
+-      return response.data.token;
++      throw new Error('No token in refresh response');
+     } catch (error) {
+       this.clearSession();
+       throw this.handleAuthError(error);
+@@ -155,19 +251,14 @@ class AuthService {
+    * @param {string} refreshToken - Refresh token
+    */
+   setSession(token, refreshToken) {
+-    localStorage.setItem('access_token', token);
+-    
+-    if (refreshToken) {
+-      localStorage.setItem('refresh_token', refreshToken);
+-    }
++    setAuthTokens(token, refreshToken);
+   }
+ 
+   /**
+    * Clear session tokens
+    */
+   clearSession() {
+-    localStorage.removeItem('access_token');
+-    localStorage.removeItem('refresh_token');
++    clearAuthTokens();
+   }
+ 
+   /**
+@@ -175,7 +266,7 @@ class AuthService {
+    * @returns {string|null} Access token
+    */
+   getAccessToken() {
+-    return localStorage.getItem('access_token');
++    return getCurrentToken();
+   }
+ 
+   /**
+@@ -183,7 +274,7 @@ class AuthService {
+    * @returns {string|null} Refresh token
+    */
+   getRefreshToken() {
+-    return localStorage.getItem('refresh_token');
++    return getCurrentRefreshToken();
+   }
+ 
+   /**
+@@ -191,7 +282,7 @@ class AuthService {
+    * @returns {boolean} Authentication status
+    */
+   isAuthenticated() {
+-    return !!this.getAccessToken();
++    return checkAuth();
+   }
+ 
+   /**
+@@ -200,23 +291,56 @@ class AuthService {
+    * @returns {Error} Formatted error
+    */
+   handleAuthError(error) {
++    // Handle network errors
++    if (error.code === 'NETWORK_ERROR') {
++      return new Error(error.message || 'Network error. Please check your connection.');
++    }
++
++    // Handle HTTP errors
+     if (error.response) {
+       const { status, data } = error.response;
+       
++      // Extract error message from various possible formats
++      const errorMessage = data?.detail || data?.message || data?.error;
++      
+       switch (status) {
++        case 400:
++          return new Error(errorMessage || 'Invalid request. Please check your input.');
++        
+         case 401:
+-          return new Error(data.message || 'Invalid email or password. Please try again.');
+-        case 429:
+-          return new Error(data.message || 'Too many failed attempts. Please try again later.');
++          return new Error(errorMessage || 'Invalid email or password. Please try again.');
++        
+         case 403:
+-          return new Error(data.message || 'Account locked. Please contact support.');
++          return new Error(errorMessage || 'Access forbidden. Please contact support.');
++        
++        case 404:
++          return new Error(errorMessage || 'Resource not found.');
++        
++        case 409:
++          return new Error(errorMessage || 'Email already exists. Please use a different email.');
++        
++        case 422:
++          return new Error(errorMessage || 'Validation error. Please check your input.');
++        
++        case 429:
++          return new Error(errorMessage || 'Too many requests. Please try again later.');
++        
++        case 500:
++          return new Error('Server error. Please try again later.');
++        
++        case 503:
++          return new Error('Service temporarily unavailable. Please try again later.');
++        
+         default:
+-          return new Error(data.message || 'An error occurred. Please try again.');
++          return new Error(errorMessage || 'An error occurred. Please try again.');
+       }
+     }
+     
+-    return new Error('Network error. Please check your connection.');
++    // Generic error fallback
++    return new Error(error.message || 'An unexpected error occurred. Please try again.');
+   }
+ }
+ 
+-export default new AuthService();
+\ No newline at end of file
++// Export singleton instance
++const authService = new AuthService();
++export default authService;
+\ No newline at end of file
+diff --git a/frontend/src/services/chatService.js b/frontend/src/services/chatService.js
+new file mode 100644
+index 0000000..c43ed38
+--- /dev/null
++++ b/frontend/src/services/chatService.js
+@@ -0,0 +1,28 @@
++// frontend/src/services/chatService.js
++import apiClient from './apiClient';
++
++const chatService = {
++  async sendMessage(message, conversationId = null) {
++    const response = await apiClient.post('/chat/message', {
++      message,
++      conversation_id: conversationId
++    });
++    return response.data;
++  },
++
++  async getConversation(conversationId) {
++    const response = await apiClient.get(`/chat/conversations/${conversationId}`);
++    return response.data;
++  },
++
++  async getConversations() {
++    const response = await apiClient.get('/chat/conversations');
++    return response.data;
++  },
++
++  async deleteConversation(conversationId) {
++    await apiClient.delete(`/chat/conversations/${conversationId}`);
++  }
++};
++
++export default chatService;
+\ No newline at end of file
+diff --git a/frontend/src/services/subscriptionService.js b/frontend/src/services/subscriptionService.js
+new file mode 100644
+index 0000000..98c8547
+--- /dev/null
++++ b/frontend/src/services/subscriptionService.js
+@@ -0,0 +1,164 @@
++// frontend/src/services/subscriptionService.js
++import apiClient from './apiClient';
++
++/**
++ * Subscription Service
++ * Handles all subscription-related API calls
++ */
++const subscriptionService = {
++  /**
++   * Get all available subscription plans
++   * @returns {Promise<Array>} List of available plans
++   */
++  async getPlans() {
++    try {
++      const response = await apiClient.get('/subscriptions/plans');
++      return response.data;
++    } catch (error) {
++      console.error('Get plans error:', error);
++      throw error;
++    }
++  },
++
++  /**
++   * Get current user's subscription
++   * @returns {Promise<Object>} Current subscription details
++   */
++  async getCurrentSubscription() {
++    try {
++      const response = await apiClient.get('/subscriptions/current');
++      return response.data;
++    } catch (error) {
++      console.error('Get current subscription error:', error);
++      throw error;
++    }
++  },
++
++  /**
++   * Subscribe to a plan
++   * @param {string} planId - Plan ID to subscribe to
++   * @param {string} paymentMethodId - Stripe payment method ID
++   * @returns {Promise<Object>} Subscription details
++   */
++  async subscribe(planId, paymentMethodId) {
++    try {
++      const response = await apiClient.post('/subscriptions/subscribe', {
++        plan_id: planId,
++        payment_method_id: paymentMethodId
++      });
++      return response.data;
++    } catch (error) {
++      console.error('Subscribe error:', error);
++      throw error;
++    }
++  },
++
++  /**
++   * Change subscription plan
++   * @param {string} newPlanId - New plan ID
++   * @returns {Promise<Object>} Updated subscription
++   */
++  async changePlan(newPlanId) {
++    try {
++      const response = await apiClient.put('/subscriptions/change-plan', {
++        new_plan_id: newPlanId
++      });
++      return response.data;
++    } catch (error) {
++      console.error('Change plan error:', error);
++      throw error;
++    }
++  },
++
++  /**
++   * Cancel subscription (at period end)
++   * @returns {Promise<Object>} Updated subscription
++   */
++  async cancelSubscription() {
++    try {
++      const response = await apiClient.post('/subscriptions/cancel');
++      return response.data;
++    } catch (error) {
++      console.error('Cancel subscription error:', error);
++      throw error;
++    }
++  },
++
++  /**
++   * Reactivate a cancelled subscription
++   * @returns {Promise<Object>} Updated subscription
++   */
++  async reactivateSubscription() {
++    try {
++      const response = await apiClient.post('/subscriptions/reactivate');
++      return response.data;
++    } catch (error) {
++      console.error('Reactivate subscription error:', error);
++      throw error;
++    }
++  },
++
++  /**
++   * Update payment method
++   * @param {string} paymentMethodId - New Stripe payment method ID
++   * @returns {Promise<Object>} Updated subscription
++   */
++  async updatePaymentMethod(paymentMethodId) {
++    try {
++      const response = await apiClient.put('/subscriptions/payment-method', {
++        payment_method_id: paymentMethodId
++      });
++      return response.data;
++    } catch (error) {
++      console.error('Update payment method error:', error);
++      throw error;
++    }
++  },
++
++  /**
++   * Get usage statistics for current period
++   * @returns {Promise<Object>} Usage data
++   */
++  async getUsage() {
++    try {
++      const response = await apiClient.get('/subscriptions/usage');
++      return response.data;
++    } catch (error) {
++      console.error('Get usage error:', error);
++      throw error;
++    }
++  },
++
++  /**
++   * Get billing history
++   * @returns {Promise<Array>} List of invoices
++   */
++  async getBillingHistory() {
++    try {
++      const response = await apiClient.get('/subscriptions/invoices');
++      return response.data;
++    } catch (error) {
++      console.error('Get billing history error:', error);
++      throw error;
++    }
++  },
++
++  /**
++   * Download invoice PDF
++   * @param {string} invoiceId - Invoice ID
++   * @returns {Promise<Blob>} PDF blob
++   */
++  async downloadInvoice(invoiceId) {
++    try {
++      const response = await apiClient.get(`/subscriptions/invoices/${invoiceId}/pdf`, {
++        responseType: 'blob'
++      });
++      return response.data;
++    } catch (error) {
++      console.error('Download invoice error:', error);
++      throw error;
++    }
++  }
++};
++
++export default subscriptionService;
+\ No newline at end of file
+diff --git a/frontend/src/store/analysisStore.js b/frontend/src/store/analysisStore.js
+new file mode 100644
+index 0000000..3cb0e46
+--- /dev/null
++++ b/frontend/src/store/analysisStore.js
+@@ -0,0 +1,180 @@
++// frontend/src/store/analysisStore.js
++
++import { create } from 'zustand';
++import { devtools } from 'zustand/middleware';
++import analysisService from '../services/analysisService';
++
++const useAnalysisStore = create(
++  devtools(
++    (set, get) => ({
++      // State
++      jobs: [], // Active jobs
++      results: [], // Analysis results
++      currentJob: null,
++      isLoading: false,
++      error: null,
++      
++      // Pagination
++      currentPage: 1,
++      totalPages: 1,
++      pageSize: 20,
++
++      // Actions
++      setLoading: (isLoading) => set({ isLoading }),
++      
++      setError: (error) => set({ error }),
++      
++      clearError: () => set({ error: null }),
++
++      // Start single URL analysis
++      analyzeSingleURL: async (url) => {
++        set({ isLoading: true, error: null });
++        try {
++          const job = await analysisService.analyzeSingleURL(url);
++          set((state) => ({
++            jobs: [job, ...state.jobs],
++            currentJob: job,
++            isLoading: false
++          }));
++          return { success: true, jobId: job.jobId };
++        } catch (error) {
++          set({ 
++            error: error.response?.data?.detail || 'Analysis failed',
++            isLoading: false 
++          });
++          return { success: false, error: error.response?.data?.detail };
++        }
++      },
++
++      // Upload CSV for batch analysis
++      uploadCSV: async (file) => {
++        set({ isLoading: true, error: null });
++        try {
++          const job = await analysisService.uploadCSV(file);
++          set((state) => ({
++            jobs: [job, ...state.jobs],
++            currentJob: job,
++            isLoading: false
++          }));
++          return { success: true, jobId: job.jobId };
++        } catch (error) {
++          set({ 
++            error: error.response?.data?.detail || 'CSV upload failed',
++            isLoading: false 
++          });
++          return { success: false, error: error.response?.data?.detail };
++        }
++      },
++
++      // Analyze sitemap
++      analyzeSitemap: async (sitemapUrl) => {
++        set({ isLoading: true, error: null });
++        try {
++          const job = await analysisService.analyzeSitemap(sitemapUrl);
++          set((state) => ({
++            jobs: [job, ...state.jobs],
++            currentJob: job,
++            isLoading: false
++          }));
++          return { success: true, jobId: job.jobId };
++        } catch (error) {
++          set({ 
++            error: error.response?.data?.detail || 'Sitemap analysis failed',
++            isLoading: false 
++          });
++          return { success: false, error: error.response?.data?.detail };
++        }
++      },
++
++      // Fetch all jobs
++      fetchJobs: async () => {
++        set({ isLoading: true, error: null });
++        try {
++          const jobs = await analysisService.getJobs();
++          set({ jobs, isLoading: false });
++        } catch (error) {
++          set({ 
++            error: error.response?.data?.detail || 'Failed to fetch jobs',
++            isLoading: false 
++          });
++        }
++      },
++
++      // Update job status (called by SSE or polling)
++      updateJobStatus: (jobId, updates) => {
++        set((state) => ({
++          jobs: state.jobs.map((job) =>
++            job.jobId === jobId ? { ...job, ...updates } : job
++          ),
++          currentJob: state.currentJob?.jobId === jobId 
++            ? { ...state.currentJob, ...updates }
++            : state.currentJob
++        }));
++      },
++
++      // Fetch results with pagination
++      fetchResults: async (page = 1) => {
++        set({ isLoading: true, error: null });
++        try {
++          const response = await analysisService.getResults(page, get().pageSize);
++          set({ 
++            results: response.results,
++            currentPage: response.page,
++            totalPages: response.totalPages,
++            isLoading: false 
++          });
++        } catch (error) {
++          set({ 
++            error: error.response?.data?.detail || 'Failed to fetch results',
++            isLoading: false 
++          });
++        }
++      },
++
++      // Pause job
++      pauseJob: async (jobId) => {
++        try {
++          await analysisService.pauseJob(jobId);
++          get().updateJobStatus(jobId, { status: 'paused' });
++          return { success: true };
++        } catch (error) {
++          return { success: false, error: error.response?.data?.detail };
++        }
++      },
++
++      // Resume job
++      resumeJob: async (jobId) => {
++        try {
++          await analysisService.resumeJob(jobId);
++          get().updateJobStatus(jobId, { status: 'processing' });
++          return { success: true };
++        } catch (error) {
++          return { success: false, error: error.response?.data?.detail };
++        }
++      },
++
++      // Cancel job
++      cancelJob: async (jobId) => {
++        try {
++          await analysisService.cancelJob(jobId);
++          set((state) => ({
++            jobs: state.jobs.filter((job) => job.jobId !== jobId)
++          }));
++          return { success: true };
++        } catch (error) {
++          return { success: false, error: error.response?.data?.detail };
++        }
++      },
++
++      // Clear completed jobs
++      clearCompletedJobs: () => {
++        set((state) => ({
++          jobs: state.jobs.filter((job) => job.status !== 'completed')
++        }));
++      },
++    }),
++    { name: 'AnalysisStore' }
++  )
++);
++
++export default useAnalysisStore;
+\ No newline at end of file
+diff --git a/frontend/src/store/authStore.js b/frontend/src/store/authStore.js
+new file mode 100644
+index 0000000..351a841
+--- /dev/null
++++ b/frontend/src/store/authStore.js
+@@ -0,0 +1,168 @@
++// frontend/src/store/authStore.js
++
++
++import { create } from 'zustand';
++import { devtools, persist } from 'zustand/middleware';
++import authService from '../services/authService';
++
++const useAuthStore = create(
++  devtools(
++    persist(
++      (set, get) => ({
++        // State
++        user: null,
++        isAuthenticated: false,
++        isLoading: false,
++        error: null,
++        
++        // 2FA State
++        requires2FA: false,
++        sessionToken: null,
++        twoFactorMethod: null,
++        availableMethods: [],
++        
++        // Remember Device
++        rememberDevice: false,
++        deviceToken: null,
++
++        // Actions
++        setUser: (user) => set({ user, isAuthenticated: !!user }),
++        
++        setLoading: (isLoading) => set({ isLoading }),
++        
++        setError: (error) => set({ error }),
++        
++        clearError: () => set({ error: null }),
++
++        // Login action
++        login: async (email, password, rememberDevice = false) => {
++          set({ isLoading: true, error: null });
++          try {
++            const response = await authService.login(email, password, rememberDevice);
++            
++            // Check if 2FA is required
++            if (response.requires_2fa) {
++              set({
++                requires2FA: true,
++                sessionToken: response.session_token,
++                availableMethods: response.available_methods,
++                twoFactorMethod: response.available_methods[0], // Default to first method
++                isLoading: false
++              });
++              return { requires2FA: true };
++            }
++            
++            // No 2FA required, login complete
++            set({
++              user: response.user,
++              isAuthenticated: true,
++              deviceToken: response.device_token,
++              isLoading: false
++            });
++            
++            return { success: true };
++          } catch (error) {
++            set({ 
++              error: error.response?.data?.detail || 'Login failed', 
++              isLoading: false 
++            });
++            return { success: false, error: error.response?.data?.detail };
++          }
++        },
++
++        // Verify 2FA
++        verify2FA: async (code) => {
++          set({ isLoading: true, error: null });
++          try {
++            const { sessionToken, twoFactorMethod, rememberDevice } = get();
++            const response = await authService.verify2FA(
++              sessionToken,
++              code,
++              twoFactorMethod,
++              rememberDevice
++            );
++            
++            set({
++              user: response.user,
++              isAuthenticated: true,
++              deviceToken: response.device_token,
++              requires2FA: false,
++              sessionToken: null,
++              isLoading: false
++            });
++            
++            return { success: true };
++          } catch (error) {
++            set({ 
++              error: error.response?.data?.detail || '2FA verification failed',
++              isLoading: false 
++            });
++            return { success: false, error: error.response?.data?.detail };
++          }
++        },
++
++        // Set 2FA method
++        set2FAMethod: (method) => set({ twoFactorMethod: method }),
++
++        // Toggle remember device
++        toggleRememberDevice: () => set((state) => ({ 
++          rememberDevice: !state.rememberDevice 
++        })),
++
++        // Logout
++        logout: async () => {
++          set({ isLoading: true });
++          try {
++            await authService.logout();
++            set({
++              user: null,
++              isAuthenticated: false,
++              requires2FA: false,
++              sessionToken: null,
++              deviceToken: null,
++              isLoading: false,
++              error: null
++            });
++          } catch (error) {
++            console.error('Logout error:', error);
++            // Force logout even if API call fails
++            set({
++              user: null,
++              isAuthenticated: false,
++              requires2FA: false,
++              sessionToken: null,
++              deviceToken: null,
++              isLoading: false
++            });
++          }
++        },
++
++        // Refresh user data
++        refreshUser: async () => {
++          try {
++            const user = await authService.getCurrentUser();
++            set({ user });
++          } catch (error) {
++            console.error('Failed to refresh user:', error);
++            // If refresh fails, might be logged out
++            if (error.response?.status === 401) {
++              get().logout();
++            }
++          }
++        },
++      }),
++      {
++        name: 'auth-storage', // localStorage key
++        partialize: (state) => ({
++          // Only persist these fields
++          user: state.user,
++          isAuthenticated: state.isAuthenticated,
++          deviceToken: state.deviceToken,
++        }),
++      }
++    ),
++    { name: 'AuthStore' } // DevTools name
++  )
++);
++
++export default useAuthStore;
+\ No newline at end of file
+diff --git a/frontend/src/store/index.js b/frontend/src/store/index.js
+new file mode 100644
+index 0000000..6d43dcf
+--- /dev/null
++++ b/frontend/src/store/index.js
+@@ -0,0 +1,23 @@
++// frontend/src/store/index.js
++// Central barrel export for all Zustand stores
++// This file re-exports all stores from one convenient location
++
++// Core stores for MVP
++export { default as useAuthStore } from './authStore';
++export { default as useAnalysisStore } from './analysisStore';
++export { default as useSubscriptionStore } from './subscriptionStore';
++export { default as useUIStore } from './uiStore';
++
++// Future stores (Phase 3)
++// export { default as useChatStore } from './chatStore';
++
++// Helper to reset all stores (useful for logout or testing)
++export const resetAllStores = () => {
++  const { useAuthStore, useAnalysisStore, useSubscriptionStore, useUIStore } = require('./index');
++  
++  // Reset each store to initial state
++  useAuthStore.getState().reset?.();
++  useAnalysisStore.getState().reset?.();
++  useSubscriptionStore.getState().reset?.();
++  useUIStore.getState().reset?.();
++};
+\ No newline at end of file
+diff --git a/frontend/src/store/subscriptionStore.js b/frontend/src/store/subscriptionStore.js
+new file mode 100644
+index 0000000..173a43b
+--- /dev/null
++++ b/frontend/src/store/subscriptionStore.js
+@@ -0,0 +1,141 @@
++// frontend/src/store/subscriptionStore.js
++
++import { create } from 'zustand';
++import { devtools } from 'zustand/middleware';
++import subscriptionService from '../services/subscriptionService';
++
++const useSubscriptionStore = create(
++  devtools(
++    (set, get) => ({
++      // State
++      subscription: null,
++      plans: [],
++      usage: {
++        current: 0,
++        limit: 0,
++        resetDate: null
++      },
++      isLoading: false,
++      error: null,
++
++      // Actions
++      setLoading: (isLoading) => set({ isLoading }),
++      
++      setError: (error) => set({ error }),
++      
++      clearError: () => set({ error: null }),
++
++      // Fetch available plans
++      fetchPlans: async () => {
++        set({ isLoading: true, error: null });
++        try {
++          const plans = await subscriptionService.getPlans();
++          set({ plans, isLoading: false });
++        } catch (error) {
++          set({ 
++            error: error.response?.data?.detail || 'Failed to fetch plans',
++            isLoading: false 
++          });
++        }
++      },
++
++      // Fetch current subscription
++      fetchSubscription: async () => {
++        set({ isLoading: true, error: null });
++        try {
++          const subscription = await subscriptionService.getCurrentSubscription();
++          set({ 
++            subscription,
++            usage: subscription.usage,
++            isLoading: false 
++          });
++        } catch (error) {
++          set({ 
++            error: error.response?.data?.detail || 'Failed to fetch subscription',
++            isLoading: false 
++          });
++        }
++      },
++
++      // Subscribe to a plan
++      subscribe: async (planId, paymentMethodId) => {
++        set({ isLoading: true, error: null });
++        try {
++          const subscription = await subscriptionService.subscribe(planId, paymentMethodId);
++          set({ 
++            subscription,
++            usage: subscription.usage,
++            isLoading: false 
++          });
++          return { success: true };
++        } catch (error) {
++          set({ 
++            error: error.response?.data?.detail || 'Subscription failed',
++            isLoading: false 
++          });
++          return { success: false, error: error.response?.data?.detail };
++        }
++      },
++
++      // Change plan
++      changePlan: async (newPlanId) => {
++        set({ isLoading: true, error: null });
++        try {
++          const subscription = await subscriptionService.changePlan(newPlanId);
++          set({ 
++            subscription,
++            isLoading: false 
++          });
++          return { success: true };
++        } catch (error) {
++          set({ 
++            error: error.response?.data?.detail || 'Plan change failed',
++            isLoading: false 
++          });
++          return { success: false, error: error.response?.data?.detail };
++        }
++      },
++
++      // Cancel subscription
++      cancelSubscription: async () => {
++        set({ isLoading: true, error: null });
++        try {
++          await subscriptionService.cancelSubscription();
++          set((state) => ({ 
++            subscription: {
++              ...state.subscription,
++              cancelAtPeriodEnd: true
++            },
++            isLoading: false 
++          }));
++          return { success: true };
++        } catch (error) {
++          set({ 
++            error: error.response?.data?.detail || 'Cancellation failed',
++            isLoading: false 
++          });
++          return { success: false, error: error.response?.data?.detail };
++        }
++      },
++
++      // Update usage (called after each analysis)
++      updateUsage: (analysisCount = 1) => {
++        set((state) => ({
++          usage: {
++            ...state.usage,
++            current: state.usage.current + analysisCount
++          }
++        }));
++      },
++
++      // Check if user can perform analysis
++      canAnalyze: () => {
++        const { usage } = get();
++        return usage.current < usage.limit;
++      },
++    }),
++    { name: 'SubscriptionStore' }
++  )
++);
++
++export default useSubscriptionStore;
+\ No newline at end of file
+diff --git a/frontend/src/store/uiStore.js b/frontend/src/store/uiStore.js
+new file mode 100644
+index 0000000..793aa36
+--- /dev/null
++++ b/frontend/src/store/uiStore.js
+@@ -0,0 +1,70 @@
++// frontend/src/store/uiStore.js
++
++import { create } from 'zustand';
++import { devtools } from 'zustand/middleware';
++
++const useUIStore = create(
++  devtools(
++    (set) => ({
++      // Toast notifications
++      toast: null,
++      
++      // Modals
++      modals: {
++        login: false,
++        createAccount: false,
++        subscription: false,
++        confirmCancel: false,
++      },
++      
++      // Loading states
++      globalLoading: false,
++      
++      // Theme (for future dark mode)
++      theme: 'light',
++
++      // Actions
++      showToast: (message, type = 'info', duration = 5000) => {
++        set({ toast: { message, type, duration, id: Date.now() } });
++        
++        // Auto-dismiss
++        if (duration > 0) {
++          setTimeout(() => {
++            set({ toast: null });
++          }, duration);
++        }
++      },
++      
++      hideToast: () => set({ toast: null }),
++
++      // Modal actions
++      openModal: (modalName) => set((state) => ({
++        modals: { ...state.modals, [modalName]: true }
++      })),
++      
++      closeModal: (modalName) => set((state) => ({
++        modals: { ...state.modals, [modalName]: false }
++      })),
++      
++      closeAllModals: () => set({
++        modals: {
++          login: false,
++          createAccount: false,
++          subscription: false,
++          confirmCancel: false,
++        }
++      }),
++
++      // Global loading
++      setGlobalLoading: (loading) => set({ globalLoading: loading }),
++      
++      // Theme toggle
++      toggleTheme: () => set((state) => ({
++        theme: state.theme === 'light' ? 'dark' : 'light'
++      })),
++    }),
++    { name: 'UIStore' }
++  )
++);
++
++export default useUIStore;
+\ No newline at end of file
+diff --git a/frontend/utils/a11y.jsx b/frontend/utils/a11y.js
+similarity index 100%
+rename from frontend/utils/a11y.jsx
+rename to frontend/utils/a11y.js
+diff --git a/frontend/utils/utils.py b/frontend/utils/utils-x.py
+similarity index 100%
+rename from frontend/utils/utils.py
+rename to frontend/utils/utils-x.py
+diff --git a/frontend/x.env b/frontend/x.env
+new file mode 100644
+index 0000000..5934e2e
+--- /dev/null
++++ b/frontend/x.env
+@@ -0,0 +1 @@
++VITE_API_URL=http://localhost:8000
+```
+

@@ -1,0 +1,129 @@
+/* -------------------------------------------------------------------------
+   Base Styles and Layout
+   ------------------------------------------------------------------------- */
+
+/* Root container for the entire profile page, ensuring full height and dark background */
+.profile-root {
+    display: flex;
+    flex-direction: column;
+    min-height: 100vh;
+    background-color: #1f2937; /* Equivalent to bg-gray-800 */
+    color: #f3f4f6; /* Equivalent to text-gray-100 */
+    font-family: 'Inter', sans-serif;
+}
+
+/* Main layout section: 2-column on desktop, 1-column on mobile */
+.main-section {
+    display: flex;
+    flex-direction: column; /* Default stack on mobile */
+    flex-grow: 1;
+    padding: 0;
+}
+
+/* Media query for desktop/large screens (lg: breakpoint) */
+@media (min-width: 1024px) {
+    .main-section {
+        flex-direction: row; /* Side-by-side layout on desktop */
+    }
+}
+
+/* -------------------------------------------------------------------------
+   Navigation (Sidebar) Styles
+   ------------------------------------------------------------------------- */
+
+.nav {
+    padding: 1.5rem;
+    background-color: #1f2937; /* bg-gray-800 */
+    border-right: 1px solid #374151; /* Subtle divider */
+    /* Mobile: Full width, positioned above content */
+    width: 100%;
+}
+
+@media (min-width: 1024px) {
+    .nav {
+        width: 280px; /* Fixed width sidebar on desktop */
+        min-width: 280px;
+        /* The border and shadow applied to the inner div in JSX handle the styling */
+    }
+}
+
+/* Style for the sidebar title */
+.headline {
+    font-size: 1.5rem;
+    font-weight: 700;
+    color: #c7d2fe; /* text-indigo-200 */
+    margin-bottom: 1.5rem;
+    padding-bottom: 0.5rem;
+    border-bottom: 1px solid #374151; /* Separator */
+}
+
+/* Quick Link Button styling (base for consistency with dashboard) */
+.quick-link-button {
+    display: flex;
+    align-items: center;
+    width: 100%;
+    padding: 0.75rem; /* p-3 */
+    border-radius: 0.5rem; /* rounded-lg */
+    color: #9ca3af; /* text-gray-400 */
+    transition: background-color 150ms, color 150ms;
+}
+
+.quick-link-button:hover {
+    background-color: #374151; /* hover:bg-gray-700 */
+    color: #e5e7eb; /* text-gray-100 */
+}
+
+/* Force the log out button to be at the bottom of the column if flex is used */
+.log-out-button-container {
+    padding-top: 1rem;
+    border-top: 1px solid #374151;
+    margin-top: auto; /* Pushes the button to the bottom in a flex column */
+}
+
+/* -------------------------------------------------------------------------
+   Content Area Styles
+   ------------------------------------------------------------------------- */
+
+.content {
+    flex-grow: 1;
+    padding: 1rem;
+    background-color: #111827; /* bg-gray-900 */
+    overflow-y: auto; /* Allow content to scroll if needed */
+}
+
+@media (min-width: 640px) {
+    .content {
+        padding: 2rem;
+    }
+}
+
+.profile-container {
+    max-width: 1200px;
+    margin: 0 auto;
+}
+
+.profile-section {
+    padding: 1.5rem;
+    background-color: #1f2937; /* bg-gray-800 */
+    border-radius: 1rem; /* rounded-xl */
+    box-shadow: 0 10px 15px -3px rgba(0, 0, 0, 0.1), 0 4px 6px -2px rgba(0, 0, 0, 0.05);
+}
+
+/* Style for the main h1 heading */
+h1 {
+    text-shadow: 1px 1px 5px rgba(0, 0, 0, 0.5);
+}
+
+
+/* -------------------------------------------------------------------------
+   Footer Styles
+   ------------------------------------------------------------------------- */
+
+.welcome-footer {
+    padding: 1rem;
+    text-align: center;
+    font-size: 0.875rem;
+    color: #6b7280; /* text-gray-400 */
+    border-top: 1px solid #374151;
+    background-color: #1f2937; /* bg-gray-800 */
+}
